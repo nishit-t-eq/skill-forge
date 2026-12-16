@@ -1,0 +1,25 @@
+# SkillForge background worker (without Docker): delivers outbox events. Install: sudo cp to /etc/systemd/system/, then
+#   sudo systemctl daemon-reload && sudo systemctl enable --now skillforge-worker
+[Unit]
+Description=SkillForge background worker
+After=network-online.target mysql.service redis-server.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=skillforge
+Group=skillforge
+WorkingDirectory=/opt/skillforge/current/api
+EnvironmentFile=/etc/skillforge/skillforge.env
+ExecStart=/usr/bin/node dist/worker.js
+Restart=always
+RestartSec=5
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/opt/skillforge
+
+[Install]
+WantedBy=multi-user.target

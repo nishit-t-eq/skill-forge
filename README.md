@@ -63,7 +63,117 @@ API integration tests use the `skillforge_test` database and Redis database 1 (o
 - **Development login**: `AUTH_DEV_LOGIN=true`, accepted only when `NODE_ENV` is explicitly `development` or `test`. `NODE_ENV` defaults to `production`, so a missing setting fails closed.
 
 ## Deployment
-See [docs/operations-runbook.md](docs/operations-runbook.md). Production runs as Docker Compose on company servers (`deploy/docker-compose.prod.yml`).
+SkillForge can run on company servers in two ways. Both use the same build, the same nginx settings
+(`deploy/nginx/default.conf.template`) and the same database migrations, so a server can move from one
+way to the other.
+
+| | With Docker | Without Docker |
+|---|---|---|
+| What runs | Docker Compose: nginx, API, worker, MySQL, Redis containers | nginx, MySQL and Redis from the operating system; API and worker as systemd services |
+| Server needs | Docker Engine with the Compose plugin | Node.js 22, MySQL 8, Redis 7, nginx 1.18 or later |
+| Settings file | `deploy/.env.prod` | `/etc/skillforge/skillforge.env` |
+| Updates | new image tag | new release archive (`deploy/without-docker/build-release.sh`) |
+| Rollback | previous image tag | `activate-release.sh --rollback` |
+
+Day-to-day operations (monitoring, backups, incidents) are in [docs/operations-runbook.md](docs/operations-runbook.md).
+
+### Deploy with Docker
+1. Install Docker Engine with the Compose plugin and copy the repository's `deploy/` folder to the server (for example `/opt/skillforge/deploy`).
+2. `cp deploy/.env.prod.example deploy/.env.prod`, fill in every value (secrets: `openssl rand -base64 48`) and `chmod 600` it.
+3. Put the TLS certificate and key at `TLS_CERT_DIR/fullchain.pem` and `privkey.pem`.
+4. Load or pull the images (`IMAGE_PREFIX`/`IMAGE_TAG`), then run migrations and start:
+   ```bash
+   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod run --rm migrate
+   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod up -d
+   ```
+5. Check that `https://<host>/health` returns `"status":"ok"`.
+
+### Deploy without Docker
+Tested on Ubuntu 24.04 with the distribution's MySQL 8, Redis 7 and nginx 1.24 packages, and Node.js 22 from NodeSource.
+Commands run as root (or with `sudo`) on the server unless the step says otherwise.
+
+**1. Install the server software**
+```bash
+curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
+apt-get install -y nodejs mysql-server redis-server nginx gettext-base curl
+```
+`node` must be at `/usr/bin/node` (the systemd units use that path). Do not install Node.js from Snap.
+
+**2. Create the service user and folders**
+```bash
+useradd --system --home /opt/skillforge --shell /usr/sbin/nologin skillforge
+mkdir -p /opt/skillforge/releases /etc/skillforge/certs
+usermod -aG skillforge www-data   # lets nginx read the built web app
+```
+
+**3. Prepare MySQL and Redis**
+```sql
+CREATE DATABASE skillforge CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+CREATE USER 'skillforge'@'127.0.0.1' IDENTIFIED BY '<openssl rand -hex 32>';
+GRANT ALL PRIVILEGES ON skillforge.* TO 'skillforge'@'127.0.0.1';
+```
+In `/etc/mysql/mysql.conf.d/mysqld.cnf` keep binary logs for point-in-time recovery (`binlog_expire_logs_seconds = 1209600`).
+In `/etc/redis/redis.conf` set `requirepass <openssl rand -hex 32>` and keep `bind 127.0.0.1 -::1`, then `systemctl restart mysql redis-server`.
+
+**4. Write the settings file**
+```bash
+cp skillforge.env.example /etc/skillforge/skillforge.env   # from deploy/without-docker/ or the release's deploy/ folder
+chown root:skillforge /etc/skillforge/skillforge.env && chmod 640 /etc/skillforge/skillforge.env
+```
+Fill in `APP_BASE_URL`, `DATABASE_URL` (keep `?allowPublicKeyRetrieval=true` for MySQL on the same server; use `?ssl=true` for MySQL on another host), `REDIS_URL` (`redis://:<password>@127.0.0.1:6379`), `JWT_SECRET` and the `GOOGLE_*` values.
+Keep `NODE_ENV=production` and `HOST=127.0.0.1`: only nginx is reachable from the network.
+
+**5. Build a release** (on a build machine or in CI, not on the server: Linux, same CPU type as the server, Node.js 22, pnpm 10)
+```bash
+deploy/without-docker/build-release.sh            # version defaults to the short commit id
+```
+This writes `release/skillforge-<version>.tar.gz` and a `.sha256` file. The archive holds `api/` (compiled API and worker,
+production dependencies, migrations), `web/` (built web app) and `deploy/` (nginx template, systemd units, settings example,
+`activate-release.sh`, `backup.sh`). Copy the archive and its `.sha256` file to the server and check it: `sha256sum -c skillforge-<version>.tar.gz.sha256`.
+
+**6. Install the systemd services** (once; take the files from the release's `deploy/` folder)
+```bash
+cp skillforge-api.service skillforge-worker.service /etc/systemd/system/
+cp activate-release.sh /usr/local/sbin/ && chmod 755 /usr/local/sbin/activate-release.sh
+systemctl daemon-reload && systemctl enable skillforge-api skillforge-worker
+```
+
+**7. Activate the release**
+```bash
+activate-release.sh /root/skillforge-<version>.tar.gz
+```
+It unpacks the release to `/opt/skillforge/releases/<name>`, runs the database migrations as the `skillforge` user,
+points `/opt/skillforge/current` at the new release (keeping the old one as `/opt/skillforge/previous`),
+restarts both services and waits until `/health` answers.
+
+**8. Configure nginx**
+Put the certificate and key at `/etc/skillforge/certs/fullchain.pem` and `privkey.pem` (`chmod 640`, group `root`), then render the template:
+```bash
+SERVER_NAME=skillforge.yourcompany.internal API_UPSTREAM=127.0.0.1:3000 \
+WEB_ROOT=/opt/skillforge/current/web TLS_CERT_PATH=/etc/skillforge/certs \
+envsubst '${SERVER_NAME} ${API_UPSTREAM} ${WEB_ROOT} ${TLS_CERT_PATH}' \
+  < /opt/skillforge/current/deploy/nginx.conf.template > /etc/nginx/conf.d/skillforge.conf
+rm -f /etc/nginx/sites-enabled/default
+nginx -t && systemctl reload nginx
+```
+Always pass the variable list to `envsubst`: without it, nginx's own variables such as `$host` are erased.
+Use the same port in `API_UPSTREAM` as `PORT` in the settings file.
+
+**9. Check it**
+- `curl -s https://<host>/health` returns `"status":"ok"` with MySQL and Redis `up`.
+- `https://<host>/` opens the sign-in page; `http://` redirects to `https://`.
+- Logs: `journalctl -u skillforge-api -f` and `journalctl -u skillforge-worker -f`.
+- Then create the tenant and first Super Admin as described in the runbook (section 4).
+
+**Updates and rollback**
+- Update: build a new release, copy it over, run `activate-release.sh <new archive>`. Migrations run before the switch.
+- Roll back the code: `activate-release.sh --rollback` (swaps `current` and `previous`). Migrations are additive, so the previous release still works with the newer schema.
+- Old releases stay in `/opt/skillforge/releases/`; delete all but the last three from time to time.
+
+**Backups**: add to root's crontab (`/etc/skillforge/mysql-backup.cnf`, mode 600, holds a `[client]` user and password):
+```
+15 1 * * *  BACKUP_MODE=host /opt/skillforge/current/deploy/backup.sh
+```
 
 ## Architecture decisions
-Recorded as ADRs in the project's 10x-Team state (`.10x/adrs/`, kept in the team's Google Drive folder). Key choices: modular monolith, MySQL with raw SQL migrations, Google OIDC with rotating refresh tokens, deny-by-default permissions with team scoping, transactional outbox, Docker Compose deployment.
+Recorded as ADRs in the project's 10x-Team state (`.10x/adrs/`, kept in the team's Google Drive folder). Key choices: modular monolith, MySQL with raw SQL migrations, Google OIDC with rotating refresh tokens, deny-by-default permissions with team scoping, transactional outbox, deployment with Docker Compose or as systemd services without Docker.

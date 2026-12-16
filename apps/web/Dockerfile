@@ -14,6 +14,10 @@ COPY apps/web apps/web
 RUN pnpm --filter @skillforge/web build
 
 FROM nginx:1.27-alpine
+# Values for the shared nginx template (deploy/nginx/default.conf.template).
+ENV API_UPSTREAM=api:3000 \
+    WEB_ROOT=/usr/share/nginx/html \
+    TLS_CERT_PATH=/etc/nginx/certs
 COPY deploy/nginx/default.conf.template /etc/nginx/templates/default.conf.template
 COPY --from=build /repo/apps/web/dist /usr/share/nginx/html
 EXPOSE 80 443

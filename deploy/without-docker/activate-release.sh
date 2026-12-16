@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Installs a release built by build-release.sh on a server without Docker, runs migrations,
+# switches /opt/skillforge/current to it and restarts the services. Run as root:
+#   sudo ./activate-release.sh /tmp/skillforge-<version>.tar.gz
+# Roll back to the previous release (the code only; migrations are additive):
+#   sudo ./activate-release.sh --rollback
+set -euo pipefail
+BASE=/opt/skillforge
+ENV_FILE=/etc/skillforge/skillforge.env
+SERVICES=(skillforge-api skillforge-worker)
+
+restart() {
+  systemctl restart "${SERVICES[@]}"
+  for _ in $(seq 1 30); do
+    if curl -fsS "http://127.0.0.1:${PORT:-3000}/health" >/dev/null 2>&1; then echo "healthy: $(readlink -f "$BASE/current")"; return 0; fi
+    sleep 2
+  done
+  echo "API did not become healthy; check: journalctl -u skillforge-api -n 100" >&2
+  return 1
+}
+
+set -a; . "$ENV_FILE"; set +a
+
+if [[ "${1:-}" == "--rollback" ]]; then
+  previous=$(readlink -f "$BASE/previous" 2>/dev/null || true)
+  [[ -n "$previous" && -d "$previous" ]] || { echo "No previous release to roll back to." >&2; exit 1; }
+  current=$(readlink -f "$BASE/current")
+  ln -sfn "$previous" "$BASE/current"
+  ln -sfn "$current" "$BASE/previous"
+  restart
+  exit 0
+fi
+
+tarball="${1:?usage: activate-release.sh <release.tar.gz> | --rollback}"
+mkdir -p "$BASE/releases"
+name=$(tar -tzf "$tarball" | head -1 | cut -d/ -f1)
+tar -C "$BASE/releases" -xzf "$tarball"
+chown -R root:skillforge "$BASE/releases/$name"
+chmod -R g+rX,o-rwx "$BASE/releases/$name"
+
+# Migrations are append-only; run them before switching code.
+runuser -u skillforge -- env -i PATH="$PATH" bash -c "set -a; . '$ENV_FILE'; set +a; cd '$BASE/releases/$name/api' && node dist/db/migrate-cli.js"
+
+if [[ -e "$BASE/current" ]]; then ln -sfn "$(readlink -f "$BASE/current")" "$BASE/previous"; fi
+ln -sfn "$BASE/releases/$name" "$BASE/current"
+restart
