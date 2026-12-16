@@ -1,0 +1,38 @@
+import { sql } from 'kysely';
+import { loadConfigForTools } from '../config/tool-config';
+import { createDatabase } from '../db/database';
+import { DEMO_DOMAIN, seedDemo } from './demo-seed';
+
+/** `pnpm seed:demo [--reset]` — loads demo data. `--reset` wipes all data first (not allowed in production). */
+async function main() {
+  const { DATABASE_URL, NODE_ENV } = loadConfigForTools();
+  const reset = process.argv.includes('--reset');
+  const db = createDatabase(DATABASE_URL, 2);
+  try {
+    if (reset) {
+      if (NODE_ENV === 'production') throw new Error('--reset is not allowed when NODE_ENV=production');
+      const tables = await sql<{ name: string }>`
+        SELECT table_name AS name FROM information_schema.tables
+        WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' AND table_name <> 'schema_migrations'`.execute(db);
+      await db.connection().execute(async (conn) => {
+        await sql`SET FOREIGN_KEY_CHECKS = 0`.execute(conn);
+        for (const t of tables.rows) await sql`TRUNCATE TABLE ${sql.table(t.name)}`.execute(conn);
+        await sql`SET FOREIGN_KEY_CHECKS = 1`.execute(conn);
+      });
+    }
+    const existing = await db.selectFrom('tenants').select('id').where('primary_domain', '=', DEMO_DOMAIN).executeTakeFirst();
+    if (existing) {
+      console.log(JSON.stringify({ msg: 'demo tenant already present; use --reset to reload', tenantId: existing.id }));
+      return;
+    }
+    const { tenantId } = await seedDemo(db);
+    console.log(JSON.stringify({ msg: 'demo data loaded', tenantId, domain: DEMO_DOMAIN }));
+  } finally {
+    await db.destroy();
+  }
+}
+
+main().catch((err: unknown) => {
+  console.error(err instanceof Error ? err.message : err);
+  process.exit(1);
+});

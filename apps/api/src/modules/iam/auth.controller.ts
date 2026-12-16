@@ -1,0 +1,148 @@
+import { Body, Controller, Get, HttpCode, Inject, Post, Query, Req, Res } from '@nestjs/common';
+import { devLoginSchema, type SessionUser } from '@skillforge/shared';
+import type { CookieOptions, Request, Response } from 'express';
+import type { Actor, RequestMeta } from '../../common/actor';
+import { Authenticated, CurrentActor, Public, RateLimited, ReqMeta } from '../../common/decorators';
+import { AppError } from '../../common/errors';
+import { parse } from '../../common/zod';
+import { CONFIG, type AppConfig } from '../../config/config';
+import { AuthService, LoginError } from './auth.service';
+import { GoogleOidcService } from './google-oidc.service';
+import { RefreshStore } from './refresh-store';
+import { TokenService } from './token.service';
+
+export const REFRESH_COOKIE = 'sf_rt';
+const COOKIE_PATH = '/api/v1/auth';
+
+@Controller('auth')
+export class AuthController {
+  constructor(
+    @Inject(CONFIG) private readonly config: AppConfig,
+    private readonly auth: AuthService,
+    private readonly tokens: TokenService,
+    private readonly refresh: RefreshStore,
+    private readonly google: GoogleOidcService,
+  ) {}
+
+  @Public()
+  @Get('config')
+  authConfig() {
+    return { devLoginEnabled: this.config.AUTH_DEV_LOGIN, googleEnabled: this.google.enabled };
+  }
+
+  @Public()
+  @RateLimited('auth')
+  @Post('dev-login')
+  @HttpCode(200)
+  async devLogin(@Body() body: unknown, @ReqMeta() meta: RequestMeta, @Res({ passthrough: true }) res: Response) {
+    if (!this.config.AUTH_DEV_LOGIN) throw AppError.notFound('Route');
+    const { email } = parse(devLoginSchema, body);
+    const user = await this.auth.devLogin(email, meta);
+    return this.startSession(user, res);
+  }
+
+  @Public()
+  @RateLimited('auth')
+  @Get('google')
+  async googleStart(@Res() res: Response) {
+    res.redirect(302, await this.google.authorizationUrl());
+  }
+
+  @Public()
+  @RateLimited('auth')
+  @Get('google/callback')
+  async googleCallback(
+    @Query('code') code: string | undefined,
+    @Query('state') state: string | undefined,
+    @Query('error') error: string | undefined,
+    @ReqMeta() meta: RequestMeta,
+    @Res() res: Response,
+  ) {
+    const back = (err?: string) =>
+      res.redirect(302, `${this.config.APP_BASE_URL}/auth/callback${err ? `?error=${encodeURIComponent(err)}` : ''}`);
+    if (error || !code || !state) return back('google_failed');
+    try {
+      const identity = await this.google.handleCallback(code, state);
+      const user = await this.auth.googleLogin(identity, meta);
+      await this.startSession(user, res);
+      return back();
+    } catch (err) {
+      return back(err instanceof LoginError ? err.reason : 'google_failed');
+    }
+  }
+
+  @Public()
+  @RateLimited('refresh')
+  @Post('refresh')
+  @HttpCode(200)
+  async refreshSession(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    this.assertSameOrigin(req);
+    const token = req.cookies?.[REFRESH_COOKIE] as string | undefined;
+    if (!token) throw AppError.unauthorized('Please sign in.', 'NO_SESSION');
+    const outcome = await this.refresh.rotate(token);
+    if (!outcome.ok) {
+      res.clearCookie(REFRESH_COOKIE, this.cookieOptions());
+      throw AppError.unauthorized('Your session has ended. Please sign in again.', 'SESSION_ENDED');
+    }
+    let user;
+    try {
+      user = await this.auth.activeUserById(outcome.record.userId, outcome.record.tenantId);
+    } catch (err) {
+      await this.refresh.revokeFamily(outcome.record.familyId);
+      res.clearCookie(REFRESH_COOKIE, this.cookieOptions());
+      throw err;
+    }
+    res.cookie(REFRESH_COOKIE, outcome.token, this.cookieOptions());
+    const actor = await this.auth.buildActor(user);
+    return { accessToken: await this.tokens.sign(actor), user: await this.auth.sessionUser(actor) };
+  }
+
+  @Public()
+  @Post('logout')
+  @HttpCode(204)
+  async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response, @ReqMeta() meta: RequestMeta) {
+    this.assertSameOrigin(req);
+    const token = req.cookies?.[REFRESH_COOKIE] as string | undefined;
+    if (token) {
+      const header = req.get('authorization');
+      const bearer = header?.startsWith('Bearer ') ? header.slice(7) : undefined;
+      if (bearer) {
+        const actor = await this.tokens.verify(bearer).catch(() => undefined);
+        if (actor) await this.auth.recordLogout(actor, meta);
+      }
+      await this.refresh.revokeToken(token);
+    }
+    res.clearCookie(REFRESH_COOKIE, this.cookieOptions());
+  }
+
+  @Authenticated()
+  @Get('me')
+  me(@CurrentActor() actor: Actor): Promise<SessionUser> {
+    return this.auth.sessionUser(actor);
+  }
+
+  private async startSession(user: { id: string; tenant_id: string; email: string }, res: Response) {
+    const actor = await this.auth.buildActor(user);
+    const refreshToken = await this.refresh.issue(user.id, user.tenant_id);
+    res.cookie(REFRESH_COOKIE, refreshToken, this.cookieOptions());
+    return { accessToken: await this.tokens.sign(actor), user: await this.auth.sessionUser(actor) };
+  }
+
+  private cookieOptions(): CookieOptions {
+    return {
+      httpOnly: true,
+      secure: this.config.cookieSecure,
+      sameSite: 'lax',
+      path: COOKIE_PATH,
+      maxAge: this.config.REFRESH_TOKEN_TTL_DAYS * 86400 * 1000,
+    };
+  }
+
+  /** Cookie-authenticated POSTs must come from the app's own origin (CSRF defence with SameSite=Lax). */
+  private assertSameOrigin(req: Request) {
+    const origin = req.get('origin');
+    if (origin && origin !== new URL(this.config.APP_BASE_URL).origin) {
+      throw AppError.forbidden('Request origin is not allowed.');
+    }
+  }
+}

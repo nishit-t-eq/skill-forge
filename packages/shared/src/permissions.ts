@@ -1,0 +1,75 @@
+/** Role codes from spec Section 8.1. */
+export const ROLE_CODES = ['SUPER_ADMIN', 'LND_ADMIN', 'MANAGER', 'EMPLOYEE', 'AUDITOR'] as const;
+export type RoleCode = (typeof ROLE_CODES)[number];
+
+/** Permission strings formatted as `resource:action` (spec Section 8.2). */
+export const PERMISSIONS = [
+  'user:read',
+  'user:manage',
+  'department:read',
+  'role:manage',
+  'audit:read',
+  'matrix:read',
+  'allocation:manage',
+  'bundle:read',
+  'bundle:manage',
+  'course:read',
+  'course:publish',
+  'assignment:create',
+  'assignment:read',
+  'learning:self',
+  'attempt:review',
+  'attempt:grade',
+  'report:read',
+  'report:export',
+  'certificate:read',
+  'certificate:revoke',
+  'retention:purge',
+  'integration:manage',
+  'integration:resource-sync',
+] as const;
+export type Permission = (typeof PERMISSIONS)[number];
+
+const ALL: Permission[] = [...PERMISSIONS];
+
+/** Default permission set seeded into `roles.permissions` for each system role. */
+export const DEFAULT_ROLE_PERMISSIONS: Record<RoleCode, Permission[]> = {
+  SUPER_ADMIN: ALL,
+  LND_ADMIN: ALL.filter((p) => !['role:manage', 'retention:purge', 'integration:manage'].includes(p)),
+  MANAGER: [
+    'user:read',
+    'department:read',
+    'matrix:read',
+    'allocation:manage',
+    'bundle:read',
+    'course:read',
+    'assignment:create',
+    'assignment:read',
+    'learning:self',
+    'attempt:review',
+    'attempt:grade',
+    'report:read',
+    'report:export',
+    'certificate:read',
+  ],
+  EMPLOYEE: ['learning:self', 'course:read', 'certificate:read'],
+  AUDITOR: [
+    'user:read',
+    'department:read',
+    'audit:read',
+    'matrix:read',
+    'bundle:read',
+    'course:read',
+    'assignment:read',
+    'report:read',
+    'report:export',
+    'certificate:read',
+  ],
+};
+
+/** Roles whose scope covers the whole tenant when granted with scope TENANT. */
+export const TENANT_WIDE_ROLES: RoleCode[] = ['SUPER_ADMIN', 'LND_ADMIN', 'AUDITOR'];
+
+export function hasPermission(granted: readonly string[], required: Permission): boolean {
+  return granted.includes(required);
+}

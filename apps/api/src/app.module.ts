@@ -1,0 +1,30 @@
+import { DynamicModule, Module } from '@nestjs/common';
+import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { AllExceptionsFilter } from './common/exception.filter';
+import { CoreModule } from './common/core.module';
+import type { AppConfig } from './config/config';
+import { AuditController } from './modules/audit/audit.controller';
+import { DeliveryModule } from './modules/delivery/delivery.module';
+import { HealthController } from './modules/health/health.controller';
+import { AuthGuard, PolicyGuard, RateLimitGuard } from './modules/iam/guards';
+import { IamModule } from './modules/iam/iam.module';
+import { MatrixModule } from './modules/matrix/matrix.module';
+import { OrgController } from './modules/org/org.controller';
+
+@Module({})
+export class AppModule {
+  static forConfig(config: AppConfig): DynamicModule {
+    return {
+      module: AppModule,
+      imports: [CoreModule.forConfig(config), IamModule, MatrixModule, DeliveryModule],
+      controllers: [HealthController, OrgController, AuditController],
+      providers: [
+        { provide: APP_FILTER, useClass: AllExceptionsFilter },
+        // Order matters: rate limit, then authenticate, then authorise.
+        { provide: APP_GUARD, useExisting: RateLimitGuard },
+        { provide: APP_GUARD, useExisting: AuthGuard },
+        { provide: APP_GUARD, useExisting: PolicyGuard },
+      ],
+    };
+  }
+}

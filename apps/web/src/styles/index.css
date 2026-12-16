@@ -1,0 +1,50 @@
+@import './tokens.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    font-size: var(--text-base);
+    color: var(--text-primary);
+    background: var(--bg-app);
+    -webkit-font-smoothing: antialiased;
+  }
+  [data-theme='dark'] {
+    color-scheme: dark;
+    /* Tokens the spec does not override for dark mode, tuned for contrast. */
+    --pill-review-bg: #431407;
+    --pill-review-fg: #FDBA74;
+    --pill-floating-border: #B45309;
+    --pill-dedicated-border: #15803D;
+    --cell-border: #94A3B8;
+  }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: var(--bg-app);
+  }
+  :focus-visible {
+    outline: 2px solid var(--brand-primary);
+    outline-offset: 2px;
+  }
+}
+
+@layer utilities {
+  .skeleton {
+    background: linear-gradient(90deg, var(--bg-surface-subtle) 0%, var(--bg-surface-hover) 50%, var(--bg-surface-subtle) 100%);
+    background-size: 200% 100%;
+    animation: sf-shimmer 1.2s ease-in-out infinite;
+    border-radius: var(--radius-sm);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .skeleton { animation: none; }
+  }
+}
+
+@keyframes sf-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}

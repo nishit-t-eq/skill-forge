@@ -1,0 +1,293 @@
+import { createHash } from 'node:crypto';
+import { DEFAULT_ROLE_PERMISSIONS, ROLE_CODES, type RoleCode } from '@skillforge/shared';
+import type { DB } from '../db/database';
+import { newId } from '../db/ids';
+import type { ModuleType, ResourceModel } from '../db/types';
+import { blockTypeFor, planCourseDays } from '../modules/delivery/assignment.service';
+
+/**
+ * Demo data (spec Section 17) with made-up names (user decision 2026-12-16).
+ * Reproduces the reference screenshot week, Dec 14–18 2026.
+ */
+export const DEMO_DOMAIN = 'skillforge.test';
+export const DEMO_WEEK = ['2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18'] as const;
+
+const ROLE_NAMES: Record<RoleCode, string> = {
+  SUPER_ADMIN: 'Super Admin',
+  LND_ADMIN: 'L&D Admin',
+  MANAGER: 'Manager',
+  EMPLOYEE: 'Employee',
+  AUDITOR: 'Auditor',
+};
+
+interface SeedUser {
+  key: string;
+  email: string;
+  fullName: string;
+  code: string;
+  jobTitle: string;
+  stack: string | null;
+  dept: string;
+  manager?: string;
+  model: ResourceModel;
+  roles: RoleCode[];
+}
+
+const USERS: SeedUser[] = [
+  { key: 'admin', email: 'admin', fullName: 'VERA KOVAC', code: 'E001', jobTitle: 'Platform Owner', stack: null, dept: 'Operations', model: 'UNASSIGNED', roles: ['SUPER_ADMIN'] },
+  { key: 'lnd', email: 'lnd', fullName: 'HELENA BROOKS', code: 'E002', jobTitle: 'L&D Lead', stack: null, dept: 'Operations', model: 'UNASSIGNED', roles: ['LND_ADMIN'] },
+  { key: 'auditor', email: 'auditor', fullName: 'GITA RAO', code: 'E003', jobTitle: 'Compliance Auditor', stack: null, dept: 'Operations', model: 'UNASSIGNED', roles: ['AUDITOR'] },
+  { key: 'mgrEng', email: 'manager.eng', fullName: 'MARCUS REID', code: 'E004', jobTitle: 'Engineering Manager', stack: 'Engineering', dept: 'Engineering', model: 'UNASSIGNED', roles: ['MANAGER', 'EMPLOYEE'] },
+  { key: 'mgrSales', email: 'manager.sales', fullName: 'DANIELA CRUZ', code: 'E005', jobTitle: 'Sales Manager', stack: 'Sales', dept: 'Sales', model: 'UNASSIGNED', roles: ['MANAGER', 'EMPLOYEE'] },
+  { key: 'ravi', email: 'ravi', fullName: 'RAVI KUMAR SHAH', code: 'E101', jobTitle: 'Software Engineer', stack: 'Engineering', dept: 'Engineering', manager: 'mgrEng', model: 'FLOATING', roles: ['EMPLOYEE'] },
+  { key: 'priya', email: 'priya', fullName: 'PRIYA MEHRA DESAI', code: 'E102', jobTitle: 'Python Developer', stack: 'Python Developers', dept: 'Python Developers', manager: 'mgrEng', model: 'DEDICATED', roles: ['EMPLOYEE'] },
+  { key: 'tomas', email: 'tomas', fullName: 'TOMAS LINDQVIST', code: 'E103', jobTitle: 'SEO Specialist', stack: 'SEO & Organic', dept: 'SEO & Organic', manager: 'mgrEng', model: 'DEDICATED', roles: ['EMPLOYEE'] },
+  { key: 'kiran', email: 'kiran', fullName: 'KIRAN JOSHI', code: 'E104', jobTitle: 'Software Engineer', stack: 'Engineering', dept: 'Engineering', manager: 'mgrEng', model: 'DEDICATED', roles: ['EMPLOYEE'] },
+  { key: 'omar', email: 'omar', fullName: 'OMAR FARUK', code: 'E105', jobTitle: 'Software Engineer', stack: 'Engineering', dept: 'Engineering', manager: 'mgrEng', model: 'BENCH', roles: ['EMPLOYEE'] },
+  { key: 'nina', email: 'nina', fullName: 'NINA PETROVA', code: 'E106', jobTitle: 'Graduate Engineer', stack: 'Engineering', dept: 'Engineering', manager: 'mgrEng', model: 'BENCH', roles: ['EMPLOYEE'] },
+  { key: 'sofia', email: 'sofia', fullName: 'SOFIA ROSSI', code: 'E201', jobTitle: 'Account Executive', stack: 'Sales', dept: 'Sales', manager: 'mgrSales', model: 'BENCH', roles: ['EMPLOYEE'] },
+  { key: 'liam', email: 'liam', fullName: 'LIAM OCONNOR', code: 'E202', jobTitle: 'Sales Executive', stack: 'Sales', dept: 'Sales', manager: 'mgrSales', model: 'DEDICATED', roles: ['EMPLOYEE'] },
+];
+
+const DEPARTMENTS = ['Engineering', 'Python Developers', 'SEO & Organic', 'Sales', 'Customer Success', 'Operations'];
+
+/** [user key, day index 0–4, project, hours] — floating engineer totals 24h deployed / 16h bench. */
+const ALLOCATIONS: [string, number, string, number][] = [
+  ['ravi', 0, 'Northwind Portal', 4],
+  ['ravi', 0, 'Bluefin Analytics', 4],
+  ['ravi', 1, 'Bluefin Analytics', 5.5],
+  ['ravi', 1, 'Northwind Portal', 2.5],
+  ['ravi', 2, 'Bluefin Analytics', 8],
+  ...[0, 1, 2, 3, 4].map((d) => ['priya', d, 'Orchid CRM', 8] as [string, number, string, number]),
+  ...[0, 1, 2, 3, 4].map((d) => ['tomas', d, 'SEO Work', 8] as [string, number, string, number]),
+  ['kiran', 0, 'Lumen Health', 3],
+  ...[0, 1, 2, 3, 4].map((d) => ['liam', d, 'Enterprise Pipeline', 8] as [string, number, string, number]),
+];
+
+interface SeedCourse {
+  key: string;
+  title: string;
+  category: string;
+  moduleType: ModuleType;
+  passing: number;
+  config: Record<string, unknown>;
+  proctored?: boolean;
+  timeLimit?: number;
+}
+
+const COURSES: SeedCourse[] = [
+  { key: 'git', title: 'Git Fundamentals', category: 'Engineering', moduleType: 'SCORM_2004', passing: 70, config: { launch: 'index.html', questions: 5 } },
+  { key: 'security', title: 'Security Awareness', category: 'Compliance', moduleType: 'ASSET_QUIZ', passing: 80, config: { assets: [], quiz: { question_ids: [], shuffle_questions: true, shuffle_options: true, show_explanations: true } } },
+  { key: 'objections', title: 'Sales Objection Terms', category: 'Sales', moduleType: 'FLASHCARDS', passing: 80, config: { cards_per_session: 10, mastery_threshold_pct: 80, algorithm: 'LEITNER' } },
+  { key: 'crm', title: 'CRM Scenarios', category: 'Sales', moduleType: 'PRACTICE_TEST', passing: 70, config: { question_ids: [], time_limit_minutes: null, allow_hints: true, unlimited_attempts: true, show_answers_after_submit: true } },
+  { key: 'dataReflection', title: 'Data Handling Reflection', category: 'Compliance', moduleType: 'HOMEWORK_HELPER', passing: 70, config: { instructions_md: 'Describe how you classify and store customer data.', submission_type: 'TEXT_OR_FILE', allow_ai_hint_scaffold: false } },
+  { key: 'pitch', title: 'Product Pitch Mastery', category: 'Sales', moduleType: 'GUIDED_LEARNING', passing: 70, config: { steps: [] } },
+  { key: 'consultative', title: 'Consultative Selling Exam', category: 'Sales', moduleType: 'DESCRIPTIVE_EXAM', passing: 70, config: { question_ids: [], grading_mode: 'RUBRIC_AUTO_OR_MANUAL', rubric_min_score_pct: 70, allow_llm_draft: false }, proctored: true, timeLimit: 30 },
+  { key: 'aiTools', title: 'Responsible AI Tool Usage', category: 'Engineering', moduleType: 'ASSET_QUIZ', passing: 80, config: { assets: [], quiz: { question_ids: [], shuffle_questions: true, shuffle_options: true, show_explanations: true } } },
+];
+
+const BUNDLES: { key: string; title: string; description: string; stack: string | null; courses: string[] }[] = [
+  { key: 'ENG-ONBOARD-01', title: 'ENG-ONBOARD-01 · Engineering Onboarding', description: 'Version control, security basics and responsible AI use for new engineers.', stack: 'Engineering', courses: ['git', 'security', 'aiTools'] },
+  { key: 'SALES-CERT-01', title: 'SALES-CERT-01 · Sales Certification', description: 'Objection handling, CRM practice, pitch and the consultative selling exam.', stack: 'Sales', courses: ['objections', 'crm', 'pitch', 'consultative'] },
+  { key: 'SECURITY-MANDATORY', title: 'SECURITY-MANDATORY · Annual Security', description: 'Mandatory yearly security and data handling.', stack: null, courses: ['security', 'dataReflection'] },
+  { key: 'AI-TOOL-USAGE', title: 'AI-TOOL-USAGE · AI Tools at Work', description: 'Safe and effective use of AI assistants.', stack: null, courses: ['aiTools'] },
+];
+
+/** Default integrity policy from spec Section 6.3. */
+export const DEFAULT_INTEGRITY_RULES = {
+  starting_score: 100,
+  rules: {
+    FOCUS_LOST: { first_free: 2, weight: 10, high_weight_after: 3, high_weight: 25, max_events_cap: 100 },
+    FULLSCREEN_EXIT: { weight: 20, cap: 60 },
+    PASTE_DETECTED: { weight: 25, min_chars_trigger: 20, cap: 75 },
+    DEVTOOLS_SUSPECTED: { weight: 40, severity: 'HIGH' },
+    DUPLICATE_SESSION: { weight: 60, fatal: true },
+    IMPOSSIBLE_LATENCY: { weight: 30, ratio_threshold: 0.15 },
+    IP_UA_CHANGE: { weight: 35 },
+    TAB_AWAY_TOTAL_SECONDS: { weight_per_30s: 10, cap: 50 },
+  },
+  verdicts: { CLEAN_MIN_SCORE: 80, REVIEW_MIN_SCORE: 40, INVALID_BELOW: 40 },
+  fatal_events: ['DUPLICATE_SESSION'],
+};
+
+export async function seedDemo(db: DB): Promise<{ tenantId: string; users: Record<string, string> }> {
+  return db.transaction().execute(async (tx) => {
+    const tenantId = newId();
+    await tx
+      .insertInto('tenants')
+      .values({ id: tenantId, name: 'SkillForge Demo', primary_domain: DEMO_DOMAIN, settings: JSON.stringify({ autoProvision: false }) })
+      .execute();
+
+    const deptIds: Record<string, string> = {};
+    for (const name of DEPARTMENTS) {
+      deptIds[name] = newId();
+      await tx.insertInto('departments').values({ id: deptIds[name]!, tenant_id: tenantId, name }).execute();
+    }
+
+    const roleIds = {} as Record<RoleCode, string>;
+    for (const code of ROLE_CODES) {
+      roleIds[code] = newId();
+      await tx
+        .insertInto('roles')
+        .values({
+          id: roleIds[code],
+          tenant_id: tenantId,
+          code,
+          name: ROLE_NAMES[code],
+          permissions: JSON.stringify(DEFAULT_ROLE_PERMISSIONS[code]),
+          is_system: true,
+        })
+        .execute();
+    }
+
+    const userIds: Record<string, string> = {};
+    for (const u of USERS) userIds[u.key] = newId();
+    // Managers first so manager_id foreign keys resolve.
+    const ordered = [...USERS].sort((a, b) => Number(Boolean(a.manager)) - Number(Boolean(b.manager)));
+    for (const u of ordered) {
+      await tx
+        .insertInto('users')
+        .values({
+          id: userIds[u.key]!,
+          tenant_id: tenantId,
+          email: `${u.email}@${DEMO_DOMAIN}`,
+          employee_code: u.code,
+          full_name: u.fullName,
+          job_title: u.jobTitle,
+          tech_stack: u.stack,
+          department_id: deptIds[u.dept] ?? null,
+          manager_id: u.manager ? userIds[u.manager]! : null,
+          resource_model: u.model,
+          weekly_capacity_hours: 40,
+        })
+        .execute();
+      for (const code of u.roles) {
+        await tx
+          .insertInto('user_roles')
+          .values({ id: newId(), user_id: userIds[u.key]!, role_id: roleIds[code], scope_type: code === 'EMPLOYEE' ? 'SELF' : 'TENANT' })
+          .execute();
+      }
+    }
+
+    for (const [key, day, project, hours] of ALLOCATIONS) {
+      await tx
+        .insertInto('resource_allocations')
+        .values({ id: newId(), tenant_id: tenantId, user_id: userIds[key]!, allocation_date: DEMO_WEEK[day]!, project_name: project, hours, source: 'RESOURCE_SYNC' })
+        .execute();
+    }
+
+    const policyId = newId();
+    await tx
+      .insertInto('integrity_policies')
+      .values({ id: policyId, tenant_id: tenantId, name: 'Default standard-browser policy', rules: JSON.stringify(DEFAULT_INTEGRITY_RULES), is_default: true })
+      .execute();
+
+    const adminId = userIds.admin!;
+    const courseInfo: Record<string, { id: string; versionId: string; moduleType: ModuleType; title: string }> = {};
+    for (const c of COURSES) {
+      const id = newId();
+      const versionId = newId();
+      const config = JSON.stringify(c.config);
+      await tx.insertInto('courses').values({ id, tenant_id: tenantId, title: c.title, category: c.category, created_by: adminId }).execute();
+      await tx
+        .insertInto('course_versions')
+        .values({
+          id: versionId,
+          course_id: id,
+          version_number: 1,
+          module_type: c.moduleType,
+          config,
+          passing_score: c.passing,
+          time_limit_minutes: c.timeLimit ?? null,
+          is_proctored: c.proctored ?? false,
+          integrity_policy_id: c.proctored ? policyId : null,
+          content_hash: createHash('sha256').update(config).digest('hex'),
+          published_at: new Date('2026-12-01T09:00:00Z'),
+          created_by: adminId,
+        })
+        .execute();
+      await tx.updateTable('courses').set({ current_version_id: versionId }).where('id', '=', id).execute();
+      courseInfo[c.key] = { id, versionId, moduleType: c.moduleType, title: c.title };
+    }
+
+    const bundleIds: Record<string, string> = {};
+    for (const b of BUNDLES) {
+      const id = newId();
+      bundleIds[b.key] = id;
+      await tx.insertInto('bundles').values({ id, tenant_id: tenantId, title: b.title, description: b.description, target_stack: b.stack, created_by: adminId }).execute();
+      let seq = 1;
+      for (const ck of b.courses) {
+        await tx.insertInto('bundle_items').values({ id: newId(), bundle_id: id, course_id: courseInfo[ck]!.id, sequence_order: seq++ }).execute();
+      }
+    }
+
+    // Assignments: bench employees learning during the demo week, plus one overdue mandatory bundle.
+    const assign = async (opts: {
+      user: string;
+      by: string;
+      bundle: string;
+      reason: 'BENCH' | 'SKILL_GAP' | 'MANDATORY';
+      days: string[];
+      start: string;
+      due: string;
+      hours: number;
+      completedThrough?: string;
+      progress?: number;
+    }) => {
+      const b = BUNDLES.find((x) => x.key === opts.bundle)!;
+      const courses = b.courses.map((k) => courseInfo[k]!);
+      const assignmentId = newId();
+      await tx
+        .insertInto('assignments')
+        .values({
+          id: assignmentId,
+          tenant_id: tenantId,
+          assignee_id: userIds[opts.user]!,
+          assigned_by_id: userIds[opts.by]!,
+          bundle_id: bundleIds[opts.bundle]!,
+          reason: opts.reason,
+          start_date: opts.start,
+          due_date: opts.due,
+          scheduled_hours_per_day: opts.hours,
+        })
+        .execute();
+      for (const [i, c] of courses.entries()) {
+        await tx
+          .insertInto('enrollments')
+          .values({
+            id: newId(),
+            assignment_id: assignmentId,
+            course_id: c.id,
+            course_version_id: c.versionId,
+            status: i === 0 && opts.progress ? 'IN_PROGRESS' : 'NOT_STARTED',
+            progress_pct: i === 0 ? (opts.progress ?? 0) : 0,
+            started_at: i === 0 && opts.progress ? new Date(`${opts.start}T09:00:00Z`) : null,
+          })
+          .execute();
+      }
+      for (const p of planCourseDays(opts.days, courses)) {
+        await tx
+          .insertInto('learning_schedule_blocks')
+          .values({
+            id: newId(),
+            tenant_id: tenantId,
+            user_id: userIds[opts.user]!,
+            assignment_id: assignmentId,
+            course_id: p.course.id,
+            schedule_date: p.date,
+            planned_hours: opts.hours,
+            block_type: blockTypeFor(p.course.moduleType),
+            status: opts.completedThrough && p.date <= opts.completedThrough ? 'COMPLETED' : 'PLANNED',
+            created_by: userIds[opts.by]!,
+          })
+          .execute();
+      }
+    };
+
+    await assign({ user: 'omar', by: 'mgrEng', bundle: 'ENG-ONBOARD-01', reason: 'BENCH', days: [...DEMO_WEEK], start: '2026-12-14', due: '2026-12-18', hours: 4, completedThrough: '2026-12-15', progress: 60 });
+    await assign({ user: 'sofia', by: 'mgrSales', bundle: 'SALES-CERT-01', reason: 'BENCH', days: [...DEMO_WEEK], start: '2026-12-14', due: '2026-12-18', hours: 3, completedThrough: '2026-12-14', progress: 40 });
+    await assign({ user: 'nina', by: 'mgrEng', bundle: 'SECURITY-MANDATORY', reason: 'SKILL_GAP', days: ['2026-12-09', '2026-12-10', '2026-12-11'], start: '2026-12-09', due: '2026-12-11', hours: 2, progress: 30 });
+
+    return { tenantId, users: userIds };
+  });
+}

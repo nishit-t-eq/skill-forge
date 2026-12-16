@@ -1,0 +1,97 @@
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { weekDays } from '@skillforge/shared';
+import { SearchX, TriangleAlert } from 'lucide-react';
+import { useCallback, useRef, useState } from 'react';
+import { Button } from '@/components/ui/Button';
+import { Card } from '@/components/ui/Card';
+import { StateMessage } from '@/components/ui/StateMessage';
+import { todayIso } from '@/lib/formatters';
+import { useCan } from '@/lib/permissions';
+import { AssignBundleDrawer } from './AssignBundleDrawer';
+import { fetchWeeklyMatrix, matrixKeys } from './matrixApi';
+import { MatrixGrid, MatrixGridSkeleton } from './MatrixGrid';
+import { MatrixToolbar } from './MatrixToolbar';
+import { useMatrixFilters } from './useMatrixFilters';
+import { useMatrixShortcuts } from './useMatrixShortcuts';
+
+export function WeeklyMatrixPage() {
+  const { filters, isCurrentWeek, update, prevWeek, nextWeek, thisWeek } = useMatrixFilters();
+  const canAssign = useCan('assignment:create');
+  const searchRef = useRef<HTMLInputElement>(null);
+  const [drawer, setDrawer] = useState<{ open: boolean; ids: string[]; key: number }>({ open: false, ids: [], key: 0 });
+  const today = todayIso();
+
+  const query = useQuery({
+    queryKey: matrixKeys.week(filters),
+    queryFn: ({ signal }) => fetchWeeklyMatrix(filters, signal),
+    placeholderData: keepPreviousData,
+  });
+
+  const openDrawer = useCallback((ids: string[]) => setDrawer((d) => ({ open: true, ids, key: d.key + 1 })), []);
+  const closeDrawer = useCallback(() => setDrawer((d) => ({ ...d, open: false })), []);
+
+  useMatrixShortcuts(
+    { onPrevWeek: prevWeek, onNextWeek: nextWeek, onToday: thisWeek, onFocusSearch: () => searchRef.current?.focus() },
+    !drawer.open,
+  );
+
+  const data = query.data;
+  const days = data?.days.length ? data.days : weekDays(filters.weekStart);
+  const hasFilters = !!(filters.stack || filters.managerId || filters.q || filters.status !== 'ALL');
+
+  return (
+    <Card className="overflow-hidden">
+      <MatrixToolbar
+        ref={searchRef}
+        filters={filters}
+        isCurrentWeek={isCurrentWeek}
+        stacks={data?.filters.stacks ?? []}
+        managers={data?.filters.managers ?? []}
+        canAssign={canAssign}
+        onPrevWeek={prevWeek}
+        onNextWeek={nextWeek}
+        onThisWeek={thisWeek}
+        onChange={update}
+        onAssign={() => openDrawer([])}
+      />
+      <div aria-busy={query.isFetching} className={query.isPlaceholderData ? 'opacity-60 transition-opacity' : undefined}>
+        {query.isPending ? (
+          <MatrixGridSkeleton />
+        ) : query.isError ? (
+          <StateMessage
+            role="alert"
+            icon={TriangleAlert}
+            title="Couldn’t load the weekly matrix"
+            body={query.error.message}
+            action={<Button onClick={() => void query.refetch()}>Try again</Button>}
+          />
+        ) : data && data.rows.length === 0 ? (
+          <StateMessage
+            icon={SearchX}
+            title={hasFilters ? 'No one matches these filters' : 'No team members to show'}
+            body={hasFilters ? 'Try clearing a filter or searching for someone else.' : 'People who report to you will appear here.'}
+            action={
+              hasFilters ? (
+                <Button onClick={() => update({ stack: '', manager: '', status: 'ALL', q: '' })}>Clear filters</Button>
+              ) : undefined
+            }
+          />
+        ) : data ? (
+          <MatrixGrid days={days} rows={data.rows} today={today} canAssign={canAssign} onAssign={(id) => openDrawer([id])} />
+        ) : null}
+      </div>
+      {canAssign && drawer.open && (
+        <AssignBundleDrawer
+          key={drawer.key}
+          open={drawer.open}
+          onClose={closeDrawer}
+          rows={data?.rows ?? []}
+          days={days}
+          today={today}
+          preselectedIds={drawer.ids}
+        />
+      )}
+      <p className="sr-only">Keyboard shortcuts: left and right arrows change week, T returns to the current week, slash focuses search.</p>
+    </Card>
+  );
+}

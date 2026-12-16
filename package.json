@@ -1,0 +1,27 @@
+{
+  "name": "skillforge",
+  "private": true,
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "test": "pnpm -r test",
+    "dev:api": "pnpm --filter @skillforge/api dev",
+    "dev:web": "pnpm --filter @skillforge/web dev",
+    "migrate": "pnpm --filter @skillforge/api migrate",
+    "seed:demo": "pnpm --filter @skillforge/api seed:demo"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^9.39.5",
+    "prettier": "^3.10.3",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.76.0",
+    "vitest": "^3.2.7"
+  }
+}

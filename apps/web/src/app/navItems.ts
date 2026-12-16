@@ -1,0 +1,97 @@
+import type { Permission } from '@skillforge/shared';
+import {
+  ChartBar,
+  ClipboardCheck,
+  GraduationCap,
+  LayoutGrid,
+  Package,
+  PenTool,
+  Plug,
+  Users,
+  type LucideIcon,
+} from 'lucide-react';
+
+export interface NavItem {
+  key: string;
+  path: string;
+  label: string;
+  subtitle: string;
+  icon: LucideIcon;
+  permission: Permission;
+}
+
+export const NAV_ITEMS: NavItem[] = [
+  {
+    key: 'matrix',
+    path: '/matrix',
+    label: 'Weekly Matrix Grid',
+    subtitle: "View and manage your team's weekly learning & bench schedule at a glance",
+    icon: LayoutGrid,
+    permission: 'matrix:read',
+  },
+  {
+    key: 'my-learning',
+    path: '/my-learning',
+    label: 'My Learning',
+    subtitle: 'Your assigned bundles, due dates and progress',
+    icon: GraduationCap,
+    permission: 'learning:self',
+  },
+  {
+    key: 'bundles',
+    path: '/bundles',
+    label: 'Assignments & Bundles',
+    subtitle: 'Curate learning bundles and track assignments',
+    icon: Package,
+    permission: 'bundle:read',
+  },
+  {
+    key: 'review',
+    path: '/review',
+    label: 'Review & Grading Queue',
+    subtitle: 'Flagged attempts and submissions awaiting manual grading',
+    icon: ClipboardCheck,
+    permission: 'attempt:review',
+  },
+  {
+    key: 'content',
+    path: '/content',
+    label: 'Content Studio',
+    subtitle: 'Build, version and publish courses',
+    icon: PenTool,
+    permission: 'course:publish',
+  },
+  {
+    key: 'reports',
+    path: '/reports',
+    label: 'Reports & Exports',
+    subtitle: 'Dashboards and scheduled exports',
+    icon: ChartBar,
+    permission: 'report:read',
+  },
+  {
+    key: 'users',
+    path: '/users',
+    label: 'Users & Roles',
+    subtitle: 'People, departments and role grants',
+    icon: Users,
+    permission: 'user:manage',
+  },
+  {
+    key: 'integrations',
+    path: '/integrations',
+    label: 'Integrations & Retention',
+    subtitle: 'Connected systems, data retention and audit',
+    icon: Plug,
+    permission: 'integration:manage',
+  },
+];
+
+export function visibleNavItems(permissions: readonly string[]): NavItem[] {
+  return NAV_ITEMS.filter((item) => permissions.includes(item.permission));
+}
+
+/** Where a user lands after sign-in: Matrix for managers and admins, My Learning for employees. */
+export function homePathFor(permissions: readonly string[]): string {
+  return visibleNavItems(permissions)[0]?.path ?? '/no-access';
+}

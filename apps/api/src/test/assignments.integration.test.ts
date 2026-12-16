@@ -1,0 +1,134 @@
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import type { BundleSummary, WeeklyMatrixResponse } from '@skillforge/shared';
+import request from 'supertest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { DB } from '../db/database';
+import { bootApp, login, resetDatabase } from './helpers';
+
+describe('assignments and resource sync', () => {
+  let app: NestExpressApplication;
+  let db: DB;
+  let users: Record<string, string>;
+  let tokens: Record<string, string>;
+  let bundles: BundleSummary[];
+
+  beforeAll(async () => {
+    ({ db, users } = await resetDatabase());
+    app = await bootApp();
+    tokens = {};
+    for (const who of ['admin', 'manager.eng', 'manager.sales', 'ravi', 'omar']) tokens[who] = (await login(app, who)).token;
+    bundles = (await request(app.getHttpServer()).get('/api/v1/bundles').set('authorization', `Bearer ${tokens['manager.eng']}`).expect(200)).body;
+  });
+  afterAll(async () => {
+    await app.close();
+    await db.destroy();
+  });
+
+  const http = () => request(app.getHttpServer());
+  const bundle = (key: string) => bundles.find((b) => b.title.startsWith(key))!;
+  const assign = (who: string, body: Record<string, unknown>) =>
+    http().post('/api/v1/assignments').set('authorization', `Bearer ${tokens[who]}`).send(body);
+  const base = (assigneeIds: string[]) => ({
+    assigneeIds,
+    bundleId: bundle('AI-TOOL-USAGE').id,
+    reason: 'BENCH',
+    startDate: '2026-12-15',
+    dueDate: '2026-12-16',
+    hoursPerDay: 4,
+  });
+
+  it('lists bundles with their courses in order', () => {
+    expect(bundles).toHaveLength(4);
+    expect(bundle('ENG-ONBOARD-01').courses.map((c) => c.title)).toEqual(['Git Fundamentals', 'Security Awareness', 'Responsible AI Tool Usage']);
+  });
+
+  it('rejects a day without enough free hours', async () => {
+    const res = await assign('manager.eng', { ...base([users.ravi!]), startDate: '2026-12-14', dueDate: '2026-12-14', hoursPerDay: 1 }).expect(422);
+    expect(res.body.error).toMatchObject({ code: 'CAPACITY_EXCEEDED', details: { date: '2026-12-14', freeHours: 0 } });
+  });
+
+  it('schedules learning into bench hours and records event and audit entries', async () => {
+    const res = await assign('manager.eng', base([users.kiran!])).expect(201);
+    const [assignmentId] = res.body.assignmentIds as string[];
+
+    const matrix = (
+      await http().get('/api/v1/matrix/weekly?weekStart=2026-12-14').set('authorization', `Bearer ${tokens['manager.eng']}`).expect(200)
+    ).body as WeeklyMatrixResponse;
+    const kiran = matrix.rows.find((r) => r.user.id === users.kiran)!;
+    expect(kiran.summary).toMatchObject({ deployedHours: 3, trainingHours: 8, benchHours: 29 });
+    expect(kiran.days[1]!.blocks[0]).toMatchObject({ kind: 'LEARNING', title: 'Responsible AI Tool Usage', hours: 4, blockType: 'LEARNING' });
+
+    const event = await db.selectFrom('domain_events').selectAll().where('aggregate_id', '=', assignmentId!).executeTakeFirstOrThrow();
+    expect(event.event_type).toBe('assignment.created');
+    const audit = await db.selectFrom('audit_logs').selectAll().where('resource_id', '=', assignmentId!).executeTakeFirstOrThrow();
+    expect(audit.action).toBe('assignment.create');
+    expect(audit.actor_id).toBe(users.mgrEng);
+  });
+
+  it('is all-or-nothing across several employees', async () => {
+    const before = await db.selectFrom('assignments').select(db.fn.countAll<number>().as('n')).executeTakeFirstOrThrow();
+    await assign('manager.eng', { ...base([users.nina!, users.priya!]) }).expect(422);
+    const after = await db.selectFrom('assignments').select(db.fn.countAll<number>().as('n')).executeTakeFirstOrThrow();
+    expect(Number(after.n)).toBe(Number(before.n));
+  });
+
+  it('does not let a manager assign outside their team or an employee assign at all', async () => {
+    await assign('manager.eng', base([users.sofia!])).expect(403);
+    await assign('ravi', base([users.ravi!])).expect(403);
+  });
+
+  it('validates the request body', async () => {
+    const res = await assign('manager.eng', { ...base([users.nina!]), dueDate: '2026-12-01' }).expect(400);
+    expect(res.body.error.code).toBe('VALIDATION_FAILED');
+    await assign('manager.eng', { ...base([users.nina!]), startDate: '2026-12-19', dueDate: '2026-12-20' }).expect(422);
+  });
+
+  it('shows assignments in the employee’s My Learning list', async () => {
+    const res = await http().get('/api/v1/me/assignments').set('authorization', `Bearer ${tokens.omar}`).expect(200);
+    expect(res.body).toHaveLength(1);
+    expect(res.body[0]).toMatchObject({ reason: 'BENCH', dueDate: '2026-12-18', progressPct: 20 });
+    expect(res.body[0].courses.map((c: { title: string }) => c.title)).toEqual(['Git Fundamentals', 'Security Awareness', 'Responsible AI Tool Usage']);
+  });
+
+  it('syncs allocations from the resource system (admin only)', async () => {
+    const payload = {
+      records: [
+        {
+          employee_email: 'nina@skillforge.test',
+          week_start: '2026-12-14',
+          model: 'FLOATING',
+          daily_allocations: [
+            { date: '2026-12-17', project: 'Lumen Health', hours: 5 },
+            { date: '2026-12-17', project: 'Lumen Health', hours: 1 },
+          ],
+        },
+        { employee_email: 'ghost@skillforge.test', week_start: '2026-12-14', model: 'BENCH', daily_allocations: [] },
+        { employee_email: 'omar@skillforge.test', week_start: '2026-12-14', model: 'BENCH', daily_allocations: [{ date: '2026-12-25', project: 'X', hours: 1 }] },
+      ],
+    };
+    await http().post('/api/v1/integrations/resource-sync').set('authorization', `Bearer ${tokens['manager.eng']}`).send(payload).expect(403);
+    const res = await http().post('/api/v1/integrations/resource-sync').set('authorization', `Bearer ${tokens.admin}`).send(payload).expect(200);
+    expect(res.body.updated).toBe(1);
+    expect(res.body.skipped.map((s: { email: string }) => s.email)).toEqual(['ghost@skillforge.test', 'omar@skillforge.test']);
+
+    const matrix = (
+      await http().get('/api/v1/matrix/weekly?weekStart=2026-12-14').set('authorization', `Bearer ${tokens.admin}`).expect(200)
+    ).body as WeeklyMatrixResponse;
+    const nina = matrix.rows.find((r) => r.user.id === users.nina)!;
+    expect(nina.user.resourceModel).toBe('FLOATING');
+    expect(nina.days[3]!.blocks).toEqual([{ kind: 'PROJECT', title: 'Lumen Health', hours: 6 }]);
+
+    // Re-syncing the same week replaces, not duplicates.
+    await http().post('/api/v1/integrations/resource-sync').set('authorization', `Bearer ${tokens.admin}`).send(payload).expect(200);
+    const rows = await db.selectFrom('resource_allocations').selectAll().where('user_id', '=', users.nina!).execute();
+    expect(rows).toHaveLength(1);
+  });
+
+  it('scopes the user list and keeps the audit log to tenant-wide readers', async () => {
+    const mine = await http().get('/api/v1/users').set('authorization', `Bearer ${tokens['manager.sales']}`).expect(200);
+    expect(mine.body.map((u: { fullName: string }) => u.fullName).sort()).toEqual(['DANIELA CRUZ', 'LIAM OCONNOR', 'SOFIA ROSSI']);
+    await http().get('/api/v1/audit-logs').set('authorization', `Bearer ${tokens['manager.eng']}`).expect(403);
+    const audit = await http().get('/api/v1/audit-logs?limit=5').set('authorization', `Bearer ${tokens.admin}`).expect(200);
+    expect(audit.body.items.length).toBeGreaterThan(0);
+  });
+});

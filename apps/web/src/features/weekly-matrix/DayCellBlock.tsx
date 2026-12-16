@@ -1,0 +1,98 @@
+import type { MatrixBlock } from '@skillforge/shared';
+import { formatHours } from '@skillforge/shared';
+import { BookOpen, Briefcase, CheckCircle2, ClipboardCheck } from 'lucide-react';
+import { cx } from '@/components/ui/cx';
+
+export type BlockVariant = 'project' | 'learning' | 'exam' | 'completed' | 'overdue';
+
+/** Colour rule from spec §7.4: Completed emerald, Exam violet, Overdue/Review amber-brown, else slate-indigo. */
+export function blockVariant(block: MatrixBlock, overdue: boolean): BlockVariant {
+  if (block.kind === 'PROJECT') return 'project';
+  if (block.status === 'COMPLETED') return 'completed';
+  if (overdue || block.blockType === 'REVIEW') return 'overdue';
+  if (block.blockType === 'EXAM') return 'exam';
+  return 'learning';
+}
+
+const variantClass: Record<BlockVariant, string> = {
+  project: 'bg-cell-active text-white',
+  learning: 'bg-cell-active-alt text-white',
+  exam: 'bg-cell-exam text-white',
+  completed: 'bg-cell-completed text-[#052E16]',
+  overdue: 'bg-cell-warn text-white',
+};
+
+// Learning blocks carry an accent stripe and an icon so they stand apart from project work.
+const variantAccent: Record<BlockVariant, string> = {
+  project: '',
+  learning: 'border-l-4 border-l-white/70',
+  exam: 'border-l-4 border-l-white/70',
+  completed: 'border-l-4 border-l-[#052E16]/40',
+  overdue: 'border-l-4 border-l-white/70',
+};
+
+const VariantIcon: Record<BlockVariant, typeof Briefcase> = {
+  project: Briefcase,
+  learning: BookOpen,
+  exam: ClipboardCheck,
+  completed: CheckCircle2,
+  overdue: BookOpen,
+};
+
+const variantLabel: Record<BlockVariant, string> = {
+  project: 'Project',
+  learning: 'Learning',
+  exam: 'Exam',
+  completed: 'Completed',
+  overdue: 'Overdue',
+};
+
+export interface DayCellBlockProps {
+  blocks: readonly MatrixBlock[];
+  /** True when unfinished learning on this day is past due. */
+  overdue?: boolean;
+  compact?: boolean;
+}
+
+/** One day in the Weekly Matrix: learning/project blocks, or italic muted "Bench" when nothing is scheduled. */
+export function DayCellBlock({ blocks, overdue = false, compact = false }: DayCellBlockProps) {
+  if (blocks.length === 0) {
+    return <span className="block px-1 py-2 text-sm italic text-fg-muted">Bench</span>;
+  }
+  return (
+    <ul className="flex flex-col gap-1">
+      {blocks.map((block, i) => {
+        const variant = blockVariant(block, overdue && block.kind === 'LEARNING');
+        const hoursText = `${formatHours(block.hours)} / day`;
+        const Icon = VariantIcon[variant];
+        return (
+          <li
+            key={`${block.title}-${i}`}
+            data-variant={variant}
+            title={`${variantLabel[variant]}: ${block.title} · ${hoursText}${block.progressPct !== undefined ? ` · ${block.progressPct}%` : ''}`}
+            className={cx(
+              'relative overflow-hidden rounded-sm px-2 shadow-card',
+              compact ? 'py-1' : 'py-1.5',
+              variantClass[variant],
+              variantAccent[variant],
+            )}
+          >
+            <span className="sr-only">{variantLabel[variant]}: </span>
+            <span className="flex items-start gap-1 text-xs font-semibold leading-4">
+              <Icon size={11} aria-hidden="true" className="mt-0.5 shrink-0 opacity-90" />
+              <span className="line-clamp-2 min-w-0 break-words">{block.title}</span>
+            </span>
+            <span className="block text-xs leading-4 opacity-90">{hoursText}</span>
+            {block.progressPct !== undefined && (
+              <span
+                aria-hidden="true"
+                className="absolute bottom-0 left-0 h-[3px] bg-white/80"
+                style={{ width: `${Math.min(100, Math.max(0, block.progressPct))}%` }}
+              />
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}

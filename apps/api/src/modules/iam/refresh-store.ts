@@ -1,0 +1,85 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { Inject, Injectable } from '@nestjs/common';
+import type Redis from 'ioredis';
+import { REDIS } from '../../common/redis';
+import { CONFIG, type AppConfig } from '../../config/config';
+
+interface RefreshRecord {
+  userId: string;
+  tenantId: string;
+  familyId: string;
+}
+
+export type RefreshOutcome =
+  | { ok: true; record: RefreshRecord; token: string }
+  | { ok: false; reason: 'unknown' | 'reused' };
+
+const hash = (token: string) => createHash('sha256').update(token).digest('hex');
+
+/**
+ * Opaque refresh tokens stored hashed in Redis, rotated on every use (ADR-003).
+ * Re-using a rotated token revokes the whole session family.
+ */
+@Injectable()
+export class RefreshStore {
+  private readonly ttlSeconds: number;
+
+  constructor(
+    @Inject(REDIS) private readonly redis: Redis,
+    @Inject(CONFIG) config: AppConfig,
+  ) {
+    this.ttlSeconds = config.REFRESH_TOKEN_TTL_DAYS * 86400;
+  }
+
+  async issue(userId: string, tenantId: string, familyId?: string): Promise<string> {
+    const token = randomBytes(32).toString('base64url');
+    const record: RefreshRecord = { userId, tenantId, familyId: familyId ?? randomBytes(16).toString('hex') };
+    const h = hash(token);
+    await this.redis
+      .multi()
+      .set(`rt:${h}`, JSON.stringify(record), 'EX', this.ttlSeconds)
+      .sadd(`rtf:${record.familyId}`, h)
+      .expire(`rtf:${record.familyId}`, this.ttlSeconds)
+      .sadd(`rtu:${userId}`, record.familyId)
+      .expire(`rtu:${userId}`, this.ttlSeconds)
+      .exec();
+    return token;
+  }
+
+  /** Consumes a refresh token and issues its replacement in the same family. */
+  async rotate(token: string): Promise<RefreshOutcome> {
+    const h = hash(token);
+    const raw = await this.redis.get(`rt:${h}`);
+    if (!raw) return { ok: false, reason: 'unknown' };
+    const record = JSON.parse(raw) as RefreshRecord;
+    // Atomically mark this token as used; a second use means it was stolen or replayed.
+    const first = await this.redis.set(`rtused:${h}`, '1', 'EX', this.ttlSeconds, 'NX');
+    if (first !== 'OK') {
+      await this.revokeFamily(record.familyId);
+      return { ok: false, reason: 'reused' };
+    }
+    const next = await this.issue(record.userId, record.tenantId, record.familyId);
+    return { ok: true, record, token: next };
+  }
+
+  async revokeToken(token: string): Promise<void> {
+    const raw = await this.redis.get(`rt:${hash(token)}`);
+    if (!raw) return;
+    await this.revokeFamily((JSON.parse(raw) as RefreshRecord).familyId);
+  }
+
+  async revokeFamily(familyId: string): Promise<void> {
+    const members = await this.redis.smembers(`rtf:${familyId}`);
+    const pipeline = this.redis.multi();
+    for (const h of members) pipeline.del(`rt:${h}`);
+    pipeline.del(`rtf:${familyId}`);
+    await pipeline.exec();
+  }
+
+  /** Signs a user out everywhere (used when an account is suspended or offboarded). */
+  async revokeAllForUser(userId: string): Promise<void> {
+    const families = await this.redis.smembers(`rtu:${userId}`);
+    for (const f of families) await this.revokeFamily(f);
+    await this.redis.del(`rtu:${userId}`);
+  }
+}

@@ -1,0 +1,98 @@
+/* Design tokens copied verbatim from the master spec §7.1. Do not edit by hand. */
+:root {
+  /* Core Surfaces - Light */
+  --bg-app: #F3F4F8;
+  --bg-surface: #FFFFFF;
+  --bg-surface-subtle: #F8FAFC;
+  --bg-surface-hover: #F1F5F9;
+  --border-subtle: #E2E8F0;
+  --border-strong: #CBD5E1;
+
+  /* Text */
+  --text-primary: #0F172A;
+  --text-secondary: #475569;
+  --text-muted: #94A3B8;
+
+  /* Brand / Primary (Indigo-Violet) */
+  --brand-primary: #4F46E5;
+  --brand-primary-hover: #4338CA;
+  --brand-primary-soft: #EEF2FF;
+  --brand-text-on-primary: #FFFFFF;
+
+  /* Navigation Rail */
+  --nav-bg: #F8FAFC;
+  --nav-icon-default: #64748B;
+  --nav-icon-active-bg: #4F46E5;
+  --nav-icon-active-fg: #FFFFFF;
+
+  /* Semantic Pills & Blocks */
+  --pill-dept-bg: #EDE9FE;
+  --pill-dept-fg: #5B21B6;
+  --pill-floating-bg: #FEF3C7;
+  --pill-floating-fg: #92400E;
+  --pill-floating-border: #F59E0B;
+  --pill-dedicated-bg: #DCFCE7;
+  --pill-dedicated-fg: #166534;
+  --pill-dedicated-border: #22C55E;
+  --pill-review-bg: #FFEDD5;
+  --pill-review-fg: #9A3412;
+
+  /* Matrix Daily Cells */
+  --cell-bg-active: #6366A8;
+  --cell-bg-active-alt: #5B5F97;
+  --cell-bg-warn: #8C5A3C;
+  --cell-bg-exam: #7C3AED;
+  --cell-bg-completed: #10B981;
+  --cell-bg-bench: transparent;
+  --cell-border: #475569;
+
+  /* Shape & Elevation */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 9999px;
+  --shadow-card: 0 1px 3px rgba(15,23,42,0.06), 0 1px 2px rgba(15,23,42,0.04);
+  --shadow-popover: 0 10px 25px rgba(15,23,42,0.12);
+
+  /* Typography */
+  --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', monospace;
+  --text-xs: 11px;
+  --text-sm: 12.5px;
+  --text-base: 14px;
+  --text-lg: 16px;
+  --text-xl: 20px;
+}
+
+[data-theme="dark"] {
+  --bg-app: #0B1120;
+  --bg-surface: #111827;
+  --bg-surface-subtle: #1E293B;
+  --bg-surface-hover: #1E293B;
+  --border-subtle: #1F2937;
+  --border-strong: #334155;
+
+  --text-primary: #F8FAFC;
+  --text-secondary: #CBD5E1;
+  --text-muted: #64748B;
+
+  --brand-primary: #6366F1;
+  --brand-primary-hover: #818CF8;
+  --brand-primary-soft: #1E1B4B;
+
+  --nav-bg: #0F172A;
+  --nav-icon-default: #94A3B8;
+
+  --pill-dept-bg: #312E81;
+  --pill-dept-fg: #C7D2FE;
+  --pill-floating-bg: #451A03;
+  --pill-floating-fg: #FDE68A;
+  --pill-dedicated-bg: #052E16;
+  --pill-dedicated-fg: #86EFAC;
+
+  --cell-bg-active: #4F46E5;
+  --cell-bg-active-alt: #4338CA;
+  --cell-bg-warn: #92400E;
+  --cell-bg-exam: #6D28D9;
+  --cell-bg-completed: #059669;
+}

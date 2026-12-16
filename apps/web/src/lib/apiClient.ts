@@ -1,0 +1,138 @@
+import type { SessionUser } from '@skillforge/shared';
+import { useAuthStore } from './authStore';
+
+export const API_BASE = '/api/v1';
+
+export interface ApiErrorBody {
+  error: { code: string; message: string; details?: Record<string, unknown> };
+}
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly details: Record<string, unknown> | undefined;
+
+  constructor(status: number, code: string, message: string, details?: Record<string, unknown>) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+export interface SessionResponse {
+  accessToken: string;
+  user: SessionUser;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function isErrorBody(value: unknown): value is ApiErrorBody {
+  return isRecord(value) && isRecord(value.error) && typeof value.error.message === 'string';
+}
+
+async function parseBody(res: Response): Promise<unknown> {
+  if (res.status === 204) return undefined;
+  const text = await res.text();
+  if (!text) return undefined;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return text;
+  }
+}
+
+async function toApiError(res: Response): Promise<ApiError> {
+  const body = await parseBody(res);
+  if (isErrorBody(body)) {
+    const { code, message, details } = body.error;
+    return new ApiError(res.status, typeof code === 'string' ? code : 'ERROR', message, details);
+  }
+  return new ApiError(res.status, `HTTP_${res.status}`, res.statusText || 'Request failed');
+}
+
+let refreshInFlight: Promise<SessionResponse | null> | null = null;
+
+/**
+ * Exchange the HttpOnly refresh cookie for a new access token. Concurrent callers share one request.
+ * Resolves to null (and clears the session) when the cookie is missing or expired.
+ */
+export function refreshSession(): Promise<SessionResponse | null> {
+  if (!refreshInFlight) {
+    refreshInFlight = (async () => {
+      try {
+        const res = await fetch(`${API_BASE}/auth/refresh`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { Accept: 'application/json' },
+        });
+        if (!res.ok) {
+          useAuthStore.getState().clear();
+          return null;
+        }
+        const session = (await parseBody(res)) as SessionResponse;
+        useAuthStore.getState().setSession(session.accessToken, session.user);
+        return session;
+      } catch {
+        useAuthStore.getState().clear();
+        return null;
+      } finally {
+        refreshInFlight = null;
+      }
+    })();
+  }
+  return refreshInFlight;
+}
+
+export interface RequestOptions {
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  body?: unknown;
+  query?: Record<string, string | undefined>;
+  signal?: AbortSignal;
+  /** Skip the refresh-and-retry dance (used by auth endpoints themselves). */
+  noRetry?: boolean;
+}
+
+function buildUrl(path: string, query?: Record<string, string | undefined>): string {
+  const params = new URLSearchParams();
+  if (query) {
+    for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== '') params.set(k, v);
+  }
+  const qs = params.toString();
+  return `${API_BASE}${path}${qs ? `?${qs}` : ''}`;
+}
+
+async function send(path: string, opts: RequestOptions): Promise<Response> {
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  const token = useAuthStore.getState().accessToken;
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
+  return fetch(buildUrl(path, opts.query), {
+    method: opts.method ?? 'GET',
+    headers,
+    credentials: 'include',
+    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    signal: opts.signal,
+  });
+}
+
+/** JSON request against `/api/v1`. On a 401 it refreshes the session once and retries. */
+export async function apiRequest<T>(path: string, opts: RequestOptions = {}): Promise<T> {
+  let res = await send(path, opts);
+  if (res.status === 401 && !opts.noRetry) {
+    const session = await refreshSession();
+    if (session) res = await send(path, opts);
+  }
+  if (!res.ok) throw await toApiError(res);
+  return (await parseBody(res)) as T;
+}
+
+export const api = {
+  get: <T>(path: string, query?: Record<string, string | undefined>, signal?: AbortSignal) =>
+    apiRequest<T>(path, { query, signal }),
+  post: <T>(path: string, body?: unknown, opts: Omit<RequestOptions, 'method' | 'body'> = {}) =>
+    apiRequest<T>(path, { ...opts, method: 'POST', body }),
+};

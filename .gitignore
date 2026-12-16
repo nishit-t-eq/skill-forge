@@ -1,2 +1,14 @@
-# 10x-Team private project state
+# 10x-Team private project state (synced to Google Drive)
 .10x/
+
+node_modules/
+dist/
+coverage/
+*.log
+.env
+.env.*
+!.env.example
+playwright-report/
+test-results/
+.DS_Store
+dump.rdb

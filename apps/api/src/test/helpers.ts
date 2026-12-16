@@ -1,0 +1,76 @@
+import { generateKeyPair, SignJWT, exportJWK, createLocalJWKSet, type JWK } from 'jose';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import { sql } from 'kysely';
+import request from 'supertest';
+import { createApp } from '../app';
+import { loadConfig, type AppConfig } from '../config/config';
+import { createDatabase, type DB } from '../db/database';
+import { runMigrations } from '../db/migrate';
+import { DEMO_DOMAIN, seedDemo } from '../seed/demo-seed';
+
+export const TEST_DB_URL = process.env.TEST_DATABASE_URL ?? 'mysql://skillforge:skillforge@127.0.0.1:3306/skillforge_test';
+export const GOOGLE_CLIENT = 'test-client.apps.googleusercontent.com';
+
+export function testConfig(overrides: Record<string, string> = {}): AppConfig {
+  return loadConfig({
+    NODE_ENV: 'test',
+    DATABASE_URL: TEST_DB_URL,
+    REDIS_URL: process.env.TEST_REDIS_URL ?? 'redis://127.0.0.1:6379/1',
+    REDIS_KEY_PREFIX: 'sftest:',
+    JWT_SECRET: 'test-secret-that-is-long-enough-for-hs256-signing',
+    APP_BASE_URL: 'http://localhost:5173',
+    AUTH_DEV_LOGIN: 'true',
+    AUTH_RATE_LIMIT_PER_MINUTE: '1000',
+    GOOGLE_CLIENT_ID: GOOGLE_CLIENT,
+    GOOGLE_CLIENT_SECRET: 'test-secret',
+    GOOGLE_REDIRECT_URI: 'http://localhost:3000/api/v1/auth/google/callback',
+    ...overrides,
+  });
+}
+
+/** Drops every table, re-applies migrations and loads demo data. */
+export async function resetDatabase(): Promise<{ db: DB; users: Record<string, string>; tenantId: string }> {
+  const db = createDatabase(TEST_DB_URL, 4);
+  const tables = await sql<{ name: string }>`
+    SELECT table_name AS name FROM information_schema.tables
+    WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE'`.execute(db);
+  await db.connection().execute(async (conn) => {
+    await sql`SET FOREIGN_KEY_CHECKS = 0`.execute(conn);
+    for (const t of tables.rows) await sql`DROP TABLE ${sql.table(t.name)}`.execute(conn);
+    await sql`SET FOREIGN_KEY_CHECKS = 1`.execute(conn);
+  });
+  await runMigrations(TEST_DB_URL);
+  const seeded = await seedDemo(db);
+  return { db, ...seeded };
+}
+
+export async function bootApp(config = testConfig()): Promise<NestExpressApplication> {
+  const app = await createApp(config);
+  await app.init();
+  return app;
+}
+
+export async function login(app: NestExpressApplication, localPart: string) {
+  const res = await request(app.getHttpServer())
+    .post('/api/v1/auth/dev-login')
+    .send({ email: `${localPart}@${DEMO_DOMAIN}` })
+    .expect(200);
+  const cookie = (res.headers['set-cookie'] as unknown as string[] | undefined)?.find((c) => c.startsWith('sf_rt='));
+  return { token: res.body.accessToken as string, cookie: cookie?.split(';')[0] ?? '', body: res.body };
+}
+
+/** A local RSA key that stands in for Google's signing keys in tests. */
+export async function fakeGoogleKeys() {
+  const { publicKey, privateKey } = await generateKeyPair('RS256');
+  const jwk: JWK = { ...(await exportJWK(publicKey)), kid: 'test-kid', alg: 'RS256', use: 'sig' };
+  const jwks = createLocalJWKSet({ keys: [jwk] });
+  const sign = (claims: Record<string, unknown>) =>
+    new SignJWT(claims)
+      .setProtectedHeader({ alg: 'RS256', kid: 'test-kid' })
+      .setIssuer('https://accounts.google.com')
+      .setAudience(GOOGLE_CLIENT)
+      .setIssuedAt()
+      .setExpirationTime('5m')
+      .sign(privateKey);
+  return { jwks, sign };
+}

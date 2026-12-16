@@ -1,0 +1,52 @@
+import type { Permission } from '@skillforge/shared';
+import { createBrowserRouter, Navigate, Outlet, type RouteObject } from 'react-router-dom';
+import { AuthCallbackPage } from '@/features/auth/AuthCallbackPage';
+import { HomeRedirect, NoAccess, RequireAuth, RequirePermission, SessionBootstrap } from '@/features/auth/guards';
+import { LoginPage } from '@/features/auth/LoginPage';
+import { MyLearningPage } from '@/features/my-learning/MyLearningPage';
+import { ComingSoonPage } from '@/features/placeholder/ComingSoonPage';
+import { WeeklyMatrixPage } from '@/features/weekly-matrix/WeeklyMatrixPage';
+import { NAV_ITEMS } from './navItems';
+import { AppShell } from './shell/AppShell';
+
+const BUILT: Record<string, JSX.Element> = {
+  matrix: <WeeklyMatrixPage />,
+  'my-learning': <MyLearningPage />,
+};
+
+function guarded(permission: Permission, element: JSX.Element): JSX.Element {
+  return <RequirePermission permission={permission}>{element}</RequirePermission>;
+}
+
+export const routes: RouteObject[] = [
+  {
+    element: (
+      <SessionBootstrap>
+        <Outlet />
+      </SessionBootstrap>
+    ),
+    children: [
+      { path: '/login', element: <LoginPage /> },
+      { path: '/auth/callback', element: <AuthCallbackPage /> },
+      {
+        element: <RequireAuth />,
+        children: [
+          {
+            element: <AppShell />,
+            children: [
+              { index: true, element: <HomeRedirect /> },
+              ...NAV_ITEMS.map((item) => ({
+                path: item.path,
+                element: guarded(item.permission, BUILT[item.key] ?? <ComingSoonPage title={item.label} />),
+              })),
+              { path: '/no-access', element: <NoAccess /> },
+              { path: '*', element: <Navigate to="/" replace /> },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+];
+
+export const router = createBrowserRouter(routes);

@@ -1,0 +1,77 @@
+import { CanActivate, ExecutionContext, Inject, Injectable } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
+import type Redis from 'ioredis';
+import type { Request, Response } from 'express';
+import { AUTHENTICATED_KEY, PERMISSION_KEY, PUBLIC_KEY, RATE_LIMIT_KEY } from '../../common/decorators';
+import { AppError } from '../../common/errors';
+import { REDIS } from '../../common/redis';
+import { CONFIG, type AppConfig } from '../../config/config';
+import { TokenService } from './token.service';
+
+/** Verifies the Bearer access token on every non-public route. */
+@Injectable()
+export class AuthGuard implements CanActivate {
+  constructor(
+    private readonly reflector: Reflector,
+    private readonly tokens: TokenService,
+  ) {}
+
+  async canActivate(ctx: ExecutionContext): Promise<boolean> {
+    const isPublic = this.reflector.getAllAndOverride<boolean>(PUBLIC_KEY, [ctx.getHandler(), ctx.getClass()]);
+    if (isPublic) return true;
+    const req = ctx.switchToHttp().getRequest<Request>();
+    const header = req.get('authorization') ?? '';
+    const match = /^Bearer (.+)$/i.exec(header);
+    if (!match?.[1]) throw AppError.unauthorized();
+    req.actor = await this.tokens.verify(match[1]);
+    return true;
+  }
+}
+
+/** Deny by default: a route must be @Public, @Authenticated or declare @RequirePermission (ADR-004). */
+@Injectable()
+export class PolicyGuard implements CanActivate {
+  constructor(private readonly reflector: Reflector) {}
+
+  canActivate(ctx: ExecutionContext): boolean {
+    const targets = [ctx.getHandler(), ctx.getClass()];
+    if (this.reflector.getAllAndOverride<boolean>(PUBLIC_KEY, targets)) return true;
+    const req = ctx.switchToHttp().getRequest<Request>();
+    if (!req.actor) throw AppError.unauthorized();
+    const permission = this.reflector.getAllAndOverride<string>(PERMISSION_KEY, targets);
+    if (permission) {
+      if (!req.actor.permissions.includes(permission)) throw AppError.forbidden();
+      return true;
+    }
+    if (this.reflector.getAllAndOverride<boolean>(AUTHENTICATED_KEY, targets)) return true;
+    throw AppError.forbidden('This route has no access rule.');
+  }
+}
+
+/** Fixed-window per-IP rate limit for routes marked @RateLimited (spec Section 16). */
+@Injectable()
+export class RateLimitGuard implements CanActivate {
+  constructor(
+    private readonly reflector: Reflector,
+    @Inject(REDIS) private readonly redis: Redis,
+    @Inject(CONFIG) private readonly config: AppConfig,
+  ) {}
+
+  async canActivate(ctx: ExecutionContext): Promise<boolean> {
+    const bucket = this.reflector.get<string>(RATE_LIMIT_KEY, ctx.getHandler());
+    if (!bucket) return true;
+    const req = ctx.switchToHttp().getRequest<Request>();
+    const res = ctx.switchToHttp().getResponse<Response>();
+    const windowId = Math.floor(Date.now() / 60000);
+    const key = `rl:${bucket}:${req.ip ?? 'unknown'}:${windowId}`;
+    const count = await this.redis.incr(key);
+    if (count === 1) await this.redis.expire(key, 61);
+    const limit = this.config.AUTH_RATE_LIMIT_PER_MINUTE;
+    res.setHeader('RateLimit-Limit', String(limit));
+    res.setHeader('RateLimit-Remaining', String(Math.max(0, limit - count)));
+    if (count > limit) {
+      throw new AppError(429, 'RATE_LIMITED', 'Too many attempts. Please wait a minute and try again.');
+    }
+    return true;
+  }
+}

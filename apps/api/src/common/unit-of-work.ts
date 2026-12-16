@@ -1,0 +1,81 @@
+import { Inject, Injectable } from '@nestjs/common';
+import type { Transaction } from 'kysely';
+import { DB } from '../db/database';
+import type { Database } from '../db/types';
+import type { Actor, RequestMeta } from './actor';
+
+export interface DomainEventInput {
+  aggregateType: string;
+  aggregateId: string;
+  eventType: string;
+  payload: Record<string, unknown>;
+}
+
+export interface AuditInput {
+  action: string;
+  resourceType?: string;
+  resourceId?: string;
+  details?: Record<string, unknown>;
+}
+
+export interface UowContext {
+  tx: Transaction<Database>;
+  emit(event: DomainEventInput): Promise<void>;
+  audit(entry: AuditInput): Promise<void>;
+}
+
+export interface UowActor {
+  tenantId: string;
+  userId: string | null;
+  email: string | null;
+}
+
+export function toUowActor(actor: Actor): UowActor {
+  return { tenantId: actor.tenantId, userId: actor.userId, email: actor.email };
+}
+
+/**
+ * Runs business writes, domain events (outbox) and audit entries in one transaction (ADR-005).
+ */
+@Injectable()
+export class UnitOfWork {
+  constructor(@Inject(DB) private readonly db: DB) {}
+
+  run<T>(actor: UowActor, meta: RequestMeta | null, fn: (ctx: UowContext) => Promise<T>): Promise<T> {
+    return this.db.transaction().execute(async (tx) => {
+      const ctx: UowContext = {
+        tx,
+        emit: async (e) => {
+          await tx
+            .insertInto('domain_events')
+            .values({
+              tenant_id: actor.tenantId,
+              aggregate_type: e.aggregateType,
+              aggregate_id: e.aggregateId,
+              event_type: e.eventType,
+              actor_id: actor.userId,
+              payload: JSON.stringify(e.payload),
+            })
+            .execute();
+        },
+        audit: async (a) => {
+          await tx
+            .insertInto('audit_logs')
+            .values({
+              tenant_id: actor.tenantId,
+              actor_id: actor.userId,
+              actor_email: actor.email,
+              action: a.action,
+              resource_type: a.resourceType ?? null,
+              resource_id: a.resourceId ?? null,
+              ip_address: meta?.ip ?? null,
+              user_agent: meta?.userAgent ?? null,
+              details: a.details ? JSON.stringify(a.details) : null,
+            })
+            .execute();
+        },
+      };
+      return fn(ctx);
+    });
+  }
+}
