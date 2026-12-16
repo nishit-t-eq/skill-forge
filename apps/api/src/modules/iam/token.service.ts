@@ -7,6 +7,9 @@ import { CONFIG, type AppConfig } from '../../config/config';
 
 const ISSUER = 'skillforge';
 const AUDIENCE = 'skillforge-api';
+/** Viewing cookie for file downloads only (ADR-011): media elements cannot send the Bearer header. */
+const FILE_AUDIENCE = 'skillforge-files';
+export const FILE_SESSION_TTL_SECONDS = 60 * 60;
 
 /** Short-lived HS256 access tokens carrying tenant, roles and permissions (ADR-003, spec 8.3). */
 @Injectable()
@@ -18,6 +21,23 @@ export class TokenService {
   }
 
   async sign(actor: Actor): Promise<string> {
+    return this.signFor(actor, AUDIENCE, this.config.ACCESS_TOKEN_TTL_SECONDS);
+  }
+
+  /** Accepted only on file download routes (`@AllowFileSessionCookie`). */
+  async signFileSession(actor: Actor): Promise<string> {
+    return this.signFor(actor, FILE_AUDIENCE, FILE_SESSION_TTL_SECONDS);
+  }
+
+  async verify(token: string): Promise<Actor> {
+    return this.verifyFor(token, AUDIENCE);
+  }
+
+  async verifyFileSession(token: string): Promise<Actor> {
+    return this.verifyFor(token, FILE_AUDIENCE);
+  }
+
+  private async signFor(actor: Actor, audience: string, ttlSeconds: number): Promise<string> {
     return new SignJWT({
       tid: actor.tenantId,
       email: actor.email,
@@ -27,17 +47,17 @@ export class TokenService {
       .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
       .setSubject(actor.userId)
       .setIssuer(ISSUER)
-      .setAudience(AUDIENCE)
+      .setAudience(audience)
       .setIssuedAt()
-      .setExpirationTime(`${this.config.ACCESS_TOKEN_TTL_SECONDS}s`)
+      .setExpirationTime(`${ttlSeconds}s`)
       .sign(this.key);
   }
 
-  async verify(token: string): Promise<Actor> {
+  private async verifyFor(token: string, audience: string): Promise<Actor> {
     try {
       const { payload } = await jwtVerify(token, this.key, {
         issuer: ISSUER,
-        audience: AUDIENCE,
+        audience,
         algorithms: ['HS256'],
       });
       const rawRoles = payload.roles;

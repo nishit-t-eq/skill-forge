@@ -2,7 +2,7 @@ import { CanActivate, ExecutionContext, Inject, Injectable } from '@nestjs/commo
 import { Reflector } from '@nestjs/core';
 import type Redis from 'ioredis';
 import type { Request, Response } from 'express';
-import { AUTHENTICATED_KEY, PERMISSION_KEY, PUBLIC_KEY, RATE_LIMIT_KEY } from '../../common/decorators';
+import { AUTHENTICATED_KEY, FILE_COOKIE_KEY, FILE_SESSION_COOKIE, PERMISSION_KEY, PUBLIC_KEY, RATE_LIMIT_KEY } from '../../common/decorators';
 import { AppError } from '../../common/errors';
 import { REDIS } from '../../common/redis';
 import { CONFIG, type AppConfig } from '../../config/config';
@@ -22,9 +22,17 @@ export class AuthGuard implements CanActivate {
     const req = ctx.switchToHttp().getRequest<Request>();
     const header = req.get('authorization') ?? '';
     const match = /^Bearer (.+)$/i.exec(header);
-    if (!match?.[1]) throw AppError.unauthorized();
-    req.actor = await this.tokens.verify(match[1]);
-    return true;
+    if (match?.[1]) {
+      req.actor = await this.tokens.verify(match[1]);
+      return true;
+    }
+    const cookie = req.cookies?.[FILE_SESSION_COOKIE] as string | undefined;
+    const allowsCookie = this.reflector.getAllAndOverride<boolean>(FILE_COOKIE_KEY, [ctx.getHandler(), ctx.getClass()]);
+    if (cookie && allowsCookie && req.method === 'GET') {
+      req.actor = await this.tokens.verifyFileSession(cookie);
+      return true;
+    }
+    throw AppError.unauthorized();
   }
 }
 
@@ -48,6 +56,9 @@ export class PolicyGuard implements CanActivate {
   }
 }
 
+/** Per-minute limits for buckets with their own size; other buckets use AUTH_RATE_LIMIT_PER_MINUTE. */
+const BUCKET_LIMITS: Record<string, number> = { upload: 30 };
+
 /** Fixed-window per-IP rate limit for routes marked @RateLimited (spec Section 16). */
 @Injectable()
 export class RateLimitGuard implements CanActivate {
@@ -66,7 +77,7 @@ export class RateLimitGuard implements CanActivate {
     const key = `rl:${bucket}:${req.ip ?? 'unknown'}:${windowId}`;
     const count = await this.redis.incr(key);
     if (count === 1) await this.redis.expire(key, 61);
-    const limit = this.config.AUTH_RATE_LIMIT_PER_MINUTE;
+    const limit = BUCKET_LIMITS[bucket] ?? this.config.AUTH_RATE_LIMIT_PER_MINUTE;
     res.setHeader('RateLimit-Limit', String(limit));
     res.setHeader('RateLimit-Remaining', String(Math.max(0, limit - count)));
     if (count > limit) {

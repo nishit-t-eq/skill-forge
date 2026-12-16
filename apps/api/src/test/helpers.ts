@@ -1,3 +1,5 @@
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { generateKeyPair, SignJWT, exportJWK, createLocalJWKSet, type JWK } from 'jose';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { sql } from 'kysely';
@@ -10,6 +12,9 @@ import { DEMO_DOMAIN, seedDemo } from '../seed/demo-seed';
 
 export const TEST_DB_URL = process.env.TEST_DATABASE_URL ?? 'mysql://skillforge:skillforge@127.0.0.1:3306/skillforge_test';
 export const GOOGLE_CLIENT = 'test-client.apps.googleusercontent.com';
+
+/** Uploaded files in tests go to a throw-away folder per test run. */
+export const TEST_FILE_DIR = join(tmpdir(), `sf-test-files-${process.pid}`);
 
 export function testConfig(overrides: Record<string, string> = {}): AppConfig {
   return loadConfig({
@@ -24,6 +29,7 @@ export function testConfig(overrides: Record<string, string> = {}): AppConfig {
     GOOGLE_CLIENT_ID: GOOGLE_CLIENT,
     GOOGLE_CLIENT_SECRET: 'test-secret',
     GOOGLE_REDIRECT_URI: 'http://localhost:3000/api/v1/auth/google/callback',
+    FILE_STORAGE_DIR: TEST_FILE_DIR,
     ...overrides,
   });
 }

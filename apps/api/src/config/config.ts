@@ -26,6 +26,8 @@ const schema = z.object({
   HOST: z.string().default('0.0.0.0'),
   // Which proxies may set X-Forwarded-For. Default: private networks only (nginx in the Docker network).
   TRUST_PROXY: z.string().default('loopback, linklocal, uniquelocal'),
+  // Uploaded files (ADR-011). Same folder with and without Docker.
+  FILE_STORAGE_DIR: z.string().default('/var/lib/skillforge/files'),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
 });
 

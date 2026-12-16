@@ -22,7 +22,7 @@ describe('authentication', () => {
 
   it('reports health of MySQL and Redis', async () => {
     const res = await request(app.getHttpServer()).get('/health').expect(200);
-    expect(res.body.checks).toEqual({ mysql: 'up', redis: 'up' });
+    expect(res.body.checks).toEqual({ mysql: 'up', redis: 'up', files: 'up' });
   });
 
   it('rejects unknown accounts and other domains', async () => {
