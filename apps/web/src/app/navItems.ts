@@ -20,6 +20,8 @@ export interface NavItem {
   subtitle: string;
   icon: LucideIcon;
   permission: Permission;
+  /** The page has its own sub-pages under this path. */
+  nested?: boolean;
 }
 
 export const NAV_ITEMS: NavItem[] = [
@@ -62,6 +64,7 @@ export const NAV_ITEMS: NavItem[] = [
     subtitle: 'Build, version and publish courses',
     icon: PenTool,
     permission: 'content:manage',
+    nested: true,
   },
   {
     key: 'reports',

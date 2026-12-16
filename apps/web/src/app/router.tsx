@@ -1,6 +1,7 @@
 import type { Permission } from '@skillforge/shared';
 import { createBrowserRouter, Navigate, Outlet, type RouteObject } from 'react-router-dom';
 import { AuditLogPage } from '@/features/audit-log/AuditLogPage';
+import { ContentStudioPage } from '@/features/content-studio/ContentStudioPage';
 import { AuthCallbackPage } from '@/features/auth/AuthCallbackPage';
 import { HomeRedirect, NoAccess, RequireAuth, RequirePermission, SessionBootstrap } from '@/features/auth/guards';
 import { LoginPage } from '@/features/auth/LoginPage';
@@ -18,6 +19,7 @@ const BUILT: Record<string, JSX.Element> = {
   holidays: <HolidaysPage />,
   users: <UsersPage />,
   audit: <AuditLogPage />,
+  content: <ContentStudioPage />,
 };
 
 function guarded(permission: Permission, element: JSX.Element): JSX.Element {
@@ -42,7 +44,7 @@ export const routes: RouteObject[] = [
             children: [
               { index: true, element: <HomeRedirect /> },
               ...NAV_ITEMS.map((item) => ({
-                path: item.path,
+                path: item.nested ? `${item.path}/*` : item.path,
                 element: guarded(item.permission, BUILT[item.key] ?? <ComingSoonPage title={item.label} />),
               })),
               { path: '/no-access', element: <NoAccess /> },
