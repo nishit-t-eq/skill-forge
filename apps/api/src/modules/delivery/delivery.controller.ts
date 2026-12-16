@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Inject, Post } from '@nestjs/common';
-import { createAssignmentSchema, type BundleSummary, type MyAssignment } from '@skillforge/shared';
+import { createAssignmentSchema, type MyAssignment } from '@skillforge/shared';
 import type { Actor, RequestMeta } from '../../common/actor';
 import { CurrentActor, ReqMeta, RequirePermission } from '../../common/decorators';
 import { parse } from '../../common/zod';
@@ -12,29 +12,6 @@ export class DeliveryController {
     @Inject(DB) private readonly db: DB,
     private readonly assignments: AssignmentService,
   ) {}
-
-  @RequirePermission('bundle:read')
-  @Get('bundles')
-  async bundles(@CurrentActor() actor: Actor): Promise<BundleSummary[]> {
-    const rows = await this.db
-      .selectFrom('bundles as b')
-      .leftJoin('bundle_items as bi', 'bi.bundle_id', 'b.id')
-      .leftJoin('courses as c', 'c.id', 'bi.course_id')
-      .leftJoin('course_versions as v', 'v.id', 'c.current_version_id')
-      .select(['b.id', 'b.title', 'b.description', 'b.target_stack', 'c.id as courseId', 'c.title as courseTitle', 'v.module_type'])
-      .where('b.tenant_id', '=', actor.tenantId)
-      .where('b.deleted_at', 'is', null)
-      .orderBy('b.title')
-      .orderBy('bi.sequence_order')
-      .execute();
-    const map = new Map<string, BundleSummary>();
-    for (const r of rows) {
-      const b = map.get(r.id) ?? { id: r.id, title: r.title, description: r.description, targetStack: r.target_stack, courses: [] };
-      if (r.courseId && r.courseTitle) b.courses.push({ id: r.courseId, title: r.courseTitle, moduleType: r.module_type });
-      map.set(r.id, b);
-    }
-    return [...map.values()];
-  }
 
   @RequirePermission('assignment:create')
   @Post('assignments')

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { BundleSummary } from './api-types';
 
 /** Content Studio shared definitions (spec 2026-12-16-content-studio-design, ADR-011/012). */
 
@@ -240,27 +241,14 @@ export interface PublishProblem {
   message: string;
 }
 
-export interface BundleListItem {
-  id: string;
-  title: string;
-  description: string | null;
-  targetStack: string | null;
-  courseCount: number;
-  requiredHours: number;
-  optionalHours: number;
-  /** Courses whose current version has no estimated hours (cannot be scheduled). */
-  coursesMissingHours: number;
-  activeAssignments: number;
-}
-
-export interface BundleDetail extends Omit<BundleListItem, 'courseCount'> {
+/** One bundle for the bundle editor. */
+export interface BundleDetail extends Omit<BundleSummary, 'courses'> {
   items: {
     courseId: string;
     title: string;
     moduleType: ModuleTypeCode | null;
     estimatedHours: number | null;
     isRequired: boolean;
-    published: boolean;
   }[];
 }
 

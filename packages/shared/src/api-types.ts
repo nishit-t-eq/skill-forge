@@ -104,7 +104,14 @@ export interface BundleSummary {
   title: string;
   description: string | null;
   targetStack: string | null;
-  courses: { id: string; title: string; moduleType: string | null }[];
+  /** In bundle order, with each course's current published version. */
+  courses: { id: string; title: string; moduleType: string | null; estimatedHours: number | null; isRequired: boolean }[];
+  /** Sum of the required courses' estimated hours (spec 4.7). */
+  requiredHours: number;
+  optionalHours: number;
+  /** Required courses with no estimated hours: the bundle cannot be scheduled by effort until they have some. */
+  coursesMissingHours: number;
+  activeAssignments: number;
 }
 
 export interface MyAssignment {
