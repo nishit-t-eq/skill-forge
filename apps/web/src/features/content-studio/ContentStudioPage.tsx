@@ -1,9 +1,11 @@
-import { BookOpen, Package } from 'lucide-react';
+import { Package } from 'lucide-react';
 import { Navigate, NavLink, Route, Routes } from 'react-router-dom';
 import { Card } from '@/components/ui/Card';
 import { StateMessage } from '@/components/ui/StateMessage';
 import { cx } from '@/components/ui/cx';
 import { AssetLibraryPage } from './assets/AssetLibraryPage';
+import { CourseEditorPage } from './courses/CourseEditorPage';
+import { CoursesPage } from './courses/CoursesPage';
 
 const TABS = [
   { path: 'courses', label: 'Courses' },
@@ -11,7 +13,7 @@ const TABS = [
   { path: 'bundles', label: 'Bundles' },
 ] as const;
 
-const comingNext = (icon: typeof BookOpen, title: string) => (
+const comingNext = (icon: typeof Package, title: string) => (
   <Card>
     <StateMessage icon={icon} title={title} body="This part of Content Studio is being built next." />
   </Card>
@@ -41,11 +43,12 @@ export function ContentStudioPage() {
         </ul>
       </nav>
       <Routes>
-        <Route index element={<Navigate to="assets" replace />} />
+        <Route index element={<Navigate to="courses" replace />} />
         <Route path="assets" element={<AssetLibraryPage />} />
-        <Route path="courses" element={comingNext(BookOpen, 'Courses')} />
+        <Route path="courses" element={<CoursesPage />} />
+        <Route path="courses/:courseId" element={<CourseEditorPage />} />
         <Route path="bundles" element={comingNext(Package, 'Bundles')} />
-        <Route path="*" element={<Navigate to="assets" replace />} />
+        <Route path="*" element={<Navigate to="courses" replace />} />
       </Routes>
     </div>
   );

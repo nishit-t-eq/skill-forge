@@ -17,6 +17,10 @@ export function Drawer({ open, onClose, title, description, children, footer }: 
   const panelRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const descId = useId();
+  // Kept in a ref so a new onClose on each parent render does not re-run the effect, which would
+  // move focus back to the first control while the user is typing.
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!open) return;
@@ -28,7 +32,7 @@ export function Drawer({ open, onClose, title, description, children, footer }: 
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (e.key !== 'Tab' || !panel) return;
@@ -52,7 +56,7 @@ export function Drawer({ open, onClose, title, description, children, footer }: 
       document.body.style.overflow = prevOverflow;
       previouslyFocused?.focus?.();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
