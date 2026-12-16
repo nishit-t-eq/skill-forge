@@ -31,6 +31,7 @@ describe('weekly matrix', () => {
     const res = await get('manager.eng').expect(200);
     const body = res.body as WeeklyMatrixResponse;
     expect(body.days).toEqual(['2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18']);
+    expect(body.holidays).toEqual([]);
     const byName = Object.fromEntries(body.rows.map((r) => [r.user.fullName, r]));
     expect(byName['RAVI KUMAR SHAH']!.summary).toMatchObject({ deployedHours: 24, benchHours: 16, label: 'Deployed: 24h · Bench: 16h' });
     expect(byName['PRIYA MEHRA DESAI']!.summary.label).toBe('Fully Scheduled (40h)');

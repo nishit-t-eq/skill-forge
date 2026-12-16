@@ -1,9 +1,30 @@
 import type { MatrixSummary } from '@skillforge/shared';
-import { CircleCheck } from 'lucide-react';
+import { formatHours } from '@skillforge/shared';
+import { AlertTriangle, CircleCheck } from 'lucide-react';
 import { cx } from '@/components/ui/cx';
+
+/** Re-plan warning when more hours are booked than the working days hold (ADR-008). */
+function Overbooked({ hours }: { hours: number }) {
+  if (hours <= 0) return null;
+  return (
+    <span data-variant="overbooked" className="mt-1 flex items-center gap-1 text-xs font-semibold text-pill-review-fg">
+      <AlertTriangle size={12} aria-hidden="true" /> Over by {formatHours(hours)}: re-plan
+    </span>
+  );
+}
 
 /** Renders the server-computed `summary.label`; a green pill when the row is fully scheduled. */
 export function CapacitySummary({ summary }: { summary: MatrixSummary }) {
+  return (
+    <>
+      <SummaryLabel summary={summary} />
+      <Overbooked hours={summary.overbookedHours} />
+    </>
+  );
+}
+
+function SummaryLabel({ summary }: { summary: MatrixSummary }) {
+  if (summary.label === 'Public holidays') return <span className="text-xs italic text-fg-muted">{summary.label}</span>;
   if (summary.label.startsWith('Fully Scheduled')) {
     return (
       <span

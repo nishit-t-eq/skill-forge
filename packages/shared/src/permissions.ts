@@ -27,6 +27,7 @@ export const PERMISSIONS = [
   'retention:purge',
   'integration:manage',
   'integration:resource-sync',
+  'holiday:manage',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 

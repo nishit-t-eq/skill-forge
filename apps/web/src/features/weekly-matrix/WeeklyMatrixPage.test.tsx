@@ -10,6 +10,7 @@ const days = weekDays('2026-12-14');
 const matrix: WeeklyMatrixResponse = {
   weekStart: '2026-12-14',
   days,
+  holidays: [],
   filters: { stacks: ['Engineering'], managers: [{ id: 'm1', fullName: 'Maya Manager' }] },
   rows: [
     {
@@ -18,9 +19,12 @@ const matrix: WeeklyMatrixResponse = {
       days: days.map((date, i) => ({
         date,
         blocks: i === 0 ? [{ kind: 'LEARNING' as const, title: 'React Basics', hours: 4 }] : [],
+        capacityHours: 8,
+        holiday: null,
         freeHours: i === 0 ? 4 : 8,
+        overbookedHours: 0,
       })),
-      summary: summarizeWeek(40, [[{ kind: 'LEARNING', hours: 4 }], [], [], [], []]),
+      summary: summarizeWeek(days.map((_, i) => ({ capacityHours: 8, blocks: i === 0 ? [{ kind: 'LEARNING' as const, hours: 4 }] : [] }))),
       hasOverdue: false,
     },
   ],

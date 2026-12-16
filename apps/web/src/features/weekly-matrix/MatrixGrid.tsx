@@ -1,4 +1,4 @@
-import type { MatrixRow } from '@skillforge/shared';
+import type { MatrixRow, PublicHoliday } from '@skillforge/shared';
 import { cx } from '@/components/ui/cx';
 import { formatShortDate, formatWeekday } from '@/lib/formatters';
 import { ResourceCard } from './ResourceCard';
@@ -6,6 +6,7 @@ import { ResourceRow } from './ResourceRow';
 
 export interface MatrixGridProps {
   days: string[];
+  holidays?: PublicHoliday[];
   rows: MatrixRow[];
   today: string;
   canAssign: boolean;
@@ -18,7 +19,8 @@ const headCell = 'px-3 py-3 text-left text-xs font-semibold uppercase tracking-w
  * ≥1280px: full grid. 768–1279px: same table with a sticky resource column and horizontal scroll.
  * <768px: stacked employee cards.
  */
-export function MatrixGrid({ days, rows, today, canAssign, onAssign }: MatrixGridProps) {
+export function MatrixGrid({ days, holidays = [], rows, today, canAssign, onAssign }: MatrixGridProps) {
+  const holidayName = new Map(holidays.map((h) => [h.date, h.name]));
   return (
     <>
       <div className="hidden overflow-x-auto md:block">
@@ -44,6 +46,9 @@ export function MatrixGrid({ days, rows, today, canAssign, onAssign }: MatrixGri
                 >
                   {formatWeekday(d)}
                   <span className="block font-medium normal-case tracking-normal text-fg-muted">{formatShortDate(d)}</span>
+                  {holidayName.has(d) && (
+                    <span className="block font-medium normal-case tracking-normal text-fg-muted">Holiday · {holidayName.get(d)}</span>
+                  )}
                 </th>
               ))}
               <th scope="col" className={cx(headCell, 'min-w-[160px]')}>

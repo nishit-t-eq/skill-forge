@@ -28,7 +28,12 @@ export function ResourceCard({ row, today, canAssign, onAssign }: ResourceRowPro
               <span className="block text-fg-muted">{formatShortDate(day.date)}</span>
             </dt>
             <dd>
-              <DayCellBlock blocks={day.blocks} overdue={isDayOverdue(row, day.date, today)} compact />
+              <DayCellBlock
+            blocks={day.blocks}
+            overdue={isDayOverdue(row, day.date, today)}
+            holiday={day.holiday}
+            freeHours={day.freeHours}
+            overbookedHours={day.overbookedHours} compact />
             </dd>
           </div>
         ))}

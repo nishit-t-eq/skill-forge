@@ -223,6 +223,15 @@ export interface ResourceAllocationsTable {
   updated_at: UpdatedAt;
 }
 
+export interface PublicHolidaysTable {
+  id: string;
+  tenant_id: string;
+  holiday_date: string;
+  name: string;
+  created_by: string | null;
+  created_at: CreatedAt;
+}
+
 export interface SchemaMigrationsTable {
   name: string;
   checksum: string;
@@ -246,6 +255,7 @@ export interface Database {
   domain_events: DomainEventsTable;
   audit_logs: AuditLogsTable;
   resource_allocations: ResourceAllocationsTable;
+  public_holidays: PublicHolidaysTable;
   schema_migrations: SchemaMigrationsTable;
 }
 

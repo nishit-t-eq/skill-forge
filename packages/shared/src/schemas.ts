@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { HOURS_PER_DAY } from './matrix';
 
 export const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD');
 
@@ -23,7 +24,7 @@ export const createAssignmentSchema = z
     priority: z.enum(['LOW', 'NORMAL', 'HIGH']).default('NORMAL'),
     startDate: isoDate,
     dueDate: isoDate,
-    hoursPerDay: z.number().positive().max(12),
+    hoursPerDay: z.number().positive().max(HOURS_PER_DAY),
   })
   .refine((v) => v.dueDate >= v.startDate, { message: 'Due date must be on or after start date', path: ['dueDate'] });
 export type CreateAssignmentInput = z.infer<typeof createAssignmentSchema>;
@@ -46,3 +47,19 @@ export const resourceSyncSchema = z.object({
     .max(500),
 });
 export type ResourceSyncInput = z.infer<typeof resourceSyncSchema>;
+
+/** A real calendar date (rejects values such as 2026-02-30). */
+export const calendarDate = isoDate.refine((v) => {
+  const d = new Date(`${v}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
+}, 'Not a valid date');
+
+export const createHolidaySchema = z.object({
+  date: calendarDate,
+  name: z.string().trim().min(1).max(120),
+});
+export type CreateHolidayInput = z.infer<typeof createHolidaySchema>;
+
+export const holidayQuerySchema = z.object({
+  year: z.coerce.number().int().min(2000).max(2100).optional(),
+});

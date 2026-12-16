@@ -1,5 +1,6 @@
 import type { Permission } from '@skillforge/shared';
 import {
+  CalendarDays,
   ChartBar,
   ClipboardCheck,
   GraduationCap,
@@ -68,6 +69,14 @@ export const NAV_ITEMS: NavItem[] = [
     subtitle: 'Dashboards and scheduled exports',
     icon: ChartBar,
     permission: 'report:read',
+  },
+  {
+    key: 'holidays',
+    path: '/holidays',
+    label: 'Public Holidays',
+    subtitle: 'Company holidays: no working hours, and no training is scheduled',
+    icon: CalendarDays,
+    permission: 'holiday:manage',
   },
   {
     key: 'users',

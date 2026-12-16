@@ -51,6 +51,12 @@ const USERS: SeedUser[] = [
 
 const DEPARTMENTS = ['Engineering', 'Python Developers', 'SEO & Organic', 'Sales', 'Customer Success', 'Operations'];
 
+/** Company public holidays for the demo (ADR-008): the week after the reference week has a Friday holiday. */
+export const DEMO_HOLIDAYS: [date: string, name: string][] = [
+  ['2026-12-25', 'Christmas Day'],
+  ['2027-01-01', "New Year's Day"],
+];
+
 /** [user key, day index 0–4, project, hours] — floating engineer totals 24h deployed / 16h bench. */
 const ALLOCATIONS: [string, number, string, number][] = [
   ['ravi', 0, 'Northwind Portal', 4],
@@ -174,6 +180,10 @@ export async function seedDemo(db: DB): Promise<{ tenantId: string; users: Recor
         .insertInto('resource_allocations')
         .values({ id: newId(), tenant_id: tenantId, user_id: userIds[key]!, allocation_date: DEMO_WEEK[day]!, project_name: project, hours, source: 'RESOURCE_SYNC' })
         .execute();
+    }
+
+    for (const [date, name] of DEMO_HOLIDAYS) {
+      await tx.insertInto('public_holidays').values({ id: newId(), tenant_id: tenantId, holiday_date: date, name }).execute();
     }
 
     const policyId = newId();

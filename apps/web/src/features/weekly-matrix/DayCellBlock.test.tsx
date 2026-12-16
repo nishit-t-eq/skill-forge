@@ -31,4 +31,21 @@ describe('DayCellBlock', () => {
     render(<DayCellBlock overdue blocks={[{ kind: 'LEARNING', title: 'SQL', hours: 2, status: 'PLANNED' }]} />);
     expect(screen.getByRole('listitem')).toHaveAttribute('data-variant', 'overdue');
   });
+
+  it('marks a public holiday instead of bench', () => {
+    render(<DayCellBlock blocks={[]} holiday="Christmas Day" freeHours={0} />);
+    expect(screen.queryByText('Bench')).not.toBeInTheDocument();
+    expect(screen.getByText('Christmas Day')).toBeInTheDocument();
+  });
+
+  it('shows the bench time left after project work and training', () => {
+    render(<DayCellBlock blocks={[{ kind: 'PROJECT', title: 'Client Portal', hours: 3 }, { kind: 'LEARNING', title: 'SQL', hours: 2 }]} freeHours={3} />);
+    expect(screen.getByText('Bench 3h')).toBeInTheDocument();
+  });
+
+  it('flags a day booked beyond 8 hours', () => {
+    render(<DayCellBlock blocks={[{ kind: 'PROJECT', title: 'Client Portal', hours: 8 }, { kind: 'LEARNING', title: 'SQL', hours: 2 }]} freeHours={0} overbookedHours={2} />);
+    expect(screen.getByText(/Over by 2h/)).toBeInTheDocument();
+    expect(screen.queryByText(/^Bench/)).not.toBeInTheDocument();
+  });
 });

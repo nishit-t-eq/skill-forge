@@ -3,10 +3,12 @@ import {
   ASSIGNMENT_REASONS,
   createAssignmentSchema,
   formatHours,
+  HOURS_PER_DAY,
   mondayOf,
   workingDaysBetween,
   type CreateAssignmentInput,
   type MatrixRow,
+  type PublicHoliday,
 } from '@skillforge/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { TriangleAlert } from 'lucide-react';
@@ -30,6 +32,8 @@ export interface AssignBundleDrawerProps {
   rows: MatrixRow[];
   /** Mon–Fri of the visible week; preview covers only these days. */
   days: string[];
+  /** Public holidays in the visible week; training is never booked on them. */
+  holidays: PublicHoliday[];
   today: string;
   preselectedIds: string[];
 }
@@ -54,7 +58,7 @@ function Field({ label, htmlFor, error, children }: { label: string; htmlFor: st
   );
 }
 
-export function AssignBundleDrawer({ open, onClose, rows, days, today, preselectedIds }: AssignBundleDrawerProps) {
+export function AssignBundleDrawer({ open, onClose, rows, days, holidays, today, preselectedIds }: AssignBundleDrawerProps) {
   const queryClient = useQueryClient();
   const initial = useMemo(() => defaultDates(days, today), [days, today]);
   const [selected, setSelected] = useState<Set<string>>(() => new Set(preselectedIds));
@@ -89,8 +93,9 @@ export function AssignBundleDrawer({ open, onClose, rows, days, today, preselect
   const previewDays = useMemo(() => {
     if (!isIsoDate(startDate) || !isIsoDate(dueDate) || dueDate < startDate) return [];
     const inWeek = new Set(days);
-    return workingDaysBetween(startDate, dueDate).filter((d) => inWeek.has(d));
-  }, [startDate, dueDate, days]);
+    const holidayDates = new Set(holidays.map((h) => h.date));
+    return workingDaysBetween(startDate, dueDate, holidayDates).filter((d) => inWeek.has(d));
+  }, [startDate, dueDate, days, holidays]);
 
   const shortfalls = selectedRows.flatMap((r) =>
     previewDays
@@ -125,7 +130,7 @@ export function AssignBundleDrawer({ open, onClose, rows, days, today, preselect
       }
       if (errs.assigneeIds) errs.assigneeIds = 'Pick at least one employee.';
       if (errs.bundleId) errs.bundleId = 'Choose a bundle.';
-      if (errs.hoursPerDay) errs.hoursPerDay = 'Enter hours between 0.5 and 12.';
+      if (errs.hoursPerDay) errs.hoursPerDay = `Enter hours between 0.5 and ${HOURS_PER_DAY}.`;
       setFieldErrors(errs);
       return;
     }
@@ -270,7 +275,7 @@ export function AssignBundleDrawer({ open, onClose, rows, days, today, preselect
               type="number"
               inputMode="decimal"
               min={0.5}
-              max={12}
+              max={HOURS_PER_DAY}
               step={0.5}
               className={inputClass}
               value={hoursText}

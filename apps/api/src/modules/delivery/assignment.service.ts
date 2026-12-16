@@ -1,11 +1,12 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { freeHoursForDay, roundHours, workingDaysBetween, type CreateAssignmentInput } from '@skillforge/shared';
+import { freeHoursForDay, HOURS_PER_DAY, roundHours, workingDaysBetween, type CreateAssignmentInput } from '@skillforge/shared';
 import type { Actor, RequestMeta } from '../../common/actor';
 import { AppError } from '../../common/errors';
 import { toUowActor, UnitOfWork } from '../../common/unit-of-work';
 import { DB } from '../../db/database';
 import { newId } from '../../db/ids';
 import type { BlockType, ModuleType } from '../../db/types';
+import { HolidayService } from '../calendar/holiday.service';
 import { ScopeService } from '../iam/scope.service';
 
 const MAX_RANGE_DAYS = 92;
@@ -28,14 +29,19 @@ export class AssignmentService {
     @Inject(DB) private readonly db: DB,
     private readonly uow: UnitOfWork,
     private readonly scope: ScopeService,
+    private readonly holidays: HolidayService,
   ) {}
 
   async create(actor: Actor, input: CreateAssignmentInput, meta: RequestMeta): Promise<{ assignmentIds: string[] }> {
     const assigneeIds = [...new Set(input.assigneeIds)];
     for (const id of assigneeIds) await this.scope.assertCanActOnUser(actor, id);
 
-    const days = workingDaysBetween(input.startDate, input.dueDate);
-    if (days.length === 0) throw AppError.unprocessable('NO_WORKING_DAYS', 'The date range has no working days.');
+    // Training is booked only on working days (Monday to Friday, not a public holiday), and only into bench time.
+    const holidays = await this.holidays.dateSet(actor.tenantId, input.startDate, input.dueDate);
+    const days = workingDaysBetween(input.startDate, input.dueDate, holidays);
+    if (days.length === 0) {
+      throw AppError.unprocessable('NO_WORKING_DAYS', 'The date range has no working days (weekends and public holidays are skipped).');
+    }
     if (days.length > MAX_RANGE_DAYS) {
       throw AppError.unprocessable('RANGE_TOO_LONG', `Schedule at most ${MAX_RANGE_DAYS} working days at a time.`);
     }
@@ -72,7 +78,7 @@ export class AssignmentService {
         // Lock the employee row so two managers cannot overbook the same day concurrently.
         const user = await ctx.tx
           .selectFrom('users')
-          .select(['id', 'full_name', 'weekly_capacity_hours', 'status'])
+          .select(['id', 'full_name', 'status'])
           .where('id', '=', assigneeId)
           .where('tenant_id', '=', actor.tenantId)
           .where('deleted_at', 'is', null)
@@ -100,11 +106,11 @@ export class AssignmentService {
             ...allocs.filter((a) => a.date === date).map((a) => ({ kind: 'PROJECT' as const, hours: Number(a.hours) })),
             ...blocks.filter((b) => b.date === date).map((b) => ({ kind: 'LEARNING' as const, hours: Number(b.hours) })),
           ];
-          const free = freeHoursForDay(Number(user.weekly_capacity_hours), used);
+          const free = freeHoursForDay(HOURS_PER_DAY, used);
           if (free < hours) {
             throw AppError.unprocessable(
               'CAPACITY_EXCEEDED',
-              `${user.full_name} has only ${free}h free on ${date}; ${hours}h per day was requested.`,
+              `${user.full_name} has only ${free}h of bench time on ${date}; ${hours}h per day was requested.`,
               { userId: assigneeId, date, freeHours: free },
             );
           }

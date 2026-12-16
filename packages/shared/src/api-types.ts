@@ -22,7 +22,14 @@ export interface MatrixBlock {
 export interface MatrixDay {
   date: string;
   blocks: MatrixBlock[];
+  /** 8 on a working day, 0 on a public holiday. */
+  capacityHours: number;
+  /** Name of the public holiday, or null on a working day. */
+  holiday: string | null;
+  /** Bench hours left after project and training blocks. */
   freeHours: number;
+  /** Hours booked beyond capacity; the manager should re-plan this day. */
+  overbookedHours: number;
 }
 
 export interface MatrixRow {
@@ -33,9 +40,17 @@ export interface MatrixRow {
   hasOverdue: boolean;
 }
 
+export interface PublicHoliday {
+  id: string;
+  date: string;
+  name: string;
+}
+
 export interface WeeklyMatrixResponse {
   weekStart: string;
   days: string[];
+  /** Public holidays that fall in this week. */
+  holidays: PublicHoliday[];
   rows: MatrixRow[];
   filters: { stacks: string[]; managers: { id: string; fullName: string }[] };
 }

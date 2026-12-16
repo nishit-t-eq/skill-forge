@@ -23,6 +23,9 @@ export class AppError extends Error {
   static unprocessable(code: string, message: string, details?: Record<string, unknown>) {
     return new AppError(HttpStatus.UNPROCESSABLE_ENTITY, code, message, details);
   }
+  static conflict(code: string, message: string, details?: Record<string, unknown>) {
+    return new AppError(HttpStatus.CONFLICT, code, message, details);
+  }
   static badRequest(code: string, message: string, details?: Record<string, unknown>) {
     return new AppError(HttpStatus.BAD_REQUEST, code, message, details);
   }

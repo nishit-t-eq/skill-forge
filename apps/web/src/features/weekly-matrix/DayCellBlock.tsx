@@ -1,6 +1,6 @@
 import type { MatrixBlock } from '@skillforge/shared';
 import { formatHours } from '@skillforge/shared';
-import { BookOpen, Briefcase, CheckCircle2, ClipboardCheck } from 'lucide-react';
+import { AlertTriangle, BookOpen, Briefcase, CalendarOff, CheckCircle2, ClipboardCheck } from 'lucide-react';
 import { cx } from '@/components/ui/cx';
 
 export type BlockVariant = 'project' | 'learning' | 'exam' | 'completed' | 'overdue';
@@ -52,47 +52,76 @@ export interface DayCellBlockProps {
   /** True when unfinished learning on this day is past due. */
   overdue?: boolean;
   compact?: boolean;
+  /** Public holiday name; the day has no working capacity. */
+  holiday?: string | null;
+  /** Bench hours left on this day after project and training blocks. */
+  freeHours?: number;
+  /** Hours booked beyond the 8-hour day (or on a holiday); the manager should re-plan. */
+  overbookedHours?: number;
 }
 
-/** One day in the Weekly Matrix: learning/project blocks, or italic muted "Bench" when nothing is scheduled. */
-export function DayCellBlock({ blocks, overdue = false, compact = false }: DayCellBlockProps) {
+/**
+ * One day in the Weekly Matrix (ADR-008): project and training blocks, the bench time left,
+ * a public-holiday marker, or italic muted "Bench" when nothing is scheduled.
+ */
+export function DayCellBlock({ blocks, overdue = false, compact = false, holiday = null, freeHours, overbookedHours = 0 }: DayCellBlockProps) {
+  const holidayTag = holiday && (
+    <span data-variant="holiday" className="flex items-start gap-1 px-1 py-1 text-xs font-medium text-fg-muted" title={`Public holiday: ${holiday}`}>
+      <CalendarOff size={12} aria-hidden="true" className="mt-0.5 shrink-0" />
+      <span className="line-clamp-2 min-w-0 break-words">
+        <span className="sr-only">Public holiday: </span>
+        {holiday}
+      </span>
+    </span>
+  );
   if (blocks.length === 0) {
-    return <span className="block px-1 py-2 text-sm italic text-fg-muted">Bench</span>;
+    return holidayTag || <span className="block px-1 py-2 text-sm italic text-fg-muted">Bench</span>;
   }
   return (
-    <ul className="flex flex-col gap-1">
-      {blocks.map((block, i) => {
-        const variant = blockVariant(block, overdue && block.kind === 'LEARNING');
-        const hoursText = `${formatHours(block.hours)} / day`;
-        const Icon = VariantIcon[variant];
-        return (
-          <li
-            key={`${block.title}-${i}`}
-            data-variant={variant}
-            title={`${variantLabel[variant]}: ${block.title} · ${hoursText}${block.progressPct !== undefined ? ` · ${block.progressPct}%` : ''}`}
-            className={cx(
-              'relative overflow-hidden rounded-sm px-2 shadow-card',
-              compact ? 'py-1' : 'py-1.5',
-              variantClass[variant],
-              variantAccent[variant],
-            )}
-          >
-            <span className="sr-only">{variantLabel[variant]}: </span>
-            <span className="flex items-start gap-1 text-xs font-semibold leading-4">
-              <Icon size={11} aria-hidden="true" className="mt-0.5 shrink-0 opacity-90" />
-              <span className="line-clamp-2 min-w-0 break-words">{block.title}</span>
-            </span>
-            <span className="block text-xs leading-4 opacity-90">{hoursText}</span>
-            {block.progressPct !== undefined && (
-              <span
-                aria-hidden="true"
-                className="absolute bottom-0 left-0 h-[3px] bg-white/80"
-                style={{ width: `${Math.min(100, Math.max(0, block.progressPct))}%` }}
-              />
-            )}
-          </li>
-        );
-      })}
-    </ul>
+    <div className="flex flex-col gap-1">
+      {holidayTag}
+      <ul className="flex flex-col gap-1">
+        {blocks.map((block, i) => {
+          const variant = blockVariant(block, overdue && block.kind === 'LEARNING');
+          const hoursText = `${formatHours(block.hours)} / day`;
+          const Icon = VariantIcon[variant];
+          return (
+            <li
+              key={`${block.title}-${i}`}
+              data-variant={variant}
+              title={`${variantLabel[variant]}: ${block.title} · ${hoursText}${block.progressPct !== undefined ? ` · ${block.progressPct}%` : ''}`}
+              className={cx(
+                'relative overflow-hidden rounded-sm px-2 shadow-card',
+                compact ? 'py-1' : 'py-1.5',
+                variantClass[variant],
+                variantAccent[variant],
+              )}
+            >
+              <span className="sr-only">{variantLabel[variant]}: </span>
+              <span className="flex items-start gap-1 text-xs font-semibold leading-4">
+                <Icon size={11} aria-hidden="true" className="mt-0.5 shrink-0 opacity-90" />
+                <span className="line-clamp-2 min-w-0 break-words">{block.title}</span>
+              </span>
+              <span className="block text-xs leading-4 opacity-90">{hoursText}</span>
+              {block.progressPct !== undefined && (
+                <span
+                  aria-hidden="true"
+                  className="absolute bottom-0 left-0 h-[3px] bg-white/80"
+                  style={{ width: `${Math.min(100, Math.max(0, block.progressPct))}%` }}
+                />
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {overbookedHours > 0 ? (
+        <span data-variant="overbooked" className="flex items-center gap-1 px-1 text-xs font-semibold text-pill-review-fg">
+          <AlertTriangle size={11} aria-hidden="true" /> Over by {formatHours(overbookedHours)}
+        </span>
+      ) : (
+        freeHours !== undefined &&
+        freeHours > 0 && <span className="px-1 text-xs italic text-fg-muted">Bench {formatHours(freeHours)}</span>
+      )}
+    </div>
   );
 }

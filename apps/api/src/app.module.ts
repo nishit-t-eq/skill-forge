@@ -4,6 +4,7 @@ import { AllExceptionsFilter } from './common/exception.filter';
 import { CoreModule } from './common/core.module';
 import type { AppConfig } from './config/config';
 import { AuditController } from './modules/audit/audit.controller';
+import { CalendarModule } from './modules/calendar/calendar.module';
 import { DeliveryModule } from './modules/delivery/delivery.module';
 import { HealthController } from './modules/health/health.controller';
 import { AuthGuard, PolicyGuard, RateLimitGuard } from './modules/iam/guards';
@@ -16,7 +17,7 @@ export class AppModule {
   static forConfig(config: AppConfig): DynamicModule {
     return {
       module: AppModule,
-      imports: [CoreModule.forConfig(config), IamModule, MatrixModule, DeliveryModule],
+      imports: [CoreModule.forConfig(config), IamModule, CalendarModule, MatrixModule, DeliveryModule],
       controllers: [HealthController, OrgController, AuditController],
       providers: [
         { provide: APP_FILTER, useClass: AllExceptionsFilter },

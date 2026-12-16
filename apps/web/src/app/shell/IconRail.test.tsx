@@ -49,6 +49,6 @@ describe('useCan and the icon rail', () => {
   it('shows every item to a super admin', () => {
     useAuthStore.getState().setSession('t', makeUser('SUPER_ADMIN'));
     renderRail();
-    expect(screen.getAllByRole('link')).toHaveLength(8);
+    expect(screen.getAllByRole('link')).toHaveLength(9);
   });
 });

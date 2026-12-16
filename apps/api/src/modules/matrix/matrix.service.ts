@@ -1,6 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
+  capacityForDay,
   freeHoursForDay,
+  overbookedHoursForDay,
   mondayOf,
   summarizeWeek,
   weekDays,
@@ -11,6 +13,7 @@ import {
 } from '@skillforge/shared';
 import type { Actor } from '../../common/actor';
 import { DB } from '../../db/database';
+import { HolidayService } from '../calendar/holiday.service';
 import { ScopeService } from '../iam/scope.service';
 
 export function todayUtc(): string {
@@ -18,7 +21,7 @@ export function todayUtc(): string {
 }
 
 /**
- * Weekly Matrix Grid (ADR-007). Rows are visible users who are resources
+ * Weekly Matrix Grid (ADR-007, ADR-008). Rows are visible users who are resources
  * (`resource_model <> 'UNASSIGNED'`), excluding the viewer.
  */
 @Injectable()
@@ -26,6 +29,7 @@ export class MatrixService {
   constructor(
     @Inject(DB) private readonly db: DB,
     private readonly scope: ScopeService,
+    private readonly holidays: HolidayService,
   ) {}
 
   async weekly(actor: Actor, query: MatrixQuery, today = todayUtc()): Promise<WeeklyMatrixResponse> {
@@ -33,7 +37,11 @@ export class MatrixService {
     const days = weekDays(weekStart);
     const firstDay = days[0]!;
     const lastDay = days[days.length - 1]!;
-    const visibility = await this.scope.visibility(actor);
+    const [visibility, holidays] = await Promise.all([
+      this.scope.visibility(actor),
+      this.holidays.between(actor.tenantId, firstDay, lastDay),
+    ]);
+    const holidayName = new Map(holidays.map((h) => [h.date, h.name]));
 
     let base = this.db
       .selectFrom('users as u')
@@ -44,7 +52,7 @@ export class MatrixService {
       .where('u.resource_model', '<>', 'UNASSIGNED')
       .where('u.id', '<>', actor.userId);
     if (!visibility.all) {
-      if (visibility.userIds.length === 0) return { weekStart, days, rows: [], filters: { stacks: [], managers: [] } };
+      if (visibility.userIds.length === 0) return { weekStart, days, holidays, rows: [], filters: { stacks: [], managers: [] } };
       base = base.where('u.id', 'in', visibility.userIds);
     }
 
@@ -63,7 +71,6 @@ export class MatrixService {
       'u.email',
       'u.tech_stack',
       'u.resource_model',
-      'u.weekly_capacity_hours',
       'm.id as manager_id',
       'm.full_name as manager_name',
     ]);
@@ -75,7 +82,7 @@ export class MatrixService {
     }
     const users = await usersQ.orderBy('u.full_name').execute();
     const userIds = users.map((u) => u.id);
-    if (userIds.length === 0) return { weekStart, days, rows: [], filters: { stacks, managers } };
+    if (userIds.length === 0) return { weekStart, days, holidays, rows: [], filters: { stacks, managers } };
 
     const [allocations, blocks, overdue] = await Promise.all([
       this.db
@@ -136,16 +143,24 @@ export class MatrixService {
     }
 
     let rows: MatrixRow[] = users.map((u) => {
-      const capacity = Number(u.weekly_capacity_hours);
       const rowDays = days.map((date) => {
         const dayBlocks = byUserDay.get(`${u.id}|${date}`) ?? [];
-        return { date, blocks: dayBlocks, freeHours: freeHoursForDay(capacity, dayBlocks) };
+        const holiday = holidayName.get(date) ?? null;
+        const capacityHours = capacityForDay(holiday !== null);
+        return {
+          date,
+          blocks: dayBlocks,
+          capacityHours,
+          holiday,
+          freeHours: freeHoursForDay(capacityHours, dayBlocks),
+          overbookedHours: overbookedHoursForDay(capacityHours, dayBlocks),
+        };
       });
       return {
         user: { id: u.id, fullName: u.full_name, email: u.email, techStack: u.tech_stack, resourceModel: u.resource_model },
         manager: u.manager_id && u.manager_name ? { id: u.manager_id, fullName: u.manager_name } : null,
         days: rowDays,
-        summary: summarizeWeek(capacity, rowDays.map((d) => d.blocks)),
+        summary: summarizeWeek(rowDays),
         hasOverdue: overdueSet.has(u.id),
       };
     });
@@ -157,6 +172,6 @@ export class MatrixService {
     }
     if (query.status === 'OVERDUE') rows = rows.filter((r) => r.hasOverdue);
 
-    return { weekStart, days, rows, filters: { stacks, managers } };
+    return { weekStart, days, holidays, rows, filters: { stacks, managers } };
   }
 }

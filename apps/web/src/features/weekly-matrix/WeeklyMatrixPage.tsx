@@ -77,7 +77,7 @@ export function WeeklyMatrixPage() {
             }
           />
         ) : data ? (
-          <MatrixGrid days={days} rows={data.rows} today={today} canAssign={canAssign} onAssign={(id) => openDrawer([id])} />
+          <MatrixGrid days={days} holidays={data.holidays} rows={data.rows} today={today} canAssign={canAssign} onAssign={(id) => openDrawer([id])} />
         ) : null}
       </div>
       {canAssign && drawer.open && (
@@ -87,6 +87,7 @@ export function WeeklyMatrixPage() {
           onClose={closeDrawer}
           rows={data?.rows ?? []}
           days={days}
+          holidays={data?.holidays ?? []}
           today={today}
           preselectedIds={drawer.ids}
         />

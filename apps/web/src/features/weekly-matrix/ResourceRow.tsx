@@ -1,5 +1,6 @@
 import type { MatrixRow } from '@skillforge/shared';
 import { AlertTriangle, Plus, UserRound } from 'lucide-react';
+import { cx } from '@/components/ui/cx';
 import { Pill } from '@/components/ui/Pill';
 import { CapacitySummary } from './CapacitySummary';
 import { DayCellBlock } from './DayCellBlock';
@@ -62,8 +63,13 @@ export function ResourceRow({ row, today, canAssign, onAssign }: ResourceRowProp
         <ModelPill model={row.user.resourceModel} />
       </td>
       {row.days.map((day) => (
-        <td key={day.date} className="min-w-[132px] px-2 py-2">
-          <DayCellBlock blocks={day.blocks} overdue={isDayOverdue(row, day.date, today)} />
+        <td key={day.date} className={cx('min-w-[132px] px-2 py-2', day.holiday && 'bg-surface-subtle')}>
+          <DayCellBlock
+            blocks={day.blocks}
+            overdue={isDayOverdue(row, day.date, today)}
+            holiday={day.holiday}
+            freeHours={day.freeHours}
+            overbookedHours={day.overbookedHours} />
         </td>
       ))}
       <td className="px-3 py-3">

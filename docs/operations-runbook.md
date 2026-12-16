@@ -63,3 +63,4 @@ Audience: whoever runs SkillForge on the company servers. Scale: about 200 emplo
 ## 8. Yearly maintenance
 - Before 2028: split the `pmax` partition of `attempt_events` into yearly partitions (`ALTER TABLE attempt_events REORGANIZE PARTITION pmax INTO (...)`).
 - Rotate `JWT_SECRET` (signs everyone out once) and database passwords.
+- Every December: an L&D Admin or Super Admin adds next year's company public holidays on the **Public Holidays** page. Without them, holidays count as 8-hour working days and bench hours are overstated (ADR-008).
