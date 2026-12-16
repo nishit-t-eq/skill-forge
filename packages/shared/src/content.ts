@@ -211,6 +211,16 @@ export interface CourseVersionItem {
   changeSummary: ChangeSummaryEntry[];
 }
 
+/** One published version, read-only (Versions tab). */
+export interface CourseVersionDetail extends CourseVersionItem {
+  passingScore: number | null;
+  maxAttempts: number | null;
+  timeLimitMinutes: number | null;
+  isProctored: boolean;
+  config: CourseConfig;
+  assets: Pick<AssetItem, 'id' | 'name' | 'kind' | 'pageCount' | 'durationSeconds'>[];
+}
+
 export interface CourseDetail {
   id: string;
   title: string;

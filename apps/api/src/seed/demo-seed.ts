@@ -1,8 +1,8 @@
-import { createHash } from 'node:crypto';
 import { DEFAULT_ROLE_PERMISSIONS, ROLE_CODES, type RoleCode } from '@skillforge/shared';
 import type { DB } from '../db/database';
 import { newId } from '../db/ids';
 import type { ModuleType, ResourceModel } from '../db/types';
+import { snapshotHash, type CourseSnapshot } from '../modules/content/course-snapshot';
 import { blockTypeFor, planCourseDays } from '../modules/delivery/assignment.service';
 
 /**
@@ -211,7 +211,19 @@ export async function seedDemo(db: DB): Promise<{ tenantId: string; users: Recor
     for (const c of COURSES) {
       const id = newId();
       const versionId = newId();
-      const config = JSON.stringify(c.config);
+      // Authorable types use the Content Studio configuration shape; other types keep theirs until their
+      // builders exist. The draft starts equal to the published version (ADR-012), with the same hash.
+      const authorable = c.moduleType === 'ASSET_QUIZ' || c.moduleType === 'PRACTICE_TEST';
+      const snapshot: CourseSnapshot = {
+        moduleType: c.moduleType,
+        estimatedHours: c.hours,
+        passingScore: c.passing,
+        maxAttempts: c.moduleType === 'PRACTICE_TEST' ? null : 3,
+        timeLimitMinutes: c.timeLimit ?? null,
+        isProctored: c.proctored ?? false,
+        config: authorable ? { contentItems: [] } : c.config,
+      };
+      const config = JSON.stringify(snapshot.config);
       await tx.insertInto('courses').values({ id, tenant_id: tenantId, title: c.title, category: c.category, created_by: adminId }).execute();
       await tx
         .insertInto('course_versions')
@@ -223,30 +235,29 @@ export async function seedDemo(db: DB): Promise<{ tenantId: string; users: Recor
           estimated_hours: c.hours,
           config,
           passing_score: c.passing,
-          time_limit_minutes: c.timeLimit ?? null,
-          is_proctored: c.proctored ?? false,
+          time_limit_minutes: snapshot.timeLimitMinutes,
+          max_attempts: snapshot.maxAttempts,
+          is_proctored: snapshot.isProctored,
           integrity_policy_id: c.proctored ? policyId : null,
-          content_hash: createHash('sha256').update(config).digest('hex'),
+          content_hash: snapshotHash(snapshot),
+          change_summary: JSON.stringify([{ field: 'initial', label: 'First published version' }]),
           published_at: new Date('2026-12-01T09:00:00Z'),
           published_by: adminId,
           created_by: adminId,
         })
         .execute();
-      // The editable draft starts equal to the published version (ADR-012). Authorable types use the
-      // Content Studio configuration shape; other types keep theirs until their builders exist.
-      const authorable = c.moduleType === 'ASSET_QUIZ' || c.moduleType === 'PRACTICE_TEST';
       await tx
         .insertInto('course_drafts')
         .values({
           course_id: id,
           tenant_id: tenantId,
           module_type: c.moduleType,
-          config: authorable ? JSON.stringify({ contentItems: [] }) : config,
+          config,
           estimated_hours: c.hours,
           passing_score: c.passing,
-          max_attempts: c.moduleType === 'PRACTICE_TEST' ? null : 3,
-          time_limit_minutes: c.timeLimit ?? null,
-          is_proctored: c.proctored ?? false,
+          max_attempts: snapshot.maxAttempts,
+          time_limit_minutes: snapshot.timeLimitMinutes,
+          is_proctored: snapshot.isProctored,
           updated_by: adminId,
         })
         .execute();

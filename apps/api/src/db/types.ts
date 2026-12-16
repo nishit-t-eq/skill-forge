@@ -102,11 +102,12 @@ export interface CourseVersionsTable {
   config: Json<Record<string, unknown>>;
   passing_score: number | null;
   time_limit_minutes: number | null;
-  max_attempts: ColumnType<number, number | undefined, number>;
+  /** NULL means unlimited (migration 0006). */
+  max_attempts: ColumnType<number | null, number | null | undefined, number | null>;
   is_proctored: ColumnType<number, boolean | number | undefined, boolean | number>;
   integrity_policy_id: string | null;
   content_hash: string;
-  change_summary: NullableJson<Record<string, unknown>>;
+  change_summary: NullableJson<Record<string, unknown>[]>;
   published_at: NullableDt;
   published_by: string | null;
   created_by: string;
