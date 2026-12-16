@@ -40,6 +40,50 @@ export interface MatrixRow {
   hasOverdue: boolean;
 }
 
+/** One row of `GET /users`. */
+export interface UserListItem {
+  id: string;
+  email: string;
+  fullName: string;
+  jobTitle: string | null;
+  techStack: string | null;
+  resourceModel: string;
+  status: string;
+  managerName: string | null;
+  department: string | null;
+  /** Working hours in force today, Monday to Friday. */
+  workHours: number[];
+}
+
+export interface WorkPattern {
+  id: string;
+  effectiveFrom: string;
+  /** Hours for Monday to Friday. */
+  hours: number[];
+  createdAt: string;
+}
+
+export interface WorkPatternsResponse {
+  /** Hours in force today (the default 8/8/8/8/8 when no pattern applies). */
+  current: number[];
+  /** Newest first. */
+  patterns: WorkPattern[];
+}
+
+export interface AssignmentResult {
+  userId: string;
+  fullName: string;
+  assignmentId: string;
+  bookedDays: number;
+  bookedHours: number;
+  skipped: { date: string; reason: 'NO_BENCH_TIME'; freeHours: number }[];
+}
+
+export interface CreateAssignmentResponse {
+  assignmentIds: string[];
+  results: AssignmentResult[];
+}
+
 export interface PublicHoliday {
   id: string;
   date: string;

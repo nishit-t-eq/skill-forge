@@ -232,6 +232,20 @@ export interface PublicHolidaysTable {
   created_at: CreatedAt;
 }
 
+export interface WorkPatternsTable {
+  id: string;
+  tenant_id: string;
+  user_id: string;
+  effective_from: string;
+  mon_hours: number;
+  tue_hours: number;
+  wed_hours: number;
+  thu_hours: number;
+  fri_hours: number;
+  created_by: string | null;
+  created_at: CreatedAt;
+}
+
 export interface SchemaMigrationsTable {
   name: string;
   checksum: string;
@@ -256,6 +270,7 @@ export interface Database {
   audit_logs: AuditLogsTable;
   resource_allocations: ResourceAllocationsTable;
   public_holidays: PublicHolidaysTable;
+  work_patterns: WorkPatternsTable;
   schema_migrations: SchemaMigrationsTable;
 }
 

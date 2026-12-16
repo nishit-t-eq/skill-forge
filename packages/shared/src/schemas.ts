@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { HOURS_PER_DAY } from './matrix';
+import { MAX_DAY_HOURS, WORKING_DAYS } from './matrix';
 
 export const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD');
 
@@ -24,7 +24,7 @@ export const createAssignmentSchema = z
     priority: z.enum(['LOW', 'NORMAL', 'HIGH']).default('NORMAL'),
     startDate: isoDate,
     dueDate: isoDate,
-    hoursPerDay: z.number().positive().max(HOURS_PER_DAY),
+    hoursPerDay: z.number().min(0.5).max(MAX_DAY_HOURS),
   })
   .refine((v) => v.dueDate >= v.startDate, { message: 'Due date must be on or after start date', path: ['dueDate'] });
 export type CreateAssignmentInput = z.infer<typeof createAssignmentSchema>;
@@ -63,3 +63,16 @@ export type CreateHolidayInput = z.infer<typeof createHolidaySchema>;
 export const holidayQuerySchema = z.object({
   year: z.coerce.number().int().min(2000).max(2100).optional(),
 });
+
+const dayHours = z
+  .number()
+  .min(0)
+  .max(MAX_DAY_HOURS)
+  .refine((h) => Number.isInteger(h * 4), 'Use steps of 0.25 hours');
+
+/** ADR-009: an employee's working hours for Monday to Friday, applied from `effectiveFrom`. */
+export const workPatternSchema = z.object({
+  hours: z.array(dayHours).length(WORKING_DAYS),
+  effectiveFrom: calendarDate,
+});
+export type WorkPatternInput = z.infer<typeof workPatternSchema>;

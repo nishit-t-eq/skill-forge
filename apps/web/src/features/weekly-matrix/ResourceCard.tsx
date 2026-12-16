@@ -33,7 +33,8 @@ export function ResourceCard({ row, today, canAssign, onAssign }: ResourceRowPro
             overdue={isDayOverdue(row, day.date, today)}
             holiday={day.holiday}
             freeHours={day.freeHours}
-            overbookedHours={day.overbookedHours} compact />
+            overbookedHours={day.overbookedHours}
+            capacityHours={day.capacityHours} compact />
             </dd>
           </div>
         ))}

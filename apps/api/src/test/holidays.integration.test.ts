@@ -72,14 +72,13 @@ describe('public holidays and the working calendar', () => {
     expect(only.body.error.code).toBe('NO_WORKING_DAYS');
   });
 
-  it('refuses more training than an 8-hour day holds', async () => {
+  it('never books more training than the bench hours of the day', async () => {
     const bundles = (await http().get('/api/v1/bundles').set(auth('manager.eng')).expect(200)).body as BundleSummary[];
-    const res = await http()
-      .post('/api/v1/assignments')
-      .set(auth('manager.eng'))
-      .send({ assigneeIds: [users.kiran], bundleId: bundles[0]!.id, reason: 'BENCH', startDate: '2026-12-22', dueDate: '2026-12-22', hoursPerDay: 9 })
-      .expect(400);
-    expect(res.body.error.code).toBe('VALIDATION_FAILED');
+    const body = { assigneeIds: [users.kiran], bundleId: bundles[0]!.id, reason: 'BENCH', startDate: '2026-12-22', dueDate: '2026-12-22' };
+    const res = await http().post('/api/v1/assignments').set(auth('manager.eng')).send({ ...body, hoursPerDay: 9 }).expect(201);
+    expect(res.body.results[0]).toMatchObject({ bookedDays: 1, bookedHours: 8 });
+    const tooLong = await http().post('/api/v1/assignments').set(auth('manager.eng')).send({ ...body, hoursPerDay: 13 }).expect(400);
+    expect(tooLong.body.error.code).toBe('VALIDATION_FAILED');
   });
 
   it('lets admins add and remove holidays, with audit entries, and flags training already planned that day', async () => {

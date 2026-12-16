@@ -4,7 +4,9 @@ import type { Actor } from '../../common/actor';
 import { CurrentActor, RequirePermission } from '../../common/decorators';
 import { parse } from '../../common/zod';
 import { DB } from '../../db/database';
+import { WorkPatternService } from '../calendar/work-pattern.service';
 import { ScopeService } from '../iam/scope.service';
+import { todayUtc } from '../matrix/matrix.service';
 
 const listUsersQuery = z.object({
   q: z.string().max(100).optional(),
@@ -16,6 +18,7 @@ export class OrgController {
   constructor(
     @Inject(DB) private readonly db: DB,
     private readonly scope: ScopeService,
+    private readonly patterns: WorkPatternService,
   ) {}
 
   @RequirePermission('user:read')
@@ -35,7 +38,6 @@ export class OrgController {
         'u.job_title as jobTitle',
         'u.tech_stack as techStack',
         'u.resource_model as resourceModel',
-        'u.weekly_capacity_hours as weeklyCapacityHours',
         'u.status',
         'm.full_name as managerName',
         'd.name as department',
@@ -46,7 +48,10 @@ export class OrgController {
       .limit(limit);
     if (!visibility.all) qb = qb.where('u.id', 'in', visibility.userIds);
     if (q) qb = qb.where((eb) => eb.or([eb('u.full_name', 'like', `%${q}%`), eb('u.email', 'like', `%${q}%`)]));
-    return qb.execute();
+    const users = await qb.execute();
+    // Working hours in force today, Monday to Friday (ADR-009).
+    const weeks = await this.patterns.weeksOn(actor.tenantId, users.map((u) => u.id), todayUtc());
+    return users.map((u) => ({ ...u, workHours: weeks.get(u.id)! }));
   }
 
   @RequirePermission('department:read')

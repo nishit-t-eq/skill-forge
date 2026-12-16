@@ -43,9 +43,10 @@ describe('assignments and resource sync', () => {
     expect(bundle('ENG-ONBOARD-01').courses.map((c) => c.title)).toEqual(['Git Fundamentals', 'Security Awareness', 'Responsible AI Tool Usage']);
   });
 
-  it('rejects a day without enough free hours', async () => {
+  it('refuses when the employee has no bench time at all in the range', async () => {
     const res = await assign('manager.eng', { ...base([users.ravi!]), startDate: '2026-12-14', dueDate: '2026-12-14', hoursPerDay: 1 }).expect(422);
-    expect(res.body.error).toMatchObject({ code: 'CAPACITY_EXCEEDED', details: { date: '2026-12-14', freeHours: 0 } });
+    expect(res.body.error).toMatchObject({ code: 'NO_BENCH_TIME', details: { userId: users.ravi } });
+    expect(res.body.error.message).toContain('RAVI KUMAR SHAH has no bench time');
   });
 
   it('schedules learning into bench hours and records event and audit entries', async () => {

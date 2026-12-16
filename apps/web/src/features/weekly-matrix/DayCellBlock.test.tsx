@@ -48,4 +48,10 @@ describe('DayCellBlock', () => {
     expect(screen.getByText(/Over by 2h/)).toBeInTheDocument();
     expect(screen.queryByText(/^Bench/)).not.toBeInTheDocument();
   });
+
+  it('shows an employee day off instead of bench', () => {
+    render(<DayCellBlock blocks={[]} capacityHours={0} freeHours={0} />);
+    expect(screen.getByText('Day off')).toBeInTheDocument();
+    expect(screen.queryByText('Bench')).not.toBeInTheDocument();
+  });
 });

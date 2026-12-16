@@ -57,6 +57,11 @@ export const DEMO_HOLIDAYS: [date: string, name: string][] = [
   ['2027-01-01', "New Year's Day"],
 ];
 
+/** Demo exception to the standard 8-hour day (ADR-009): a part-time employee, from 1 December 2026. */
+export const DEMO_WORK_PATTERNS: [userKey: string, effectiveFrom: string, hours: [number, number, number, number, number]][] = [
+  ['sofia', '2026-12-01', [4, 4, 4, 4, 4]],
+];
+
 /** [user key, day index 0–4, project, hours] — floating engineer totals 24h deployed / 16h bench. */
 const ALLOCATIONS: [string, number, string, number][] = [
   ['ravi', 0, 'Northwind Portal', 4],
@@ -179,6 +184,13 @@ export async function seedDemo(db: DB): Promise<{ tenantId: string; users: Recor
       await tx
         .insertInto('resource_allocations')
         .values({ id: newId(), tenant_id: tenantId, user_id: userIds[key]!, allocation_date: DEMO_WEEK[day]!, project_name: project, hours, source: 'RESOURCE_SYNC' })
+        .execute();
+    }
+
+    for (const [key, effectiveFrom, [mon, tue, wed, thu, fri]] of DEMO_WORK_PATTERNS) {
+      await tx
+        .insertInto('work_patterns')
+        .values({ id: newId(), tenant_id: tenantId, user_id: userIds[key]!, effective_from: effectiveFrom, mon_hours: mon, tue_hours: tue, wed_hours: wed, thu_hours: thu, fri_hours: fri })
         .execute();
     }
 

@@ -56,15 +56,25 @@ export interface DayCellBlockProps {
   holiday?: string | null;
   /** Bench hours left on this day after project and training blocks. */
   freeHours?: number;
-  /** Hours booked beyond the 8-hour day (or on a holiday); the manager should re-plan. */
+  /** Hours booked beyond the day's working hours (or on a holiday); the manager should re-plan. */
   overbookedHours?: number;
+  /** Working hours this day; 0 on an employee's day off (ADR-009). */
+  capacityHours?: number;
 }
 
 /**
  * One day in the Weekly Matrix (ADR-008): project and training blocks, the bench time left,
  * a public-holiday marker, or italic muted "Bench" when nothing is scheduled.
  */
-export function DayCellBlock({ blocks, overdue = false, compact = false, holiday = null, freeHours, overbookedHours = 0 }: DayCellBlockProps) {
+export function DayCellBlock({
+  blocks,
+  overdue = false,
+  compact = false,
+  holiday = null,
+  freeHours,
+  overbookedHours = 0,
+  capacityHours,
+}: DayCellBlockProps) {
   const holidayTag = holiday && (
     <span data-variant="holiday" className="flex items-start gap-1 px-1 py-1 text-xs font-medium text-fg-muted" title={`Public holiday: ${holiday}`}>
       <CalendarOff size={12} aria-hidden="true" className="mt-0.5 shrink-0" />
@@ -75,7 +85,9 @@ export function DayCellBlock({ blocks, overdue = false, compact = false, holiday
     </span>
   );
   if (blocks.length === 0) {
-    return holidayTag || <span className="block px-1 py-2 text-sm italic text-fg-muted">Bench</span>;
+    if (holidayTag) return holidayTag;
+    if (capacityHours === 0) return <span className="block px-1 py-2 text-sm text-fg-muted">Day off</span>;
+    return <span className="block px-1 py-2 text-sm italic text-fg-muted">Bench</span>;
   }
   return (
     <div className="flex flex-col gap-1">

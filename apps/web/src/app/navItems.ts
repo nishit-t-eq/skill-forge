@@ -82,7 +82,7 @@ export const NAV_ITEMS: NavItem[] = [
     key: 'users',
     path: '/users',
     label: 'Users & Roles',
-    subtitle: 'People, departments and role grants',
+    subtitle: 'People, working hours and role grants',
     icon: Users,
     permission: 'user:manage',
   },

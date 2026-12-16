@@ -1,6 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
-  capacityForDay,
   freeHoursForDay,
   overbookedHoursForDay,
   mondayOf,
@@ -14,6 +13,7 @@ import {
 import type { Actor } from '../../common/actor';
 import { DB } from '../../db/database';
 import { HolidayService } from '../calendar/holiday.service';
+import { WorkPatternService } from '../calendar/work-pattern.service';
 import { ScopeService } from '../iam/scope.service';
 
 export function todayUtc(): string {
@@ -21,7 +21,7 @@ export function todayUtc(): string {
 }
 
 /**
- * Weekly Matrix Grid (ADR-007, ADR-008). Rows are visible users who are resources
+ * Weekly Matrix Grid (ADR-007, ADR-008, ADR-009). Rows are visible users who are resources
  * (`resource_model <> 'UNASSIGNED'`), excluding the viewer.
  */
 @Injectable()
@@ -30,6 +30,7 @@ export class MatrixService {
     @Inject(DB) private readonly db: DB,
     private readonly scope: ScopeService,
     private readonly holidays: HolidayService,
+    private readonly patterns: WorkPatternService,
   ) {}
 
   async weekly(actor: Actor, query: MatrixQuery, today = todayUtc()): Promise<WeeklyMatrixResponse> {
@@ -84,7 +85,8 @@ export class MatrixService {
     const userIds = users.map((u) => u.id);
     if (userIds.length === 0) return { weekStart, days, holidays, rows: [], filters: { stacks, managers } };
 
-    const [allocations, blocks, overdue] = await Promise.all([
+    const [capacity, allocations, blocks, overdue] = await Promise.all([
+      this.patterns.capacityMap(actor.tenantId, userIds, days),
       this.db
         .selectFrom('resource_allocations')
         .select(['user_id', 'allocation_date', 'project_name', 'hours'])
@@ -146,7 +148,7 @@ export class MatrixService {
       const rowDays = days.map((date) => {
         const dayBlocks = byUserDay.get(`${u.id}|${date}`) ?? [];
         const holiday = holidayName.get(date) ?? null;
-        const capacityHours = capacityForDay(holiday !== null);
+        const capacityHours = capacity.get(u.id)?.get(date) ?? 0;
         return {
           date,
           blocks: dayBlocks,

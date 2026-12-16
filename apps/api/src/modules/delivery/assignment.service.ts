@@ -1,5 +1,13 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { freeHoursForDay, HOURS_PER_DAY, roundHours, workingDaysBetween, type CreateAssignmentInput } from '@skillforge/shared';
+import {
+  freeHoursForDay,
+  planBenchBookings,
+  roundHours,
+  workingDaysBetween,
+  type AssignmentResult,
+  type CreateAssignmentInput,
+  type CreateAssignmentResponse,
+} from '@skillforge/shared';
 import type { Actor, RequestMeta } from '../../common/actor';
 import { AppError } from '../../common/errors';
 import { toUowActor, UnitOfWork } from '../../common/unit-of-work';
@@ -7,6 +15,7 @@ import { DB } from '../../db/database';
 import { newId } from '../../db/ids';
 import type { BlockType, ModuleType } from '../../db/types';
 import { HolidayService } from '../calendar/holiday.service';
+import { WorkPatternService } from '../calendar/work-pattern.service';
 import { ScopeService } from '../iam/scope.service';
 
 const MAX_RANGE_DAYS = 92;
@@ -30,9 +39,15 @@ export class AssignmentService {
     private readonly uow: UnitOfWork,
     private readonly scope: ScopeService,
     private readonly holidays: HolidayService,
+    private readonly patterns: WorkPatternService,
   ) {}
 
-  async create(actor: Actor, input: CreateAssignmentInput, meta: RequestMeta): Promise<{ assignmentIds: string[] }> {
+  /**
+   * Schedules a bundle into each employee's bench time only (ADR-009): every working day gets
+   * min(hours per day, bench hours left); days fully taken by projects are skipped. The request is
+   * all-or-nothing: if any employee has no bench time in the range, nothing is created.
+   */
+  async create(actor: Actor, input: CreateAssignmentInput, meta: RequestMeta): Promise<CreateAssignmentResponse> {
     const assigneeIds = [...new Set(input.assigneeIds)];
     for (const id of assigneeIds) await this.scope.assertCanActOnUser(actor, id);
 
@@ -69,11 +84,11 @@ export class AssignmentService {
     if (unpublished) {
       throw AppError.unprocessable('COURSE_NOT_PUBLISHED', `"${unpublished.title}" has no published version yet.`);
     }
-    const plan = planCourseDays(days, courses);
     const hours = roundHours(input.hoursPerDay);
 
     return this.uow.run(toUowActor(actor), meta, async (ctx) => {
       const ids: string[] = [];
+      const results: AssignmentResult[] = [];
       for (const assigneeId of assigneeIds) {
         // Lock the employee row so two managers cannot overbook the same day concurrently.
         const user = await ctx.tx
@@ -86,7 +101,8 @@ export class AssignmentService {
           .executeTakeFirst();
         if (!user || user.status !== 'ACTIVE') throw AppError.unprocessable('ASSIGNEE_INACTIVE', 'This employee is not active.');
 
-        const [allocs, blocks] = await Promise.all([
+        const [capacity, allocs, blocks] = await Promise.all([
+          this.patterns.capacityMap(actor.tenantId, [assigneeId], days, ctx.tx),
           ctx.tx
             .selectFrom('resource_allocations')
             .select(['allocation_date as date', 'hours'])
@@ -101,21 +117,28 @@ export class AssignmentService {
             .where('status', '<>', 'SKIPPED')
             .execute(),
         ]);
-        for (const date of days) {
+        const freeByDay = days.map((date) => {
           const used = [
             ...allocs.filter((a) => a.date === date).map((a) => ({ kind: 'PROJECT' as const, hours: Number(a.hours) })),
             ...blocks.filter((b) => b.date === date).map((b) => ({ kind: 'LEARNING' as const, hours: Number(b.hours) })),
           ];
-          const free = freeHoursForDay(HOURS_PER_DAY, used);
-          if (free < hours) {
-            throw AppError.unprocessable(
-              'CAPACITY_EXCEEDED',
-              `${user.full_name} has only ${free}h of bench time on ${date}; ${hours}h per day was requested.`,
-              { userId: assigneeId, date, freeHours: free },
-            );
-          }
+          return { date, freeHours: freeHoursForDay(capacity.get(assigneeId)?.get(date) ?? 0, used) };
+        });
+        const { booked, skipped } = planBenchBookings(freeByDay, hours);
+        if (booked.length === 0) {
+          throw AppError.unprocessable(
+            'NO_BENCH_TIME',
+            `${user.full_name} has no bench time between ${input.startDate} and ${input.dueDate}. Choose other dates.`,
+            { userId: assigneeId },
+          );
         }
+        const plan = planCourseDays(
+          booked.map((b) => b.date),
+          courses,
+        );
+        const hoursOn = new Map(booked.map((b) => [b.date, b.hours]));
 
+        const bookedHours = roundHours(booked.reduce((sum, b) => sum + b.hours, 0));
         const assignmentId = newId();
         ids.push(assignmentId);
         await ctx.tx
@@ -147,7 +170,7 @@ export class AssignmentService {
               assignment_id: assignmentId,
               course_id: p.course.courseId,
               schedule_date: p.date,
-              planned_hours: hours,
+              planned_hours: hoursOn.get(p.date)!,
               block_type: blockTypeFor(p.course.module_type!),
               created_by: actor.userId,
             })),
@@ -157,16 +180,17 @@ export class AssignmentService {
           aggregateType: 'assignment',
           aggregateId: assignmentId,
           eventType: 'assignment.created',
-          payload: { assigneeId, bundleId: bundle.id, reason: input.reason, startDate: input.startDate, dueDate: input.dueDate, hoursPerDay: hours },
+          payload: { assigneeId, bundleId: bundle.id, reason: input.reason, startDate: input.startDate, dueDate: input.dueDate, hoursPerDay: hours, bookedHours },
         });
         await ctx.audit({
           action: 'assignment.create',
           resourceType: 'assignment',
           resourceId: assignmentId,
-          details: { assigneeId, bundle: bundle.title, days: days.length, hoursPerDay: hours },
+          details: { assigneeId, bundle: bundle.title, bookedDays: booked.length, bookedHours, hoursPerDay: hours, skippedDays: skipped.length },
         });
+        results.push({ userId: assigneeId, fullName: user.full_name, assignmentId, bookedDays: booked.length, bookedHours, skipped });
       }
-      return { assignmentIds: ids };
+      return { assignmentIds: ids, results };
     });
   }
 }

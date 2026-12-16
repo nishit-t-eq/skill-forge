@@ -69,7 +69,8 @@ export function ResourceRow({ row, today, canAssign, onAssign }: ResourceRowProp
             overdue={isDayOverdue(row, day.date, today)}
             holiday={day.holiday}
             freeHours={day.freeHours}
-            overbookedHours={day.overbookedHours} />
+            overbookedHours={day.overbookedHours}
+            capacityHours={day.capacityHours} />
         </td>
       ))}
       <td className="px-3 py-3">

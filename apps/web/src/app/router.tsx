@@ -5,6 +5,7 @@ import { HomeRedirect, NoAccess, RequireAuth, RequirePermission, SessionBootstra
 import { LoginPage } from '@/features/auth/LoginPage';
 import { HolidaysPage } from '@/features/holidays/HolidaysPage';
 import { MyLearningPage } from '@/features/my-learning/MyLearningPage';
+import { UsersPage } from '@/features/users/UsersPage';
 import { ComingSoonPage } from '@/features/placeholder/ComingSoonPage';
 import { WeeklyMatrixPage } from '@/features/weekly-matrix/WeeklyMatrixPage';
 import { NAV_ITEMS } from './navItems';
@@ -14,6 +15,7 @@ const BUILT: Record<string, JSX.Element> = {
   matrix: <WeeklyMatrixPage />,
   'my-learning': <MyLearningPage />,
   holidays: <HolidaysPage />,
+  users: <UsersPage />,
 };
 
 function guarded(permission: Permission, element: JSX.Element): JSX.Element {

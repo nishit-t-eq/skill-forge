@@ -1,13 +1,21 @@
 /**
- * Capacity math for the Weekly Matrix Grid (ADR-007, ADR-008). Pure functions, shared by API and web.
+ * Capacity math for the Weekly Matrix Grid (ADR-007, ADR-008, ADR-009). Pure functions, shared by API and web.
  *
- * - Working pattern: 8 hours a day, Monday to Friday, excluding public holidays.
+ * - Default working pattern: 8 hours a day, Monday to Friday, excluding public holidays.
+ *   An admin may set other hours per weekday for one employee (a work pattern).
  * - Deployed: project hours. Training: skill-up hours, booked only into bench time.
  * - Bench: whatever is left of the day, never below 0.
  */
 
 export const WORKING_DAYS = 5;
+/** Standard working day in hours. */
 export const HOURS_PER_DAY = 8;
+/** Longest working day an employee pattern may have. */
+export const MAX_DAY_HOURS = 12;
+/** Smallest training block worth booking; days with less bench time are skipped. */
+export const MIN_BLOCK_HOURS = 0.5;
+/** Hours for Monday to Friday when an employee has no work pattern. */
+export const DEFAULT_WORK_WEEK: readonly number[] = [8, 8, 8, 8, 8];
 
 export type BlockKind = 'PROJECT' | 'LEARNING';
 
@@ -36,9 +44,62 @@ export function roundHours(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
-/** Capacity of one weekday: the standard 8 hours, or 0 on a public holiday. */
-export function capacityForDay(isHoliday: boolean): number {
-  return isHoliday ? 0 : HOURS_PER_DAY;
+/** 0 for Monday … 4 for Friday; -1 on a weekend. */
+export function weekdayIndex(date: string): number {
+  const dow = new Date(`${date}T00:00:00Z`).getUTCDay();
+  return dow === 0 || dow === 6 ? -1 : dow - 1;
+}
+
+/**
+ * Working hours on one date: the employee's hours for that weekday (default 8),
+ * or 0 on a weekend or public holiday.
+ */
+export function capacityForDay(date: string, opts: { isHoliday?: boolean; week?: readonly number[] | null } = {}): number {
+  const i = weekdayIndex(date);
+  if (i < 0 || opts.isHoliday) return 0;
+  return roundHours((opts.week ?? DEFAULT_WORK_WEEK)[i] ?? 0);
+}
+
+/** True when a week matches the standard 8 hours Monday to Friday. */
+export function isStandardWeek(week: readonly number[]): boolean {
+  return week.length === WORKING_DAYS && week.every((h, i) => h === DEFAULT_WORK_WEEK[i]);
+}
+
+/** `40h/week` for the standard week, otherwise `Mon 4 · Tue 4 · … (20h/week)`. */
+export function describeWeek(week: readonly number[]): string {
+  const total = formatHours(week.reduce((a, b) => a + b, 0));
+  if (isStandardWeek(week)) return `${total}/week (standard)`;
+  const names = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
+  return `${week.map((h, i) => `${names[i]} ${roundHours(h)}`).join(' · ')} (${total}/week)`;
+}
+
+export interface BenchBooking {
+  date: string;
+  hours: number;
+}
+
+export interface SkippedDay {
+  date: string;
+  reason: 'NO_BENCH_TIME';
+  freeHours: number;
+}
+
+/**
+ * Bench-only scheduling (ADR-009): each day gets min(requested, bench hours left).
+ * A day with less than MIN_BLOCK_HOURS of bench time is skipped, so training lands on other days.
+ */
+export function planBenchBookings(
+  days: readonly { date: string; freeHours: number }[],
+  hoursPerDay: number,
+): { booked: BenchBooking[]; skipped: SkippedDay[] } {
+  const booked: BenchBooking[] = [];
+  const skipped: SkippedDay[] = [];
+  for (const d of days) {
+    const hours = roundHours(Math.min(hoursPerDay, d.freeHours));
+    if (hours < MIN_BLOCK_HOURS) skipped.push({ date: d.date, reason: 'NO_BENCH_TIME', freeHours: roundHours(Math.max(0, d.freeHours)) });
+    else booked.push({ date: d.date, hours });
+  }
+  return { booked, skipped };
 }
 
 function usedHours(blocks: readonly DayBlockInput[]): number {

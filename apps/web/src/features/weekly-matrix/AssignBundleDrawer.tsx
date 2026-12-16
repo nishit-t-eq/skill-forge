@@ -3,10 +3,12 @@ import {
   ASSIGNMENT_REASONS,
   createAssignmentSchema,
   formatHours,
-  HOURS_PER_DAY,
+  MAX_DAY_HOURS,
   mondayOf,
+  planBenchBookings,
   workingDaysBetween,
   type CreateAssignmentInput,
+  type AssignmentResult,
   type MatrixRow,
   type PublicHoliday,
 } from '@skillforge/shared';
@@ -42,6 +44,18 @@ function defaultDates(days: string[], today: string): { start: string; due: stri
   const first = days[0] ?? today;
   const start = first > today ? first : (days.find((d) => d >= today) ?? today);
   return { start, due: addDays(mondayOf(start), 11) };
+}
+
+/** Toast text after assigning: what was booked per employee, and how many days were skipped. */
+export function assignmentSummary(bundleTitle: string, results: readonly AssignmentResult[]): string {
+  if (results.length === 1) {
+    const r = results[0]!;
+    const skipped = r.skipped.length > 0 ? ` ${r.skipped.length} day${r.skipped.length === 1 ? '' : 's'} without bench time skipped.` : '';
+    return `Assigned “${bundleTitle}” to ${r.fullName}: ${formatHours(r.bookedHours)} over ${r.bookedDays} day${r.bookedDays === 1 ? '' : 's'}.${skipped}`;
+  }
+  const hours = results.reduce((n, r) => n + r.bookedHours, 0);
+  const skipped = results.reduce((n, r) => n + r.skipped.length, 0);
+  return `Assigned “${bundleTitle}” to ${results.length} employees: ${formatHours(hours)} in total.${skipped > 0 ? ` ${skipped} days without bench time skipped.` : ''}`;
 }
 
 const inputClass = 'h-9 w-full rounded-md border border-border-strong bg-surface px-3 text-base text-fg';
@@ -81,8 +95,7 @@ export function AssignBundleDrawer({ open, onClose, rows, days, holidays, today,
     onSuccess: async (res) => {
       await queryClient.invalidateQueries({ queryKey: matrixKeys.all });
       void queryClient.invalidateQueries({ queryKey: ['my-assignments'] });
-      const n = res.assignmentIds.length;
-      toast.success(`Assigned “${bundle?.title ?? 'bundle'}” to ${n} employee${n === 1 ? '' : 's'}.`);
+      toast.success(assignmentSummary(bundle?.title ?? 'bundle', res.results));
       onClose();
     },
   });
@@ -97,11 +110,18 @@ export function AssignBundleDrawer({ open, onClose, rows, days, holidays, today,
     return workingDaysBetween(startDate, dueDate, holidayDates).filter((d) => inWeek.has(d));
   }, [startDate, dueDate, days, holidays]);
 
-  const shortfalls = selectedRows.flatMap((r) =>
-    previewDays
-      .map((d) => ({ row: r, date: d, free: r.days.find((x) => x.date === d)?.freeHours ?? 0 }))
-      .filter((x) => Number.isFinite(hoursPerDay) && x.free < hoursPerDay),
+  // Same rule as the server (ADR-009): training goes only into bench hours; full days are skipped.
+  const previewPlans = new Map(
+    selectedRows.map((r) => [
+      r.user.id,
+      planBenchBookings(
+        previewDays.map((d) => ({ date: d, freeHours: r.days.find((x) => x.date === d)?.freeHours ?? 0 })),
+        Number.isFinite(hoursPerDay) ? hoursPerDay : 0,
+      ),
+    ]),
   );
+  const skippedCount = [...previewPlans.values()].reduce((n, p) => n + p.skipped.length, 0);
+  const noBench = selectedRows.filter((r) => (previewPlans.get(r.user.id)?.booked.length ?? 0) === 0);
 
   const toggle = (id: string) =>
     setSelected((prev) => {
@@ -130,7 +150,7 @@ export function AssignBundleDrawer({ open, onClose, rows, days, holidays, today,
       }
       if (errs.assigneeIds) errs.assigneeIds = 'Pick at least one employee.';
       if (errs.bundleId) errs.bundleId = 'Choose a bundle.';
-      if (errs.hoursPerDay) errs.hoursPerDay = `Enter hours between 0.5 and ${HOURS_PER_DAY}.`;
+      if (errs.hoursPerDay) errs.hoursPerDay = `Enter hours between 0.5 and ${MAX_DAY_HOURS}.`;
       setFieldErrors(errs);
       return;
     }
@@ -152,7 +172,7 @@ export function AssignBundleDrawer({ open, onClose, rows, days, holidays, today,
       open={open}
       onClose={onClose}
       title="Assign Bundle"
-      description="Schedule a learning bundle into employees' free hours."
+      description="Schedule a learning bundle into employees' bench hours."
       footer={
         <div className="flex items-center justify-end gap-2">
           <Button onClick={onClose}>Cancel</Button>
@@ -275,7 +295,7 @@ export function AssignBundleDrawer({ open, onClose, rows, days, holidays, today,
               type="number"
               inputMode="decimal"
               min={0.5}
-              max={HOURS_PER_DAY}
+              max={MAX_DAY_HOURS}
               step={0.5}
               className={inputClass}
               value={hoursText}
@@ -291,13 +311,13 @@ export function AssignBundleDrawer({ open, onClose, rows, days, holidays, today,
           {selectedRows.length === 0 || previewDays.length === 0 ? (
             <p className="text-sm text-fg-muted">
               {selectedRows.length === 0
-                ? 'Select employees to preview their free hours.'
+                ? 'Select employees to preview where training will be booked.'
                 : 'The chosen dates fall outside the visible week, so there is nothing to preview here. The server still checks capacity.'}
             </p>
           ) : (
             <div className="overflow-x-auto rounded-md border border-border-subtle">
               <table className="w-full text-sm">
-                <caption className="sr-only">Free hours versus requested hours per day</caption>
+                <caption className="sr-only">Training hours that would be booked per day</caption>
                 <thead className="bg-surface-subtle text-xs text-fg-secondary">
                   <tr>
                     <th scope="col" className="px-3 py-2 text-left font-semibold">
@@ -317,18 +337,19 @@ export function AssignBundleDrawer({ open, onClose, rows, days, holidays, today,
                         {r.user.fullName}
                       </th>
                       {previewDays.map((d) => {
+                        const booking = previewPlans.get(r.user.id)?.booked.find((b) => b.date === d);
                         const free = r.days.find((x) => x.date === d)?.freeHours ?? 0;
-                        const ok = Number.isFinite(hoursPerDay) && free >= hoursPerDay;
                         return (
                           <td key={d} className="px-2 py-2 text-center">
                             <span
+                              title={`${formatHours(free)} bench time`}
                               className={cx(
-                                'inline-block rounded-pill px-2 py-0.5 text-xs font-semibold',
-                                ok ? 'bg-pill-dedicated-bg text-pill-dedicated-fg' : 'bg-pill-review-bg text-pill-review-fg',
+                                'inline-block whitespace-nowrap rounded-pill px-2 py-0.5 text-xs font-semibold',
+                                booking ? 'bg-pill-dedicated-bg text-pill-dedicated-fg' : 'bg-surface-subtle text-fg-muted',
                               )}
                             >
-                              {formatHours(free)} free
-                              <span className="sr-only">{ok ? ', enough' : ', not enough'}</span>
+                              {booking ? `${formatHours(booking.hours)} booked` : 'Skipped'}
+                              <span className="sr-only">{booking ? '' : ', no bench time'}</span>
                             </span>
                           </td>
                         );
@@ -339,11 +360,18 @@ export function AssignBundleDrawer({ open, onClose, rows, days, holidays, today,
               </table>
             </div>
           )}
-          {shortfalls.length > 0 && (
+          {previewDays.length > 0 && skippedCount > 0 && (
+            <p className="flex items-start gap-2 text-xs text-fg-secondary">
+              <TriangleAlert size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+              Training is booked only into bench hours. Days fully taken by projects are skipped, and a day with less bench time
+              than requested gets only what is left.
+            </p>
+          )}
+          {previewDays.length > 0 && noBench.length > 0 && dueDate <= (days[days.length - 1] ?? dueDate) && (
             <p className="flex items-start gap-2 text-xs text-pill-review-fg">
               <TriangleAlert size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
-              {shortfalls.length} day{shortfalls.length === 1 ? '' : 's'} lack {formatHours(hoursPerDay)} of free time. The server will
-              reject the assignment unless you lower hours or change dates.
+              {noBench.map((r) => r.user.fullName).join(', ')} {noBench.length === 1 ? 'has' : 'have'} no bench time on these dates.
+              Choose other dates.
             </p>
           )}
           {previewDays.length > 0 && isIsoDate(dueDate) && dueDate > (days[days.length - 1] ?? dueDate) && (

@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   capacityForDay,
+  describeWeek,
   freeHoursForDay,
   HOURS_PER_DAY,
   mondayOf,
   overbookedHoursForDay,
+  planBenchBookings,
   summarizeWeek,
   weekDays,
   workingDaysBetween,
@@ -15,11 +17,12 @@ import {
 const P = (hours: number): DayBlockInput => ({ kind: 'PROJECT', hours });
 const L = (hours: number): DayBlockInput => ({ kind: 'LEARNING', hours });
 /** Five weekdays; `holidays` lists the zero-based indexes that are public holidays. */
+const MON = weekDays('2026-12-14');
 const week = (blocks: DayBlockInput[][], holidays: number[] = []): DayInput[] =>
-  blocks.map((b, i) => ({ capacityHours: capacityForDay(holidays.includes(i)), blocks: b }));
+  blocks.map((b, i) => ({ capacityHours: capacityForDay(MON[i]!, { isHoliday: holidays.includes(i) }), blocks: b }));
 
 describe('matrix capacity math', () => {
-  it('works an 8-hour day, 40 hours a week', () => {
+  it('works an 8-hour day, 40 hours a week by default', () => {
     expect(HOURS_PER_DAY).toBe(8);
     expect(summarizeWeek(week([[], [], [], [], []]))).toMatchObject({ capacityHours: 40, benchHours: 40, label: 'Bench: 40h' });
   });
@@ -74,5 +77,33 @@ describe('matrix capacity math', () => {
   it('lists working days only, skipping weekends and public holidays', () => {
     expect(workingDaysBetween('2026-12-18', '2026-12-22')).toEqual(['2026-12-18', '2026-12-21', '2026-12-22']);
     expect(workingDaysBetween('2026-12-24', '2026-12-29', new Set(['2026-12-25']))).toEqual(['2026-12-24', '2026-12-28', '2026-12-29']);
+  });
+
+  it('uses an employee work pattern, and 0 on weekends and holidays', () => {
+    const partTime = [4, 4, 4, 4, 0];
+    expect(capacityForDay('2026-12-14')).toBe(8);
+    expect(capacityForDay('2026-12-14', { week: partTime })).toBe(4);
+    expect(capacityForDay('2026-12-18', { week: partTime })).toBe(0);
+    expect(capacityForDay('2026-12-19')).toBe(0);
+    expect(capacityForDay('2026-12-25', { isHoliday: true })).toBe(0);
+    expect(describeWeek([8, 8, 8, 8, 8])).toBe('40h/week (standard)');
+    expect(describeWeek(partTime)).toBe('Mon 4 · Tue 4 · Wed 4 · Thu 4 · Fri 0 (16h/week)');
+  });
+
+  it('books training only into bench hours and skips days fully on projects', () => {
+    const plan = planBenchBookings(
+      [
+        { date: '2026-12-14', freeHours: 0 },
+        { date: '2026-12-15', freeHours: 3 },
+        { date: '2026-12-16', freeHours: 8 },
+        { date: '2026-12-17', freeHours: 0.25 },
+      ],
+      4,
+    );
+    expect(plan.booked).toEqual([
+      { date: '2026-12-15', hours: 3 },
+      { date: '2026-12-16', hours: 4 },
+    ]);
+    expect(plan.skipped.map((d) => d.date)).toEqual(['2026-12-14', '2026-12-17']);
   });
 });
