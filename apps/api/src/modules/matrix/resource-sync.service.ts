@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { addDays, mondayOf, type ResourceSyncInput } from '@skillforge/shared';
 import type { Actor, RequestMeta } from '../../common/actor';
 import { toUowActor, UnitOfWork } from '../../common/unit-of-work';
+import { ScopeService } from '../iam/scope.service';
 import { newId } from '../../db/ids';
 
 export interface ResourceSyncResult {
@@ -15,9 +16,13 @@ export interface ResourceSyncResult {
  */
 @Injectable()
 export class ResourceSyncService {
-  constructor(private readonly uow: UnitOfWork) {}
+  constructor(
+    private readonly uow: UnitOfWork,
+    private readonly scope: ScopeService,
+  ) {}
 
-  sync(actor: Actor, input: ResourceSyncInput, meta: RequestMeta): Promise<ResourceSyncResult> {
+  async sync(actor: Actor, input: ResourceSyncInput, meta: RequestMeta): Promise<ResourceSyncResult> {
+    const visibility = await this.scope.visibility(actor);
     return this.uow.run(toUowActor(actor), meta, async (ctx) => {
       const result: ResourceSyncResult = { updated: 0, skipped: [] };
       for (const rec of input.records) {
@@ -31,6 +36,10 @@ export class ResourceSyncService {
           .executeTakeFirst();
         if (!user) {
           result.skipped.push({ email, reason: 'unknown employee' });
+          continue;
+        }
+        if (!visibility.all && !visibility.userIds.includes(user.id)) {
+          result.skipped.push({ email, reason: 'outside your scope' });
           continue;
         }
         const weekStart = mondayOf(rec.week_start);

@@ -1,0 +1,99 @@
+# SkillForge production stack for company servers (ADR-006).
+# Usage (from the repository root on the server):
+#   cp deploy/.env.prod.example deploy/.env.prod   # then fill in secrets
+#   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod run --rm migrate
+#   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod up -d
+name: skillforge
+
+x-api-env: &api-env
+  NODE_ENV: production
+  # The private Docker network is the only path to MySQL; key retrieval is acceptable there.
+  DATABASE_URL: mysql://skillforge:${MYSQL_PASSWORD}@mysql:3306/skillforge?allowPublicKeyRetrieval=true
+  REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+  JWT_SECRET: ${JWT_SECRET}
+  APP_BASE_URL: https://${SERVER_NAME}
+  GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+  GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+  GOOGLE_REDIRECT_URI: https://${SERVER_NAME}/api/v1/auth/google/callback
+  GOOGLE_HOSTED_DOMAIN: ${GOOGLE_HOSTED_DOMAIN:-}
+  LOG_LEVEL: info
+
+services:
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      - --default-time-zone=+00:00
+      - --log-bin=mysql-bin
+      - --binlog-expire-logs-seconds=1209600
+      - --sync-binlog=1
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: skillforge
+      MYSQL_USER: skillforge
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ['CMD', 'mysqladmin', 'ping', '-h', '127.0.0.1', '-uroot', '-p${MYSQL_ROOT_PASSWORD}']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ['redis-server', '--appendonly', 'yes', '--requirepass', '${REDIS_PASSWORD}']
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ['CMD-SHELL', 'redis-cli -a "$${REDIS_PASSWORD}" ping | grep PONG']
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+
+  migrate:
+    image: ${IMAGE_PREFIX:-skillforge}-api:${IMAGE_TAG:-latest}
+    profiles: ['tools']
+    command: ['node', 'dist/db/migrate-cli.js']
+    environment: *api-env
+    depends_on:
+      mysql: { condition: service_healthy }
+
+  api:
+    image: ${IMAGE_PREFIX:-skillforge}-api:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    environment: *api-env
+    depends_on:
+      mysql: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  worker:
+    image: ${IMAGE_PREFIX:-skillforge}-api:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    command: ['node', 'dist/worker.js']
+    environment: *api-env
+    healthcheck: { disable: true }
+    depends_on:
+      mysql: { condition: service_healthy }
+
+  web:
+    image: ${IMAGE_PREFIX:-skillforge}-web:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    ports:
+      - '80:80'
+      - '443:443'
+    environment:
+      SERVER_NAME: ${SERVER_NAME}
+    volumes:
+      - ${TLS_CERT_DIR:-./certs}:/etc/nginx/certs:ro
+    depends_on:
+      - api
+
+volumes:
+  mysql-data:
+  redis-data:

@@ -1,6 +1,8 @@
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import request from 'supertest';
+import type Redis from 'ioredis';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { REDIS } from '../common/redis';
 import type { DB } from '../db/database';
 import { bootApp, login, resetDatabase, testConfig } from './helpers';
 
@@ -57,9 +59,41 @@ describe('authentication', () => {
     expect(rotated).not.toBe(cookie);
     expect(first.body.accessToken).toBeTruthy();
 
-    // Replaying the consumed token is treated as theft: it fails and kills the new token too.
+    // Within the grace window a second use is two tabs racing: refused, but nothing is revoked.
+    const race = await request(app.getHttpServer()).post('/api/v1/auth/refresh').set('cookie', cookie).expect(409);
+    expect(race.body.error.code).toBe('REFRESH_IN_PROGRESS');
+
+    // After the grace window, replaying the consumed token is treated as theft:
+    // it fails and kills the newer token in the same family too.
+    const redis = app.get<Redis>(REDIS);
+    const usedKeys = await redis.keys('sftest:rtused:*');
+    for (const k of usedKeys) await redis.set(k.replace(/^sftest:/, ''), String(Date.now() - 60_000), 'KEEPTTL');
     await request(app.getHttpServer()).post('/api/v1/auth/refresh').set('cookie', cookie).expect(401);
     await request(app.getHttpServer()).post('/api/v1/auth/refresh').set('cookie', rotated).expect(401);
+  });
+
+  it('survives two tabs refreshing at the same moment', async () => {
+    const { cookie } = await login(app, 'omar');
+    const [a, b] = await Promise.all([
+      request(app.getHttpServer()).post('/api/v1/auth/refresh').set('cookie', cookie),
+      request(app.getHttpServer()).post('/api/v1/auth/refresh').set('cookie', cookie),
+    ]);
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    const winner = a.status === 200 ? a : b;
+    const next = (winner.headers['set-cookie'] as unknown as string[])[0]!.split(';')[0]!;
+    await request(app.getHttpServer()).post('/api/v1/auth/refresh').set('cookie', next).expect(200);
+  });
+
+  it('binds Google sign-in to the browser that started it', async () => {
+    const start = await request(app.getHttpServer()).get('/api/v1/auth/google').expect(302);
+    expect(start.headers.location).toMatch(/^https:\/\/accounts\.google\.com\//);
+    const bindingCookie = (start.headers['set-cookie'] as unknown as string[]).find((c) => c.startsWith('sf_oidc='))!;
+    expect(bindingCookie).toMatch(/HttpOnly/);
+    expect(bindingCookie).toMatch(/Path=\/api\/v1\/auth\/google/);
+    const state = new URL(start.headers.location as string).searchParams.get('state');
+    // A callback link opened in another browser (no binding cookie) is refused before any token exchange.
+    const replay = await request(app.getHttpServer()).get(`/api/v1/auth/google/callback?code=abc&state=${state}`).expect(302);
+    expect(replay.headers.location).toBe('http://localhost:5173/auth/callback?error=google_failed');
   });
 
   it('rejects refresh from another origin', async () => {

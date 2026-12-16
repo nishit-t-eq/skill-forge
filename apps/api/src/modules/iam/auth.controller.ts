@@ -12,7 +12,9 @@ import { RefreshStore } from './refresh-store';
 import { TokenService } from './token.service';
 
 export const REFRESH_COOKIE = 'sf_rt';
+export const OIDC_STATE_COOKIE = 'sf_oidc';
 const COOKIE_PATH = '/api/v1/auth';
+const OIDC_COOKIE_PATH = '/api/v1/auth/google';
 
 @Controller('auth')
 export class AuthController {
@@ -45,7 +47,17 @@ export class AuthController {
   @RateLimited('auth')
   @Get('google')
   async googleStart(@Res() res: Response) {
-    res.redirect(302, await this.google.authorizationUrl());
+    const url = await this.google.authorizationUrl();
+    // Bind the sign-in to this browser so a callback link cannot be replayed in another one.
+    const state = new URL(url).searchParams.get('state') ?? '';
+    res.cookie(OIDC_STATE_COOKIE, GoogleOidcService.stateBinding(state), {
+      httpOnly: true,
+      secure: this.config.cookieSecure,
+      sameSite: 'lax',
+      path: OIDC_COOKIE_PATH,
+      maxAge: 10 * 60 * 1000,
+    });
+    res.redirect(302, url);
   }
 
   @Public()
@@ -56,11 +68,15 @@ export class AuthController {
     @Query('state') state: string | undefined,
     @Query('error') error: string | undefined,
     @ReqMeta() meta: RequestMeta,
+    @Req() req: Request,
     @Res() res: Response,
   ) {
+    const binding = req.cookies?.[OIDC_STATE_COOKIE] as string | undefined;
+    res.clearCookie(OIDC_STATE_COOKIE, { path: OIDC_COOKIE_PATH });
     const back = (err?: string) =>
       res.redirect(302, `${this.config.APP_BASE_URL}/auth/callback${err ? `?error=${encodeURIComponent(err)}` : ''}`);
     if (error || !code || !state) return back('google_failed');
+    if (!binding || binding !== GoogleOidcService.stateBinding(state)) return back('google_failed');
     try {
       const identity = await this.google.handleCallback(code, state);
       const user = await this.auth.googleLogin(identity, meta);
@@ -81,6 +97,10 @@ export class AuthController {
     if (!token) throw AppError.unauthorized('Please sign in.', 'NO_SESSION');
     const outcome = await this.refresh.rotate(token);
     if (!outcome.ok) {
+      if (outcome.reason === 'concurrent') {
+        // Another tab just rotated this token; the browser already holds the new cookie.
+        throw new AppError(409, 'REFRESH_IN_PROGRESS', 'Session is being refreshed in another tab. Please retry.');
+      }
       res.clearCookie(REFRESH_COOKIE, this.cookieOptions());
       throw AppError.unauthorized('Your session has ended. Please sign in again.', 'SESSION_ENDED');
     }

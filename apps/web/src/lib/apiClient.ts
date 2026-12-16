@@ -62,29 +62,42 @@ let refreshInFlight: Promise<SessionResponse | null> | null = null;
  */
 export function refreshSession(): Promise<SessionResponse | null> {
   if (!refreshInFlight) {
-    refreshInFlight = (async () => {
-      try {
-        const res = await fetch(`${API_BASE}/auth/refresh`, {
-          method: 'POST',
-          credentials: 'include',
-          headers: { Accept: 'application/json' },
-        });
-        if (!res.ok) {
-          useAuthStore.getState().clear();
-          return null;
-        }
-        const session = (await parseBody(res)) as SessionResponse;
-        useAuthStore.getState().setSession(session.accessToken, session.user);
-        return session;
-      } catch {
-        useAuthStore.getState().clear();
-        return null;
-      } finally {
-        refreshInFlight = null;
-      }
-    })();
+    refreshInFlight = withCrossTabLock(() => doRefresh()).finally(() => {
+      refreshInFlight = null;
+    });
   }
   return refreshInFlight;
+}
+
+/** Tabs take turns refreshing so they never present the same one-time refresh token together. */
+function withCrossTabLock<T>(fn: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
+  return locks ? (locks.request('sf-refresh', () => fn()) as Promise<T>) : fn();
+}
+
+async function doRefresh(attempt = 0): Promise<SessionResponse | null> {
+  try {
+    const res = await fetch(`${API_BASE}/auth/refresh`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { Accept: 'application/json' },
+    });
+    // 409: another tab rotated the token a moment ago; the browser now has the new cookie.
+    if (res.status === 409 && attempt < 2) {
+      await new Promise((r) => setTimeout(r, 300));
+      return doRefresh(attempt + 1);
+    }
+    if (!res.ok) {
+      useAuthStore.getState().clear();
+      return null;
+    }
+    const session = (await parseBody(res)) as SessionResponse;
+    useAuthStore.getState().setSession(session.accessToken, session.user);
+    return session;
+  } catch {
+    useAuthStore.getState().clear();
+    return null;
+  }
 }
 
 export interface RequestOptions {

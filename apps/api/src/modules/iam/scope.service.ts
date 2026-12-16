@@ -48,6 +48,11 @@ export class ScopeService {
     return { all: false, userIds: [...ids] };
   }
 
+  /** True when the actor holds one of the given roles with tenant-wide scope. */
+  hasTenantScope(actor: Actor, roles: readonly string[] = TENANT_WIDE_ROLES): boolean {
+    return actor.roles.some((r) => r.scopeType === 'TENANT' && roles.includes(r.code));
+  }
+
   async canActOnUser(actor: Actor, targetUserId: string): Promise<boolean> {
     const v = await this.visibility(actor);
     return v.all || v.userIds.includes(targetUserId);

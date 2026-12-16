@@ -17,8 +17,14 @@ describe('loadConfig', () => {
     expect(c.googleEnabled).toBe(false);
   });
 
-  it('uses secure cookies by default in production only', () => {
-    expect(loadConfig({ ...base, NODE_ENV: 'production' }).cookieSecure).toBe(true);
-    expect(loadConfig({ ...base, NODE_ENV: 'development' }).cookieSecure).toBe(false);
+  it('fails closed: production by default, so dev login without NODE_ENV is refused', () => {
+    expect(loadConfig(base).NODE_ENV).toBe('production');
+    expect(() => loadConfig({ ...base, AUTH_DEV_LOGIN: 'true' })).toThrow(/AUTH_DEV_LOGIN/);
+    expect(loadConfig({ ...base, NODE_ENV: 'development', AUTH_DEV_LOGIN: 'true' }).AUTH_DEV_LOGIN).toBe(true);
+  });
+
+  it('uses secure cookies unless the app is served over plain http', () => {
+    expect(loadConfig({ ...base, APP_BASE_URL: 'https://skillforge.example' }).cookieSecure).toBe(true);
+    expect(loadConfig({ ...base, APP_BASE_URL: 'http://localhost:5173' }).cookieSecure).toBe(false);
   });
 });

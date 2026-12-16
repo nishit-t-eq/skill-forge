@@ -12,7 +12,10 @@ interface RefreshRecord {
 
 export type RefreshOutcome =
   | { ok: true; record: RefreshRecord; token: string }
-  | { ok: false; reason: 'unknown' | 'reused' };
+  | { ok: false; reason: 'unknown' | 'reused' | 'concurrent' };
+
+/** A second use this soon after the first is two tabs refreshing together, not theft. */
+export const REUSE_GRACE_MS = 10_000;
 
 const hash = (token: string) => createHash('sha256').update(token).digest('hex');
 
@@ -53,8 +56,11 @@ export class RefreshStore {
     if (!raw) return { ok: false, reason: 'unknown' };
     const record = JSON.parse(raw) as RefreshRecord;
     // Atomically mark this token as used; a second use means it was stolen or replayed.
-    const first = await this.redis.set(`rtused:${h}`, '1', 'EX', this.ttlSeconds, 'NX');
+    const now = Date.now();
+    const first = await this.redis.set(`rtused:${h}`, String(now), 'EX', this.ttlSeconds, 'NX');
     if (first !== 'OK') {
+      const usedAt = Number(await this.redis.get(`rtused:${h}`));
+      if (Number.isFinite(usedAt) && now - usedAt < REUSE_GRACE_MS) return { ok: false, reason: 'concurrent' };
       await this.revokeFamily(record.familyId);
       return { ok: false, reason: 'reused' };
     }

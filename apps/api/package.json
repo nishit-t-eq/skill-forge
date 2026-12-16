@@ -42,5 +42,9 @@
     "typescript": "~5.9.3",
     "unplugin-swc": "^2.0.0",
     "vitest": "^3.2.7"
-  }
+  },
+  "files": [
+    "dist",
+    "migrations"
+  ]
 }

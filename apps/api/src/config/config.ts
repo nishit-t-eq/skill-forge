@@ -6,7 +6,7 @@ const bool = z
   .transform((v) => v === 'true' || v === '1');
 
 const schema = z.object({
-  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('production'),
   PORT: z.coerce.number().int().positive().default(3000),
   DATABASE_URL: z.string().url().default('mysql://skillforge:skillforge@127.0.0.1:3306/skillforge'),
   DB_POOL_SIZE: z.coerce.number().int().positive().default(10),
@@ -23,6 +23,9 @@ const schema = z.object({
   GOOGLE_REDIRECT_URI: z.string().url().optional(),
   GOOGLE_HOSTED_DOMAIN: z.string().optional(),
   AUTH_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(20),
+  HOST: z.string().default('0.0.0.0'),
+  // Which proxies may set X-Forwarded-For. Default: private networks only (nginx in the Docker network).
+  TRUST_PROXY: z.string().default('loopback, linklocal, uniquelocal'),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
 });
 
@@ -43,10 +46,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     throw new Error(`Invalid configuration: ${issues}`);
   }
   const c = parsed.data;
-  if (c.NODE_ENV === 'production' && c.AUTH_DEV_LOGIN) {
-    throw new Error('AUTH_DEV_LOGIN must not be enabled when NODE_ENV=production');
+  // Fail closed: development login needs NODE_ENV explicitly set to development or test.
+  if (c.AUTH_DEV_LOGIN && c.NODE_ENV === 'production') {
+    throw new Error('AUTH_DEV_LOGIN is only allowed when NODE_ENV is explicitly development or test');
   }
   const googleEnabled = Boolean(c.GOOGLE_CLIENT_ID && c.GOOGLE_CLIENT_SECRET && c.GOOGLE_REDIRECT_URI);
-  const cookieSecure = cleaned.COOKIE_SECURE === undefined ? c.NODE_ENV === 'production' : c.COOKIE_SECURE;
+  // Secure cookies unless the app itself is served over plain http (local development).
+  const cookieSecure =
+    cleaned.COOKIE_SECURE === undefined ? !c.APP_BASE_URL.startsWith('http://') : c.COOKIE_SECURE;
   return { ...c, googleEnabled, cookieSecure };
 }

@@ -29,6 +29,11 @@ export class GoogleOidcService {
     @Inject(GOOGLE_TOKEN_EXCHANGE) private readonly exchange: TokenExchange,
   ) {}
 
+  /** Value stored in the browser cookie that ties a `state` to the browser that started sign-in. */
+  static stateBinding(state: string): string {
+    return createHash('sha256').update(`sf-oidc:${state}`).digest('base64url');
+  }
+
   get enabled(): boolean {
     return this.config.googleEnabled;
   }

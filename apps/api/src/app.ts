@@ -18,11 +18,19 @@ export async function createApp(config: AppConfig): Promise<NestExpressApplicati
     level: config.NODE_ENV === 'test' ? 'silent' : config.LOG_LEVEL,
     redact: ['req.headers.authorization', 'req.headers.cookie', 'res.headers["set-cookie"]'],
   });
-  app.set('trust proxy', 1);
+  app.set('trust proxy', config.TRUST_PROXY);
   app.disable('x-powered-by');
   app.use(
     pinoHttp({
       logger,
+      serializers: {
+        // Never log the Google authorization code or state.
+        req: (req: { url?: string }) => ({
+          ...req,
+          url: req.url?.startsWith('/api/v1/auth/google/callback') ? '/api/v1/auth/google/callback' : req.url,
+          query: undefined,
+        }),
+      },
       genReqId: (req, res) => {
         const incoming = req.headers['x-request-id'];
         const id = typeof incoming === 'string' && /^[\w-]{8,64}$/.test(incoming) ? incoming : randomUUID();

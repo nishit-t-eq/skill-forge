@@ -3,6 +3,7 @@ import type { BundleSummary, WeeklyMatrixResponse } from '@skillforge/shared';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DB } from '../db/database';
+import { newId } from '../db/ids';
 import { bootApp, login, resetDatabase } from './helpers';
 
 describe('assignments and resource sync', () => {
@@ -130,5 +131,27 @@ describe('assignments and resource sync', () => {
     await http().get('/api/v1/audit-logs').set('authorization', `Bearer ${tokens['manager.eng']}`).expect(403);
     const audit = await http().get('/api/v1/audit-logs?limit=5').set('authorization', `Bearer ${tokens.admin}`).expect(200);
     expect(audit.body.items.length).toBeGreaterThan(0);
+  });
+
+  it('limits department-scoped admins to their department', async () => {
+    // Give the sales manager an extra L&D Admin role scoped to the Sales department only.
+    const sales = await db.selectFrom('departments').select('id').where('name', '=', 'Sales').executeTakeFirstOrThrow();
+    const lnd = await db.selectFrom('roles').select('id').where('code', '=', 'LND_ADMIN').executeTakeFirstOrThrow();
+    await db.insertInto('user_roles').values({ id: newId(), user_id: users.mgrSales!, role_id: lnd.id, scope_type: 'DEPARTMENT', scope_id: sales.id }).execute();
+    const token = (await login(app, 'manager.sales')).token;
+
+    const res = await http()
+      .post('/api/v1/integrations/resource-sync')
+      .set('authorization', `Bearer ${token}`)
+      .send({
+        records: [
+          { employee_email: 'ravi@skillforge.test', week_start: '2026-12-14', model: 'BENCH', daily_allocations: [] },
+          { employee_email: 'liam@skillforge.test', week_start: '2026-12-14', model: 'DEDICATED', daily_allocations: [] },
+        ],
+      })
+      .expect(200);
+    expect(res.body.updated).toBe(1);
+    expect(res.body.skipped).toEqual([{ email: 'ravi@skillforge.test', reason: 'outside your scope' }]);
+    await http().get('/api/v1/audit-logs').set('authorization', `Bearer ${token}`).expect(403);
   });
 });

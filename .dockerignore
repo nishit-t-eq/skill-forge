@@ -1,0 +1,11 @@
+**/node_modules
+**/dist
+**/coverage
+.git
+.10x
+**/.env
+**/.env.*
+!**/.env.example
+playwright-report
+test-results
+dump.rdb
