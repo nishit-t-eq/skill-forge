@@ -13,7 +13,7 @@ function Overbooked({ hours }: { hours: number }) {
   );
 }
 
-/** Renders the server-computed `summary.label`; a green pill when the row is fully scheduled. */
+/** Renders the server-computed `summary.label`; a green pill when no bench time is left (Fully Deployed or Fully Scheduled). */
 export function CapacitySummary({ summary }: { summary: MatrixSummary }) {
   return (
     <>
@@ -25,7 +25,7 @@ export function CapacitySummary({ summary }: { summary: MatrixSummary }) {
 
 function SummaryLabel({ summary }: { summary: MatrixSummary }) {
   if (summary.label === 'Public holidays') return <span className="text-xs italic text-fg-muted">{summary.label}</span>;
-  if (summary.label.startsWith('Fully Scheduled')) {
+  if (summary.label.startsWith('Fully ')) {
     return (
       <span
         data-variant="scheduled"

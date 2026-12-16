@@ -34,8 +34,8 @@ describe('weekly matrix', () => {
     expect(body.holidays).toEqual([]);
     const byName = Object.fromEntries(body.rows.map((r) => [r.user.fullName, r]));
     expect(byName['RAVI KUMAR SHAH']!.summary).toMatchObject({ deployedHours: 24, benchHours: 16, label: 'Deployed: 24h · Bench: 16h' });
-    expect(byName['PRIYA MEHRA DESAI']!.summary.label).toBe('Fully Scheduled (40h)');
-    expect(byName['TOMAS LINDQVIST']!.summary.label).toBe('Fully Scheduled (40h)');
+    expect(byName['PRIYA MEHRA DESAI']!.summary.label).toBe('Fully Deployed (40h)');
+    expect(byName['TOMAS LINDQVIST']!.summary.label).toBe('Fully Deployed (40h)');
     expect(byName['KIRAN JOSHI']!.summary).toMatchObject({ deployedHours: 3, benchHours: 37 });
     expect(byName['OMAR FARUK']!.summary).toMatchObject({ trainingHours: 20, benchHours: 20 });
     expect(byName['RAVI KUMAR SHAH']!.days[3]!.blocks).toEqual([]);

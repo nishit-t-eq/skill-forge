@@ -84,6 +84,8 @@ export function summarizeWeek(days: readonly DayInput[]): MatrixSummary {
 
   let label: string;
   if (capacityHours === 0 && deployedHours === 0 && trainingHours === 0) label = 'Public holidays';
+  // No bench left: "Fully Deployed" when it is all project work, "Fully Scheduled" when training fills part of it.
+  else if (benchHours === 0 && trainingHours === 0) label = `Fully Deployed (${formatHours(capacityHours)})`;
   else if (benchHours === 0) label = `Fully Scheduled (${formatHours(capacityHours)})`;
   else if (deployedHours === 0 && trainingHours === 0) label = `Bench: ${formatHours(benchHours)}`;
   else {

@@ -6,10 +6,10 @@ const week = (blocks: DayBlockInput[][], holidays: number[] = []) =>
   blocks.map((b, i) => ({ capacityHours: holidays.includes(i) ? 0 : 8, blocks: b }));
 
 describe('CapacitySummary', () => {
-  it('shows a green "Fully Scheduled" pill when there is no bench time', () => {
+  it('shows a green "Fully Deployed" pill when every hour is project work', () => {
     const summary = summarizeWeek(week(Array.from({ length: 5 }, () => [{ kind: 'PROJECT' as const, hours: 8 }])));
     render(<CapacitySummary summary={summary} />);
-    const pill = screen.getByText('Fully Scheduled (40h)');
+    const pill = screen.getByText('Fully Deployed (40h)');
     expect(pill).toHaveAttribute('data-variant', 'scheduled');
     expect(pill.className).toContain('bg-pill-dedicated-bg');
   });
@@ -17,7 +17,7 @@ describe('CapacitySummary', () => {
   it('lists training and bench hours when partially scheduled', () => {
     const summary = summarizeWeek(week([[{ kind: 'LEARNING', hours: 4 }], [], [], [], []]));
     render(<CapacitySummary summary={summary} />);
-    expect(screen.queryByText(/Fully Scheduled/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Fully /)).not.toBeInTheDocument();
     expect(screen.getByText('Training: 4h')).toBeInTheDocument();
     expect(screen.getByText('Bench: 36h')).toBeInTheDocument();
   });
@@ -25,7 +25,7 @@ describe('CapacitySummary', () => {
   it('shortens the week for a public holiday', () => {
     const summary = summarizeWeek(week([[{ kind: 'PROJECT', hours: 8 }], [{ kind: 'PROJECT', hours: 8 }], [{ kind: 'PROJECT', hours: 8 }], [{ kind: 'PROJECT', hours: 8 }], []], [4]));
     render(<CapacitySummary summary={summary} />);
-    expect(screen.getByText('Fully Scheduled (32h)')).toBeInTheDocument();
+    expect(screen.getByText('Fully Deployed (32h)')).toBeInTheDocument();
   });
 
   it('warns when more hours are booked than the day holds', () => {

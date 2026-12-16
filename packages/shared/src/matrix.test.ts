@@ -40,7 +40,12 @@ describe('matrix capacity math', () => {
     const s = summarizeWeek(week([[], [], [], [], []], [4]));
     expect(s).toMatchObject({ capacityHours: 32, benchHours: 32 });
     const full = summarizeWeek(week([[P(8)], [P(8)], [P(8)], [P(8)], []], [4]));
-    expect(full.label).toBe('Fully Scheduled (32h)');
+    expect(full.label).toBe('Fully Deployed (32h)');
+  });
+
+  it('says Fully Deployed only when every hour is project work', () => {
+    expect(summarizeWeek(week([[P(8)], [P(8)], [P(8)], [P(8)], [P(8)]])).label).toBe('Fully Deployed (40h)');
+    expect(summarizeWeek(week([[P(6), L(2)], [P(8)], [P(8)], [P(8)], [P(8)]])).label).toBe('Fully Scheduled (40h)');
   });
 
   it('labels a week made only of public holidays', () => {
