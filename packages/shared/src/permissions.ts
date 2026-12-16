@@ -28,6 +28,7 @@ export const PERMISSIONS = [
   'integration:manage',
   'integration:resource-sync',
   'holiday:manage',
+  'content:manage',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 

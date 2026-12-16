@@ -98,6 +98,7 @@ export interface CourseVersionsTable {
   course_id: string;
   version_number: number;
   module_type: ModuleType;
+  estimated_hours: ColumnType<number, number | undefined, number>;
   config: Json<Record<string, unknown>>;
   passing_score: number | null;
   time_limit_minutes: number | null;
@@ -105,8 +106,48 @@ export interface CourseVersionsTable {
   is_proctored: ColumnType<number, boolean | number | undefined, boolean | number>;
   integrity_policy_id: string | null;
   content_hash: string;
+  change_summary: NullableJson<Record<string, unknown>>;
   published_at: NullableDt;
+  published_by: string | null;
   created_by: string;
+  created_at: CreatedAt;
+}
+
+export interface CourseDraftsTable {
+  course_id: string;
+  tenant_id: string;
+  module_type: ModuleType;
+  config: Json<Record<string, unknown>>;
+  estimated_hours: number | null;
+  passing_score: number | null;
+  max_attempts: number | null;
+  time_limit_minutes: number | null;
+  is_proctored: ColumnType<number, boolean | number | undefined, boolean | number>;
+  updated_by: string;
+  updated_at: UpdatedAt;
+}
+
+export interface CourseVersionAssetsTable {
+  course_version_id: string;
+  asset_id: string;
+}
+
+export type AssetRole = 'PRIMARY_CONTENT' | 'SUPPLEMENTAL' | 'SCORM_ZIP' | 'VIDEO' | 'PDF' | 'DOC' | 'IMAGE';
+export interface ContentAssetsTable {
+  id: string;
+  tenant_id: string;
+  course_version_id: string | null;
+  asset_role: AssetRole;
+  original_filename: string;
+  storage_key: string;
+  mime_type: string;
+  size_bytes: number;
+  sha256: string;
+  duration_seconds: number | null;
+  page_count: number | null;
+  extracted_text: string | null;
+  uploaded_by: string;
+  deleted_at: NullableDt;
   created_at: CreatedAt;
 }
 
@@ -139,6 +180,7 @@ export interface AssignmentsTable {
   reason: 'BENCH' | 'SKILL_GAP' | 'MANDATORY' | 'ONBOARDING' | 'CUSTOM';
   priority: ColumnType<'LOW' | 'NORMAL' | 'HIGH', 'LOW' | 'NORMAL' | 'HIGH' | undefined, 'LOW' | 'NORMAL' | 'HIGH'>;
   start_date: string | null;
+  end_date: string | null;
   due_date: string | null;
   scheduled_hours_per_day: number | null;
   status: ColumnType<AssignmentStatus, AssignmentStatus | undefined, AssignmentStatus>;
@@ -260,6 +302,9 @@ export interface Database {
   user_roles: UserRolesTable;
   courses: CoursesTable;
   course_versions: CourseVersionsTable;
+  course_drafts: CourseDraftsTable;
+  course_version_assets: CourseVersionAssetsTable;
+  content_assets: ContentAssetsTable;
   bundles: BundlesTable;
   bundle_items: BundleItemsTable;
   assignments: AssignmentsTable;

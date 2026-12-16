@@ -84,17 +84,19 @@ interface SeedCourse {
   config: Record<string, unknown>;
   proctored?: boolean;
   timeLimit?: number;
+  /** Estimated effort in hours (ADR-012). */
+  hours: number;
 }
 
 const COURSES: SeedCourse[] = [
-  { key: 'git', title: 'Git Fundamentals', category: 'Engineering', moduleType: 'SCORM_2004', passing: 70, config: { launch: 'index.html', questions: 5 } },
-  { key: 'security', title: 'Security Awareness', category: 'Compliance', moduleType: 'ASSET_QUIZ', passing: 80, config: { assets: [], quiz: { question_ids: [], shuffle_questions: true, shuffle_options: true, show_explanations: true } } },
-  { key: 'objections', title: 'Sales Objection Terms', category: 'Sales', moduleType: 'FLASHCARDS', passing: 80, config: { cards_per_session: 10, mastery_threshold_pct: 80, algorithm: 'LEITNER' } },
-  { key: 'crm', title: 'CRM Scenarios', category: 'Sales', moduleType: 'PRACTICE_TEST', passing: 70, config: { question_ids: [], time_limit_minutes: null, allow_hints: true, unlimited_attempts: true, show_answers_after_submit: true } },
-  { key: 'dataReflection', title: 'Data Handling Reflection', category: 'Compliance', moduleType: 'HOMEWORK_HELPER', passing: 70, config: { instructions_md: 'Describe how you classify and store customer data.', submission_type: 'TEXT_OR_FILE', allow_ai_hint_scaffold: false } },
-  { key: 'pitch', title: 'Product Pitch Mastery', category: 'Sales', moduleType: 'GUIDED_LEARNING', passing: 70, config: { steps: [] } },
-  { key: 'consultative', title: 'Consultative Selling Exam', category: 'Sales', moduleType: 'DESCRIPTIVE_EXAM', passing: 70, config: { question_ids: [], grading_mode: 'RUBRIC_AUTO_OR_MANUAL', rubric_min_score_pct: 70, allow_llm_draft: false }, proctored: true, timeLimit: 30 },
-  { key: 'aiTools', title: 'Responsible AI Tool Usage', category: 'Engineering', moduleType: 'ASSET_QUIZ', passing: 80, config: { assets: [], quiz: { question_ids: [], shuffle_questions: true, shuffle_options: true, show_explanations: true } } },
+  { key: 'git', hours: 3, title: 'Git Fundamentals', category: 'Engineering', moduleType: 'SCORM_2004', passing: 70, config: { launch: 'index.html', questions: 5 } },
+  { key: 'security', hours: 1.5, title: 'Security Awareness', category: 'Compliance', moduleType: 'ASSET_QUIZ', passing: 80, config: { assets: [], quiz: { question_ids: [], shuffle_questions: true, shuffle_options: true, show_explanations: true } } },
+  { key: 'objections', hours: 2, title: 'Sales Objection Terms', category: 'Sales', moduleType: 'FLASHCARDS', passing: 80, config: { cards_per_session: 10, mastery_threshold_pct: 80, algorithm: 'LEITNER' } },
+  { key: 'crm', hours: 2, title: 'CRM Scenarios', category: 'Sales', moduleType: 'PRACTICE_TEST', passing: 70, config: { question_ids: [], time_limit_minutes: null, allow_hints: true, unlimited_attempts: true, show_answers_after_submit: true } },
+  { key: 'dataReflection', hours: 2, title: 'Data Handling Reflection', category: 'Compliance', moduleType: 'HOMEWORK_HELPER', passing: 70, config: { instructions_md: 'Describe how you classify and store customer data.', submission_type: 'TEXT_OR_FILE', allow_ai_hint_scaffold: false } },
+  { key: 'pitch', hours: 3, title: 'Product Pitch Mastery', category: 'Sales', moduleType: 'GUIDED_LEARNING', passing: 70, config: { steps: [] } },
+  { key: 'consultative', hours: 1, title: 'Consultative Selling Exam', category: 'Sales', moduleType: 'DESCRIPTIVE_EXAM', passing: 70, config: { question_ids: [], grading_mode: 'RUBRIC_AUTO_OR_MANUAL', rubric_min_score_pct: 70, allow_llm_draft: false }, proctored: true, timeLimit: 30 },
+  { key: 'aiTools', hours: 1.5, title: 'Responsible AI Tool Usage', category: 'Engineering', moduleType: 'ASSET_QUIZ', passing: 80, config: { assets: [], quiz: { question_ids: [], shuffle_questions: true, shuffle_options: true, show_explanations: true } } },
 ];
 
 const BUNDLES: { key: string; title: string; description: string; stack: string | null; courses: string[] }[] = [
@@ -218,6 +220,7 @@ export async function seedDemo(db: DB): Promise<{ tenantId: string; users: Recor
           course_id: id,
           version_number: 1,
           module_type: c.moduleType,
+          estimated_hours: c.hours,
           config,
           passing_score: c.passing,
           time_limit_minutes: c.timeLimit ?? null,
@@ -225,7 +228,26 @@ export async function seedDemo(db: DB): Promise<{ tenantId: string; users: Recor
           integrity_policy_id: c.proctored ? policyId : null,
           content_hash: createHash('sha256').update(config).digest('hex'),
           published_at: new Date('2026-12-01T09:00:00Z'),
+          published_by: adminId,
           created_by: adminId,
+        })
+        .execute();
+      // The editable draft starts equal to the published version (ADR-012). Authorable types use the
+      // Content Studio configuration shape; other types keep theirs until their builders exist.
+      const authorable = c.moduleType === 'ASSET_QUIZ' || c.moduleType === 'PRACTICE_TEST';
+      await tx
+        .insertInto('course_drafts')
+        .values({
+          course_id: id,
+          tenant_id: tenantId,
+          module_type: c.moduleType,
+          config: authorable ? JSON.stringify({ contentItems: [] }) : config,
+          estimated_hours: c.hours,
+          passing_score: c.passing,
+          max_attempts: c.moduleType === 'PRACTICE_TEST' ? null : 3,
+          time_limit_minutes: c.timeLimit ?? null,
+          is_proctored: c.proctored ?? false,
+          updated_by: adminId,
         })
         .execute();
       await tx.updateTable('courses').set({ current_version_id: versionId }).where('id', '=', id).execute();
