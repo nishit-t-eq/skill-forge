@@ -68,10 +68,13 @@ export class RefreshStore {
     return { ok: true, record, token: next };
   }
 
-  async revokeToken(token: string): Promise<void> {
+  /** Revokes the token's whole family; returns whose session it was, if the token was still known. */
+  async revokeToken(token: string): Promise<{ userId: string; tenantId: string } | null> {
     const raw = await this.redis.get(`rt:${hash(token)}`);
-    if (!raw) return;
-    await this.revokeFamily((JSON.parse(raw) as RefreshRecord).familyId);
+    if (!raw) return null;
+    const record = JSON.parse(raw) as RefreshRecord;
+    await this.revokeFamily(record.familyId);
+    return { userId: record.userId, tenantId: record.tenantId };
   }
 
   async revokeFamily(familyId: string): Promise<void> {

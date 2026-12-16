@@ -1,5 +1,6 @@
 import type { Permission } from '@skillforge/shared';
 import { createBrowserRouter, Navigate, Outlet, type RouteObject } from 'react-router-dom';
+import { AuditLogPage } from '@/features/audit-log/AuditLogPage';
 import { AuthCallbackPage } from '@/features/auth/AuthCallbackPage';
 import { HomeRedirect, NoAccess, RequireAuth, RequirePermission, SessionBootstrap } from '@/features/auth/guards';
 import { LoginPage } from '@/features/auth/LoginPage';
@@ -16,6 +17,7 @@ const BUILT: Record<string, JSX.Element> = {
   'my-learning': <MyLearningPage />,
   holidays: <HolidaysPage />,
   users: <UsersPage />,
+  audit: <AuditLogPage />,
 };
 
 function guarded(permission: Permission, element: JSX.Element): JSX.Element {

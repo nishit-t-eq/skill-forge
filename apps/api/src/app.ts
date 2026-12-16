@@ -7,6 +7,7 @@ import helmet from 'helmet';
 import pino from 'pino';
 import { pinoHttp } from 'pino-http';
 import { AppModule } from './app.module';
+import { auditContextMiddleware } from './common/audit-context';
 import type { AppConfig } from './config/config';
 
 export async function createApp(config: AppConfig): Promise<NestExpressApplication> {
@@ -18,6 +19,7 @@ export async function createApp(config: AppConfig): Promise<NestExpressApplicati
     level: config.NODE_ENV === 'test' ? 'silent' : config.LOG_LEVEL,
     redact: ['req.headers.authorization', 'req.headers.cookie', 'res.headers["set-cookie"]'],
   });
+  app.use(auditContextMiddleware);
   app.set('trust proxy', config.TRUST_PROXY);
   app.disable('x-powered-by');
   app.use(

@@ -2,6 +2,7 @@ import { Body, Controller, Get, HttpCode, Inject, Post, Query, Req, Res } from '
 import { devLoginSchema, type SessionUser } from '@skillforge/shared';
 import type { CookieOptions, Request, Response } from 'express';
 import type { Actor, RequestMeta } from '../../common/actor';
+import { markNothingToAudit, NoAuditNeeded } from '../../common/audit-context';
 import { Authenticated, CurrentActor, Public, RateLimited, ReqMeta } from '../../common/decorators';
 import { AppError } from '../../common/errors';
 import { parse } from '../../common/zod';
@@ -89,6 +90,7 @@ export class AuthController {
 
   @Public()
   @RateLimited('refresh')
+  @NoAuditNeeded('Token renewal every few minutes; covered by the sign-in entry (ADR-014)')
   @Post('refresh')
   @HttpCode(200)
   async refreshSession(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
@@ -123,15 +125,14 @@ export class AuthController {
   async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response, @ReqMeta() meta: RequestMeta) {
     this.assertSameOrigin(req);
     const token = req.cookies?.[REFRESH_COOKIE] as string | undefined;
-    if (token) {
-      const header = req.get('authorization');
-      const bearer = header?.startsWith('Bearer ') ? header.slice(7) : undefined;
-      if (bearer) {
-        const actor = await this.tokens.verify(bearer).catch(() => undefined);
-        if (actor) await this.auth.recordLogout(actor, meta);
-      }
-      await this.refresh.revokeToken(token);
-    }
+    const header = req.get('authorization');
+    const bearer = header?.startsWith('Bearer ') ? header.slice(7) : undefined;
+    const actor = bearer ? await this.tokens.verify(bearer).catch(() => undefined) : undefined;
+    const session = token ? await this.refresh.revokeToken(token) : null;
+    // ADR-014: sign-out is audited for the signed-in user, or for the owner of the revoked session.
+    if (actor) await this.auth.recordLogout({ tenantId: actor.tenantId, userId: actor.userId, email: actor.email }, meta);
+    else if (session) await this.auth.recordLogout({ tenantId: session.tenantId, userId: session.userId, email: null }, meta);
+    else markNothingToAudit(); // no session existed, so nothing changed
     res.clearCookie(REFRESH_COOKIE, this.cookieOptions());
   }
 

@@ -116,6 +116,19 @@ describe('authentication', () => {
     await request(app.getHttpServer()).post('/api/v1/auth/dev-login').send({ email: 'liam@skillforge.test' }).expect(401);
     await request(app.getHttpServer()).post('/api/v1/auth/refresh').set('cookie', cookie).expect(401);
     await db.updateTable('users').set({ status: 'ACTIVE' }).where('id', '=', users.liam!).execute();
+    // ADR-014: the refused sign-in is in the company's audit trail.
+    const failed = await db.selectFrom('audit_logs').selectAll().where('action', '=', 'auth.sign_in_failed').where('resource_id', '=', users.liam!).execute();
+    expect(failed).toHaveLength(1);
+    expect(failed[0]!.actor_email).toBe('liam@skillforge.test');
+  });
+
+  it('audits signing out with only the session cookie', async () => {
+    const { cookie } = await login(app, 'omar');
+    await request(app.getHttpServer()).post('/api/v1/auth/logout').set('cookie', cookie).expect(204);
+    const audit = await db.selectFrom('audit_logs').select('action').where('actor_id', '=', users.omar!).where('action', '=', 'auth.logout').execute();
+    expect(audit).toHaveLength(1);
+    // Signing out with no session changes nothing and is not an error.
+    await request(app.getHttpServer()).post('/api/v1/auth/logout').expect(204);
   });
 
   it('hides development login when it is turned off', async () => {

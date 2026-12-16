@@ -3,6 +3,7 @@ import type { Transaction } from 'kysely';
 import { DB } from '../db/database';
 import type { Database } from '../db/types';
 import type { Actor, RequestMeta } from './actor';
+import { markAudited } from './audit-context';
 
 export interface DomainEventInput {
   aggregateType: string;
@@ -73,6 +74,7 @@ export class UnitOfWork {
               details: a.details ? JSON.stringify(a.details) : null,
             })
             .execute();
+          markAudited();
         },
       };
       return fn(ctx);

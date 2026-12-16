@@ -131,7 +131,19 @@ describe('assignments and resource sync', () => {
     expect(mine.body.map((u: { fullName: string }) => u.fullName).sort()).toEqual(['DANIELA CRUZ', 'LIAM OCONNOR', 'SOFIA ROSSI']);
     await http().get('/api/v1/audit-logs').set('authorization', `Bearer ${tokens['manager.eng']}`).expect(403);
     const audit = await http().get('/api/v1/audit-logs?limit=5').set('authorization', `Bearer ${tokens.admin}`).expect(200);
-    expect(audit.body.items.length).toBeGreaterThan(0);
+    expect(audit.body.entries.length).toBe(5);
+    expect(audit.body.nextBefore).toBe(audit.body.entries[4].id);
+    const next = await http().get(`/api/v1/audit-logs?limit=5&before=${audit.body.nextBefore}`).set('authorization', `Bearer ${tokens.admin}`).expect(200);
+    expect(next.body.entries[0].id).toBeLessThan(audit.body.nextBefore);
+    // Filters: by action prefix and by person, with the person's name joined in.
+    const created = await http().get('/api/v1/audit-logs?action=assignment.').set('authorization', `Bearer ${tokens.admin}`).expect(200);
+    expect(created.body.entries.length).toBeGreaterThan(0);
+    expect(created.body.entries.every((e: { action: string }) => e.action.startsWith('assignment.'))).toBe(true);
+    const by = created.body.entries[0].actor.id as string;
+    const mineOnly = await http().get(`/api/v1/audit-logs?actorId=${by}`).set('authorization', `Bearer ${tokens.admin}`).expect(200);
+    expect(mineOnly.body.entries.every((e: { actor: { id: string; fullName: string } }) => e.actor.id === by && e.actor.fullName)).toBe(true);
+    const future = await http().get('/api/v1/audit-logs?from=2099-01-01').set('authorization', `Bearer ${tokens.admin}`).expect(200);
+    expect(future.body.entries).toEqual([]);
   });
 
   it('limits department-scoped admins to their department', async () => {

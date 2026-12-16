@@ -91,7 +91,7 @@ export class AuthService {
   async devLogin(email: string, meta: RequestMeta): Promise<User> {
     const user = await this.findByEmail(email.toLowerCase());
     if (!user) throw new LoginError('no_account', 'No SkillForge account exists for this email.');
-    this.assertActive(user);
+    await this.auditFailure(user.tenant_id, user.email, user.id, meta, () => this.assertActive(user));
     await this.recordLogin(user, 'auth.login.dev', meta);
     return user;
   }
@@ -111,6 +111,16 @@ export class AuthService {
       throw new LoginError('domain_not_allowed', 'Only company Google accounts can sign in.');
     }
 
+    // From here the company is known, so failed sign-ins are recorded in its audit trail (ADR-014).
+    return this.auditFailure(tenant.id, email, null, meta, () => this.googleLoginForTenant(tenant, identity, email, meta));
+  }
+
+  private async googleLoginForTenant(
+    tenant: { id: string; settings: unknown },
+    identity: GoogleIdentity,
+    email: string,
+    meta: RequestMeta,
+  ): Promise<User> {
     let user = await this.db
       .selectFrom('users')
       .selectAll()
@@ -136,7 +146,21 @@ export class AuthService {
     return user;
   }
 
-  async recordLogout(actor: { tenantId: string; userId: string; email: string }, meta: RequestMeta) {
+  /** Runs a sign-in step; a LoginError is written to the audit log as `auth.sign_in_failed`, then rethrown. */
+  private async auditFailure<T>(tenantId: string, email: string, userId: string | null, meta: RequestMeta, step: () => T | Promise<T>): Promise<T> {
+    try {
+      return await step();
+    } catch (err) {
+      if (err instanceof LoginError) {
+        await this.uow.run({ tenantId, userId: null, email }, meta, (ctx) =>
+          ctx.audit({ action: 'auth.sign_in_failed', resourceType: 'user', resourceId: userId ?? undefined, details: { reason: err.reason } }),
+        );
+      }
+      throw err;
+    }
+  }
+
+  async recordLogout(actor: { tenantId: string; userId: string; email: string | null }, meta: RequestMeta) {
     await this.uow.run(actor, meta, (ctx) => ctx.audit({ action: 'auth.logout', resourceType: 'user', resourceId: actor.userId }));
   }
 

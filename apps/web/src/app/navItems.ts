@@ -8,6 +8,7 @@ import {
   Package,
   PenTool,
   Plug,
+  ScrollText,
   Users,
   type LucideIcon,
 } from 'lucide-react';
@@ -60,7 +61,7 @@ export const NAV_ITEMS: NavItem[] = [
     label: 'Content Studio',
     subtitle: 'Build, version and publish courses',
     icon: PenTool,
-    permission: 'course:publish',
+    permission: 'content:manage',
   },
   {
     key: 'reports',
@@ -85,6 +86,14 @@ export const NAV_ITEMS: NavItem[] = [
     subtitle: 'People, working hours and role grants',
     icon: Users,
     permission: 'user:manage',
+  },
+  {
+    key: 'audit',
+    path: '/audit',
+    label: 'Audit Log',
+    subtitle: 'Every change in the system: who, what, when and from where',
+    icon: ScrollText,
+    permission: 'audit:read',
   },
   {
     key: 'integrations',
