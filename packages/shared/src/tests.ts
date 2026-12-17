@@ -248,6 +248,19 @@ export const progressReportSchema = z.discriminatedUnion('kind', [
 ]);
 export type ProgressReport = z.infer<typeof progressReportSchema>;
 
+/** The report kind a file kind takes: video position for MP4, page for PDF, reaching the end for the rest. */
+export const progressKindFor = (assetKind: string): ProgressReport['kind'] =>
+  assetKind === 'MP4' ? 'VIDEO' : assetKind === 'PDF' ? 'PDF' : 'DOCUMENT';
+
+/** Answer to a progress report: the file's credited progress and the enrollment's state after it. */
+export interface ProgressResult {
+  item: LearnerContentItem;
+  status: string;
+  progressPct: number;
+  /** Set when the test is open now that the main content is done. */
+  testUnlocked: boolean;
+}
+
 // ---------------------------------------------------------------------------
 // Attempt history for managers and admins (attempt:limit or assignment:read, in scope).
 

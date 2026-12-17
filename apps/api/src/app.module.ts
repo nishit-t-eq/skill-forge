@@ -10,6 +10,7 @@ import { DeliveryModule } from './modules/delivery/delivery.module';
 import { HealthController } from './modules/health/health.controller';
 import { AuthGuard, PolicyGuard, RateLimitGuard } from './modules/iam/guards';
 import { IamModule } from './modules/iam/iam.module';
+import { LearningModule } from './modules/learning/learning.module';
 import { MatrixModule } from './modules/matrix/matrix.module';
 import { OrgController } from './modules/org/org.controller';
 
@@ -18,7 +19,7 @@ export class AppModule {
   static forConfig(config: AppConfig): DynamicModule {
     return {
       module: AppModule,
-      imports: [CoreModule.forConfig(config), IamModule, CalendarModule, MatrixModule, DeliveryModule, ContentModule],
+      imports: [CoreModule.forConfig(config), IamModule, CalendarModule, MatrixModule, DeliveryModule, ContentModule, LearningModule],
       controllers: [HealthController, OrgController, AuditController],
       providers: [
         { provide: APP_FILTER, useClass: AllExceptionsFilter },

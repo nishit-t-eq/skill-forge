@@ -139,5 +139,5 @@ export interface MyAssignment {
   dueDate: string | null;
   status: string;
   progressPct: number;
-  courses: { courseId: string; title: string; moduleType: string; status: string; progressPct: number }[];
+  courses: { courseId: string; enrollmentId: string; title: string; moduleType: string; status: string; progressPct: number }[];
 }

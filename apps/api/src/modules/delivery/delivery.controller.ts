@@ -47,6 +47,7 @@ export class DeliveryController {
         'a.status',
         'a.created_at',
         'c.id as courseId',
+        'e.id as enrollmentId',
         'c.title as courseTitle',
         'v.module_type',
         'e.status as enrollmentStatus',
@@ -64,7 +65,7 @@ export class DeliveryController {
       const a =
         map.get(r.id) ??
         ({ id: r.id, bundleTitle: r.bundleTitle, reason: r.reason, dueDate: r.due_date, status: r.status, progressPct: 0, courses: [] } as MyAssignment);
-      a.courses.push({ courseId: r.courseId, title: r.courseTitle, moduleType: r.module_type, status: r.enrollmentStatus, progressPct: Number(r.progress_pct) });
+      a.courses.push({ courseId: r.courseId, enrollmentId: r.enrollmentId, title: r.courseTitle, moduleType: r.module_type, status: r.enrollmentStatus, progressPct: Number(r.progress_pct) });
       map.set(r.id, a);
     }
     for (const a of map.values()) {

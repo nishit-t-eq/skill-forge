@@ -1,0 +1,336 @@
+import { Inject, Injectable } from '@nestjs/common';
+import {
+  assetKindFromMime,
+  progressKindFor,
+  type ContentItem,
+  type FrozenTest,
+  type LearnerAttemptSummary,
+  type LearnerContentItem,
+  type LearnerEnrollment,
+  type LearnerTestInfo,
+  type ProgressReport,
+  type ProgressResult,
+} from '@skillforge/shared';
+import type { Kysely } from 'kysely';
+import type { Actor, RequestMeta } from '../../common/actor';
+import { AppError } from '../../common/errors';
+import { toUowActor, UnitOfWork, type UowContext } from '../../common/unit-of-work';
+import { DB } from '../../db/database';
+import type { Database, EnrollmentStatus } from '../../db/types';
+import { allowanceSeconds, applyReport, contentDone, enrollmentPercent, markdownSeconds, type UnitsSeen } from './progress';
+
+/** An enrollment as the learning screens need it, always one of the signed-in employee's own. */
+export interface EnrollmentRow {
+  id: string;
+  assignmentId: string;
+  status: EnrollmentStatus;
+  progressPct: number;
+  allowedAttempts: number | null;
+  startedAt: Date | null;
+  course: { id: string; title: string; description: string | null };
+  version: {
+    id: string;
+    number: number;
+    moduleType: string;
+    estimatedHours: number;
+    passingScore: number | null;
+    timeLimitMinutes: number | null;
+    items: ContentItem[];
+    test: FrozenTest | null;
+  };
+}
+
+interface FileRow {
+  id: string;
+  name: string;
+  kind: string;
+  sizeBytes: number;
+  pageCount: number | null;
+  durationSeconds: number | null;
+}
+
+const OPEN_ASSIGNMENT = ['ACTIVE', 'COMPLETED'] as const;
+
+/** Questions an attempt asks: the whole fixed list, or the sum of the pool rule counts. */
+export const questionCount = (t: FrozenTest) =>
+  t.selection.mode === 'POOL' ? t.selection.rules.reduce((s, r) => s + r.count, 0) : t.questions.length;
+
+/** My Learning (spec 5.4): an employee's own course, its files and its viewing progress. */
+@Injectable()
+export class LearningService {
+  constructor(
+    @Inject(DB) private readonly db: DB,
+    private readonly uow: UnitOfWork,
+  ) {}
+
+  /** Loads one of the actor's own enrollments; anyone else's is reported as not found. */
+  async enrollment(actor: Actor, id: string, db: Kysely<Database> = this.db, lock = false): Promise<EnrollmentRow> {
+    let qb = db
+      .selectFrom('enrollments as e')
+      .innerJoin('assignments as a', 'a.id', 'e.assignment_id')
+      .innerJoin('courses as c', 'c.id', 'e.course_id')
+      .innerJoin('course_versions as v', 'v.id', 'e.course_version_id')
+      .select([
+        'e.id',
+        'e.assignment_id',
+        'e.status',
+        'e.progress_pct',
+        'e.allowed_attempts',
+        'e.started_at',
+        'c.id as course_id',
+        'c.title',
+        'c.description',
+        'v.id as version_id',
+        'v.version_number',
+        'v.module_type',
+        'v.estimated_hours',
+        'v.passing_score',
+        'v.time_limit_minutes',
+        'v.config',
+      ])
+      .where('e.id', '=', id)
+      .where('a.assignee_id', '=', actor.userId)
+      .where('a.tenant_id', '=', actor.tenantId)
+      .where('a.deleted_at', 'is', null)
+      .where('a.status', 'in', [...OPEN_ASSIGNMENT]);
+    if (lock) qb = qb.forUpdate('e');
+    const r = await qb.executeTakeFirst();
+    if (!r) throw AppError.notFound('Course');
+    const config = (r.config ?? {}) as { contentItems?: ContentItem[]; test?: FrozenTest | null };
+    return {
+      id: r.id,
+      assignmentId: r.assignment_id,
+      status: r.status,
+      progressPct: Number(r.progress_pct),
+      allowedAttempts: r.allowed_attempts,
+      startedAt: r.started_at ? new Date(r.started_at) : null,
+      course: { id: r.course_id, title: r.title, description: r.description },
+      version: {
+        id: r.version_id,
+        number: r.version_number,
+        moduleType: r.module_type,
+        estimatedHours: Number(r.estimated_hours),
+        passingScore: r.passing_score == null ? null : Number(r.passing_score),
+        timeLimitMinutes: r.time_limit_minutes,
+        items: Array.isArray(config.contentItems) ? config.contentItems : [],
+        test: config.test && Array.isArray(config.test.questions) ? config.test : null,
+      },
+    };
+  }
+
+  async view(actor: Actor, id: string): Promise<LearnerEnrollment> {
+    const e = await this.enrollment(actor, id);
+    const [items, attempts] = await Promise.all([this.items(e, this.db), this.attemptSummaries(e.id, this.db)]);
+    return {
+      id: e.id,
+      course: { id: e.course.id, title: e.course.title, moduleType: e.version.moduleType, description: e.course.description },
+      versionNumber: e.version.number,
+      estimatedHours: e.version.estimatedHours,
+      status: e.status,
+      progressPct: e.progressPct,
+      contentItems: items,
+      test: e.version.test ? this.testInfo(e, items, attempts) : null,
+      attempts,
+    };
+  }
+
+  /** Records viewing (spec 5.5 point 7). The server decides the credit; the report only says what was on screen. */
+  async report(actor: Actor, meta: RequestMeta, id: string, report: ProgressReport): Promise<ProgressResult> {
+    return this.uow.run(toUowActor(actor), meta, async (ctx) => {
+      const e = await this.enrollment(actor, id, ctx.tx, true);
+      const item = e.version.items.find((i) => i.assetId === report.assetId);
+      if (!item) throw AppError.notFound('File');
+      const file = (await this.files([item.assetId], ctx.tx))[0];
+      if (!file) throw AppError.notFound('File');
+      if (progressKindFor(file.kind) !== report.kind) {
+        throw AppError.unprocessable('WRONG_PROGRESS_KIND', 'This kind of progress does not fit this file.');
+      }
+
+      const before = await this.items(e, ctx.tx);
+      const row = await ctx.tx
+        .selectFrom('asset_progress')
+        .selectAll()
+        .where('enrollment_id', '=', e.id)
+        .where('asset_id', '=', file.id)
+        .forUpdate()
+        .executeTakeFirst();
+      const now = new Date();
+      const allowance = allowanceSeconds(row?.last_report_at ? new Date(row.last_report_at) : null, now);
+      const applied = applyReport((row?.units_seen ?? {}) as UnitsSeen, report, allowance, {
+        durationSeconds: file.durationSeconds,
+        pageCount: file.pageCount,
+        requiredSeconds: file.kind === 'MARKDOWN' ? markdownSeconds(file.sizeBytes) : 5,
+      });
+      // Percent never goes down: a viewer cannot undo progress by sending odd reports.
+      const percent = Math.max(Number(row?.percent ?? 0), applied.percent);
+      const values = {
+        seconds_credited: Number(row?.seconds_credited ?? 0) + Math.round(applied.credited),
+        units_seen: JSON.stringify(applied.units),
+        percent,
+        last_report_at: now,
+      };
+      if (row) {
+        await ctx.tx.updateTable('asset_progress').set(values).where('enrollment_id', '=', e.id).where('asset_id', '=', file.id).execute();
+      } else {
+        await ctx.tx
+          .insertInto('asset_progress')
+          .values({ enrollment_id: e.id, asset_id: file.id, ...values })
+          .execute();
+      }
+
+      const items = before.map((i) => (i.assetId === file.id ? { ...i, percent } : i));
+      const wasDone = contentDone(before);
+      const done = contentDone(items);
+      const finished = e.status === 'PASSED' || e.status === 'FAILED';
+      let status = e.status;
+      let progressPct = e.progressPct;
+      if (!finished) {
+        progressPct = enrollmentPercent(items, !!e.version.test, false);
+        status = 'IN_PROGRESS';
+        if (!e.version.test && done) {
+          status = 'PASSED';
+          progressPct = 100;
+        }
+        await ctx.tx
+          .updateTable('enrollments')
+          .set({ status, progress_pct: progressPct, ...(e.startedAt ? {} : { started_at: now }), ...(status === 'PASSED' ? { completed_at: now } : {}) })
+          .where('id', '=', e.id)
+          .execute();
+        if (status === 'PASSED') await this.completed(ctx, e, null);
+      }
+      return {
+        item: items.find((i) => i.assetId === file.id)!,
+        status,
+        progressPct,
+        testUnlocked: !!e.version.test && done && !wasDone,
+      };
+    });
+  }
+
+  /**
+   * Called when an enrollment is passed: audits it, and completes the assignment once every one of
+   * its enrollments is passed.
+   */
+  async completed(ctx: UowContext, e: EnrollmentRow, attemptId: string | null): Promise<void> {
+    await ctx.audit({
+      action: 'enrollment.completed',
+      resourceType: 'enrollment',
+      resourceId: e.id,
+      details: { courseId: e.course.id, courseTitle: e.course.title, versionNumber: e.version.number, attemptId },
+    });
+    await ctx.emit({ aggregateType: 'enrollment', aggregateId: e.id, eventType: 'enrollment.completed', payload: { enrollmentId: e.id, courseId: e.course.id } });
+    const open = await ctx.tx
+      .selectFrom('enrollments')
+      .select('id')
+      .where('assignment_id', '=', e.assignmentId)
+      .where('status', '!=', 'PASSED')
+      .executeTakeFirst();
+    if (!open) {
+      await ctx.tx.updateTable('assignments').set({ status: 'COMPLETED' }).where('id', '=', e.assignmentId).where('status', '=', 'ACTIVE').execute();
+      await ctx.audit({ action: 'assignment.completed', resourceType: 'assignment', resourceId: e.assignmentId, details: { lastCourseId: e.course.id } });
+    }
+  }
+
+  async items(e: EnrollmentRow, db: Kysely<Database>): Promise<LearnerContentItem[]> {
+    const ids = e.version.items.map((i) => i.assetId);
+    if (ids.length === 0) return [];
+    const [files, progress] = await Promise.all([
+      this.files(ids, db),
+      db.selectFrom('asset_progress').select(['asset_id', 'percent']).where('enrollment_id', '=', e.id).where('asset_id', 'in', ids).execute(),
+    ]);
+    return e.version.items.flatMap((i) => {
+      const f = files.find((x) => x.id === i.assetId);
+      if (!f) return [];
+      return [
+        {
+          assetId: f.id,
+          name: f.name,
+          kind: f.kind,
+          role: i.role,
+          requiredPct: i.requiredPct,
+          percent: Number(progress.find((p) => p.asset_id === f.id)?.percent ?? 0),
+          pageCount: f.pageCount,
+          durationSeconds: f.durationSeconds,
+        },
+      ];
+    });
+  }
+
+  async attemptSummaries(enrollmentId: string, db: Kysely<Database>): Promise<LearnerAttemptSummary[]> {
+    const rows = await db
+      .selectFrom('attempts')
+      .select(['id', 'attempt_number', 'status', 'started_at', 'submitted_at', 'score', 'passed'])
+      .where('enrollment_id', '=', enrollmentId)
+      .where('status', 'in', ['IN_PROGRESS', 'PASSED', 'FAILED'])
+      .orderBy('attempt_number')
+      .execute();
+    const auto = rows.length
+      ? await db
+          .selectFrom('attempt_events')
+          .select('attempt_id')
+          .where(
+            'attempt_id',
+            'in',
+            rows.map((r) => r.id),
+          )
+          .where('event_type', '=', 'attempt.auto_submitted')
+          .execute()
+      : [];
+    return rows.map((r) => ({
+      id: r.id,
+      attemptNumber: r.attempt_number,
+      status: r.status as LearnerAttemptSummary['status'],
+      startedAt: new Date(r.started_at).toISOString(),
+      submittedAt: r.submitted_at ? new Date(r.submitted_at).toISOString() : null,
+      autoSubmitted: auto.some((a) => a.attempt_id === r.id),
+      score: r.score == null ? null : Number(r.score),
+      passed: r.passed == null ? null : !!r.passed,
+    }));
+  }
+
+  /** Test facts for the course screen, with why it is locked if it is (spec 5.4). */
+  testInfo(e: EnrollmentRow, items: LearnerContentItem[], attempts: LearnerAttemptSummary[]): LearnerTestInfo {
+    const test = e.version.test!;
+    const open = attempts.find((a) => a.status === 'IN_PROGRESS');
+    return {
+      questionCount: questionCount(test),
+      passingScore: e.version.passingScore ?? 0,
+      timeLimitMinutes: e.version.timeLimitMinutes,
+      hintsAllowed: e.version.moduleType === 'PRACTICE_TEST' && test.hintsAllowed,
+      attemptsUsed: attempts.length,
+      allowedAttempts: e.allowedAttempts,
+      lockedReason: open ? null : this.lockedReason(e, items, attempts.length),
+      openAttemptId: open?.id ?? null,
+    };
+  }
+
+  /** Why a new attempt cannot start, in plain words; null when it can. */
+  lockedReason(e: EnrollmentRow, items: LearnerContentItem[], attemptsUsed: number): string | null {
+    const left = items.filter((i) => i.role === 'PRIMARY' && i.percent < i.requiredPct);
+    if (left.length > 0) {
+      return `Finish the main content first: ${left.map((i) => `${i.name} (${i.percent}% of ${i.requiredPct}%)`).join(', ')}.`;
+    }
+    if (e.status === 'PASSED' && e.version.moduleType !== 'PRACTICE_TEST') return 'You have passed this course.';
+    if (e.allowedAttempts != null && attemptsUsed >= e.allowedAttempts) {
+      return 'No attempts left. Your manager or an admin can allow more attempts.';
+    }
+    return null;
+  }
+
+  private async files(ids: string[], db: Kysely<Database>): Promise<FileRow[]> {
+    if (ids.length === 0) return [];
+    const rows = await db
+      .selectFrom('content_assets')
+      .select(['id', 'original_filename', 'mime_type', 'size_bytes', 'page_count', 'duration_seconds'])
+      .where('id', 'in', ids)
+      .execute();
+    return rows.map((r) => ({
+      id: r.id,
+      name: r.original_filename,
+      kind: assetKindFromMime(r.mime_type) ?? 'FILE',
+      sizeBytes: Number(r.size_bytes),
+      pageCount: r.page_count,
+      durationSeconds: r.duration_seconds == null ? null : Number(r.duration_seconds),
+    }));
+  }
+}
