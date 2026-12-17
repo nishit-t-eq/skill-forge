@@ -4,7 +4,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DB } from '../db/database';
 import { newId } from '../db/ids';
-import { bootApp, login, resetDatabase } from './helpers';
+import { bootApp, fillWithProjects, login, resetDatabase } from './helpers';
 
 describe('assignments and resource sync', () => {
   let app: NestExpressApplication;
@@ -43,10 +43,42 @@ describe('assignments and resource sync', () => {
     expect(bundle('ENG-ONBOARD-01').courses.map((c) => c.title)).toEqual(['Git Fundamentals', 'Security Awareness', 'Responsible AI Tool Usage']);
   });
 
-  it('refuses when the employee has no bench time at all in the range', async () => {
-    const res = await assign('manager.eng', { ...base([users.ravi!]), startDate: '2026-12-14', dueDate: '2026-12-14', hoursPerDay: 1 }).expect(422);
-    expect(res.body.error).toMatchObject({ code: 'NO_BENCH_TIME', details: { userId: users.ravi } });
-    expect(res.body.error.message).toContain('RAVI KUMAR SHAH has no bench time');
+  it('refuses when the employee has no bench time at all in the next 26 weeks', async () => {
+    const unfill = await fillWithProjects(db, users.ravi!, '2026-12-14');
+    try {
+      const res = await assign('manager.eng', { ...base([users.ravi!]), startDate: '2026-12-14', hoursPerDay: 1 }).expect(422);
+      expect(res.body.error).toMatchObject({ code: 'NOT_ENOUGH_BENCH_TIME', details: { userId: users.ravi } });
+      expect(res.body.error.message).toContain('RAVI KUMAR SHAH has no bench time');
+    } finally {
+      await unfill();
+    }
+  });
+
+  it('previews each finish date without saving anything', async () => {
+    const before = await db.selectFrom('assignments').select(db.fn.countAll<number>().as('n')).executeTakeFirstOrThrow();
+    const res = await http()
+      .post('/api/v1/assignments/preview')
+      .set('authorization', `Bearer ${tokens['manager.eng']}`)
+      .send({ ...base([users.ravi!, users.kiran!]), bundleId: bundle('ENG-ONBOARD-01').id, startDate: '2026-12-14', dueDate: '2026-12-16', hoursPerDay: 4 })
+      .expect(200);
+    expect(res.body).toMatchObject({ requiredHours: 6, optionalHours: 0 });
+    const ravi = res.body.results.find((r: { userId: string }) => r.userId === users.ravi);
+    expect(ravi).toMatchObject({ finishDate: '2026-12-18', shortfallHours: 0, lateForDue: true });
+    const after = await db.selectFrom('assignments').select(db.fn.countAll<number>().as('n')).executeTakeFirstOrThrow();
+    expect(Number(after.n)).toBe(Number(before.n));
+  });
+
+  it('refuses bundles whose required courses have no estimated hours', async () => {
+    const ai = bundle('AI-TOOL-USAGE').courses[0]!;
+    const version = await db.selectFrom('courses').select('current_version_id').where('id', '=', ai.id).executeTakeFirstOrThrow();
+    await db.updateTable('course_versions').set({ estimated_hours: 0 }).where('id', '=', version.current_version_id!).execute();
+    try {
+      const res = await assign('manager.eng', base([users.kiran!])).expect(422);
+      expect(res.body.error.code).toBe('COURSES_MISSING_HOURS');
+      expect(res.body.error.message).toContain('Responsible AI Tool Usage');
+    } finally {
+      await db.updateTable('course_versions').set({ estimated_hours: 1.5 }).where('id', '=', version.current_version_id!).execute();
+    }
   });
 
   it('schedules learning into bench hours and records event and audit entries', async () => {
@@ -57,8 +89,10 @@ describe('assignments and resource sync', () => {
       await http().get('/api/v1/matrix/weekly?weekStart=2026-12-14').set('authorization', `Bearer ${tokens['manager.eng']}`).expect(200)
     ).body as WeeklyMatrixResponse;
     const kiran = matrix.rows.find((r) => r.user.id === users.kiran)!;
-    expect(kiran.summary).toMatchObject({ deployedHours: 3, trainingHours: 8, benchHours: 29 });
-    expect(kiran.days[1]!.blocks[0]).toMatchObject({ kind: 'LEARNING', title: 'Responsible AI Tool Usage', hours: 4, blockType: 'LEARNING' });
+    expect(kiran.summary).toMatchObject({ deployedHours: 3, trainingHours: 1.5, benchHours: 35.5 });
+    expect(kiran.days[1]!.blocks[0]).toMatchObject({ kind: 'LEARNING', title: 'Responsible AI Tool Usage', hours: 1.5, blockType: 'LEARNING' });
+    const saved = await db.selectFrom('assignments').select(['end_date', 'due_date']).where('id', '=', assignmentId!).executeTakeFirstOrThrow();
+    expect(saved).toEqual({ end_date: '2026-12-15', due_date: '2026-12-16' });
 
     const event = await db.selectFrom('domain_events').selectAll().where('aggregate_id', '=', assignmentId!).executeTakeFirstOrThrow();
     expect(event.event_type).toBe('assignment.created');
@@ -69,7 +103,12 @@ describe('assignments and resource sync', () => {
 
   it('is all-or-nothing across several employees', async () => {
     const before = await db.selectFrom('assignments').select(db.fn.countAll<number>().as('n')).executeTakeFirstOrThrow();
-    await assign('manager.eng', { ...base([users.nina!, users.priya!]) }).expect(422);
+    const unfill = await fillWithProjects(db, users.priya!, '2026-12-15');
+    try {
+      await assign('manager.eng', { ...base([users.nina!, users.priya!]) }).expect(422);
+    } finally {
+      await unfill();
+    }
     const after = await db.selectFrom('assignments').select(db.fn.countAll<number>().as('n')).executeTakeFirstOrThrow();
     expect(Number(after.n)).toBe(Number(before.n));
   });
@@ -82,7 +121,7 @@ describe('assignments and resource sync', () => {
   it('validates the request body', async () => {
     const res = await assign('manager.eng', { ...base([users.nina!]), dueDate: '2026-12-01' }).expect(400);
     expect(res.body.error.code).toBe('VALIDATION_FAILED');
-    await assign('manager.eng', { ...base([users.nina!]), startDate: '2026-12-19', dueDate: '2026-12-20' }).expect(422);
+    await assign('manager.eng', { ...base([users.nina!]), hoursPerDay: 0.25 }).expect(400);
   });
 
   it('shows assignments in the employee’s My Learning list', async () => {

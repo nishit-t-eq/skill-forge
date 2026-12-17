@@ -1,12 +1,8 @@
 import {
-  addDays,
   ASSIGNMENT_REASONS,
   createAssignmentSchema,
   formatHours,
   MAX_DAY_HOURS,
-  mondayOf,
-  planBenchBookings,
-  workingDaysBetween,
   type CreateAssignmentInput,
   type AssignmentResult,
   type MatrixRow,
@@ -21,8 +17,8 @@ import { Drawer } from '@/components/ui/Drawer';
 import { toast } from '@/components/ui/Toast';
 import { ModuleTypeIcon } from '@/components/ModuleTypeIcon';
 import { ApiError } from '@/lib/apiClient';
-import { formatShortDate, formatWeekday, humanize, isIsoDate } from '@/lib/formatters';
-import { createAssignments, fetchBundles, matrixKeys } from './matrixApi';
+import { formatShortDate, formatWeekday, humanize } from '@/lib/formatters';
+import { createAssignments, fetchBundles, matrixKeys, previewAssignments } from './matrixApi';
 
 type Priority = CreateAssignmentInput['priority'];
 type Reason = CreateAssignmentInput['reason'];
@@ -32,10 +28,10 @@ export interface AssignBundleDrawerProps {
   open: boolean;
   onClose: () => void;
   rows: MatrixRow[];
-  /** Mon–Fri of the visible week; preview covers only these days. */
+  /** Mon–Fri of the visible week; the start date defaults to its first day still ahead. */
   days: string[];
-  /** Public holidays in the visible week; training is never booked on them. */
-  holidays: PublicHoliday[];
+  /** Public holidays in the visible week. The server skips holidays when scheduling. */
+  holidays?: PublicHoliday[];
   today: string;
   preselectedIds: string[];
 }
@@ -43,19 +39,27 @@ export interface AssignBundleDrawerProps {
 function defaultDates(days: string[], today: string): { start: string; due: string } {
   const first = days[0] ?? today;
   const start = first > today ? first : (days.find((d) => d >= today) ?? today);
-  return { start, due: addDays(mondayOf(start), 11) };
+  return { start, due: '' };
 }
 
-/** Toast text after assigning: what was booked per employee, and how many days were skipped. */
+/** `Fri, Dec 18`. */
+const dayText = (date: string) => `${formatWeekday(date)}, ${formatShortDate(date)}`;
+
+/** Toast text after assigning: hours and finish date per employee (spec 4.8). */
 export function assignmentSummary(bundleTitle: string, results: readonly AssignmentResult[]): string {
   if (results.length === 1) {
     const r = results[0]!;
-    const skipped = r.skipped.length > 0 ? ` ${r.skipped.length} day${r.skipped.length === 1 ? '' : 's'} without bench time skipped.` : '';
-    return `Assigned “${bundleTitle}” to ${r.fullName}: ${formatHours(r.bookedHours)} over ${r.bookedDays} day${r.bookedDays === 1 ? '' : 's'}.${skipped}`;
+    const finish = r.finishDate ? `, finishing ${dayText(r.finishDate)}` : '';
+    return `Assigned “${bundleTitle}” to ${r.fullName}: ${formatHours(r.scheduledHours)} of training${finish}.${r.lateForDue ? ' This is after the due date.' : ''}`;
   }
-  const hours = results.reduce((n, r) => n + r.bookedHours, 0);
-  const skipped = results.reduce((n, r) => n + r.skipped.length, 0);
-  return `Assigned “${bundleTitle}” to ${results.length} employees: ${formatHours(hours)} in total.${skipped > 0 ? ` ${skipped} days without bench time skipped.` : ''}`;
+  const last = results
+    .map((r) => r.finishDate)
+    .filter((d): d is string => !!d)
+    .sort()
+    .at(-1);
+  const late = results.filter((r) => r.lateForDue).length;
+  const lateText = late > 0 ? ` ${late} of them finish${late === 1 ? 'es' : ''} after the due date.` : '';
+  return `Assigned “${bundleTitle}” to ${results.length} employees.${last ? ` The last one finishes ${dayText(last)}.` : ''}${lateText}`;
 }
 
 const inputClass = 'h-9 w-full rounded-md border border-border-strong bg-surface px-3 text-base text-fg';
@@ -72,7 +76,7 @@ function Field({ label, htmlFor, error, children }: { label: string; htmlFor: st
   );
 }
 
-export function AssignBundleDrawer({ open, onClose, rows, days, holidays, today, preselectedIds }: AssignBundleDrawerProps) {
+export function AssignBundleDrawer({ open, onClose, rows, days, today, preselectedIds }: AssignBundleDrawerProps) {
   const queryClient = useQueryClient();
   const initial = useMemo(() => defaultDates(days, today), [days, today]);
   const [selected, setSelected] = useState<Set<string>>(() => new Set(preselectedIds));
@@ -100,28 +104,26 @@ export function AssignBundleDrawer({ open, onClose, rows, days, holidays, today,
     },
   });
 
-  const selectedRows = rows.filter((r) => selected.has(r.user.id));
   const visibleRows = rows.filter((r) => r.user.fullName.toLowerCase().includes(peopleFilter.trim().toLowerCase()));
 
-  const previewDays = useMemo(() => {
-    if (!isIsoDate(startDate) || !isIsoDate(dueDate) || dueDate < startDate) return [];
-    const inWeek = new Set(days);
-    const holidayDates = new Set(holidays.map((h) => h.date));
-    return workingDaysBetween(startDate, dueDate, holidayDates).filter((d) => inWeek.has(d));
-  }, [startDate, dueDate, days, holidays]);
-
-  // Same rule as the server (ADR-009): training goes only into bench hours; full days are skipped.
-  const previewPlans = new Map(
-    selectedRows.map((r) => [
-      r.user.id,
-      planBenchBookings(
-        previewDays.map((d) => ({ date: d, freeHours: r.days.find((x) => x.date === d)?.freeHours ?? 0 })),
-        Number.isFinite(hoursPerDay) ? hoursPerDay : 0,
-      ),
-    ]),
-  );
-  const skippedCount = [...previewPlans.values()].reduce((n, p) => n + p.skipped.length, 0);
-  const noBench = selectedRows.filter((r) => (previewPlans.get(r.user.id)?.booked.length ?? 0) === 0);
+  // Finish dates come from the server, which sees each employee's bench time for the next 26 weeks.
+  const previewInput = createAssignmentSchema.safeParse({
+    assigneeIds: [...selected].sort(),
+    bundleId,
+    reason,
+    priority,
+    startDate,
+    dueDate: dueDate || null,
+    hoursPerDay,
+  });
+  const previewData = previewInput.success ? previewInput.data : null;
+  const preview = useQuery({
+    queryKey: ['assignment-preview', previewData],
+    queryFn: ({ signal }) => previewAssignments(previewData!, signal),
+    enabled: open && previewData !== null,
+    staleTime: 30_000,
+  });
+  const shortfall = preview.data?.results.filter((r) => r.shortfallHours > 0) ?? [];
 
   const toggle = (id: string) =>
     setSelected((prev) => {
@@ -139,7 +141,7 @@ export function AssignBundleDrawer({ open, onClose, rows, days, holidays, today,
       reason,
       priority,
       startDate,
-      dueDate,
+      dueDate: dueDate || null,
       hoursPerDay,
     });
     if (!parsed.success) {
@@ -172,11 +174,11 @@ export function AssignBundleDrawer({ open, onClose, rows, days, holidays, today,
       open={open}
       onClose={onClose}
       title="Assign Bundle"
-      description="Schedule a learning bundle into employees' bench hours."
+      description="Training is booked into each employee's bench hours from the start date until the course hours are covered."
       footer={
         <div className="flex items-center justify-end gap-2">
           <Button onClick={onClose}>Cancel</Button>
-          <Button type="submit" form={formId} variant="primary" disabled={mutation.isPending}>
+          <Button type="submit" form={formId} variant="primary" disabled={mutation.isPending || shortfall.length > 0}>
             {mutation.isPending
               ? 'Assigning…'
               : selected.size > 0
@@ -286,7 +288,7 @@ export function AssignBundleDrawer({ open, onClose, rows, days, holidays, today,
           <Field label="Start date" htmlFor={ids.start} error={fieldErrors.startDate}>
             <input id={ids.start} type="date" className={inputClass} value={startDate} onChange={(e) => setStartDate(e.target.value)} />
           </Field>
-          <Field label="Due date" htmlFor={ids.due} error={fieldErrors.dueDate}>
+          <Field label="Due date (optional)" htmlFor={ids.due} error={fieldErrors.dueDate}>
             <input id={ids.due} type="date" className={inputClass} value={dueDate} min={startDate} onChange={(e) => setDueDate(e.target.value)} />
           </Field>
           <Field label="Hours per day" htmlFor={ids.hours} error={fieldErrors.hoursPerDay}>
@@ -304,78 +306,55 @@ export function AssignBundleDrawer({ open, onClose, rows, days, holidays, today,
           </Field>
         </div>
 
-        <section aria-labelledby="capacity-preview-heading" className="space-y-2">
-          <h3 id="capacity-preview-heading" className="text-sm font-medium text-fg">
-            Capacity preview
+        <section aria-labelledby="finish-preview-heading" className="space-y-2">
+          <h3 id="finish-preview-heading" className="text-sm font-medium text-fg">
+            Finish dates
           </h3>
-          {selectedRows.length === 0 || previewDays.length === 0 ? (
-            <p className="text-sm text-fg-muted">
-              {selectedRows.length === 0
-                ? 'Select employees to preview where training will be booked.'
-                : 'The chosen dates fall outside the visible week, so there is nothing to preview here. The server still checks capacity.'}
+          {previewData === null ? (
+            <p className="text-sm text-fg-muted">Choose employees, a bundle, a start date and hours per day to see when each employee finishes.</p>
+          ) : preview.isPending ? (
+            <div role="status" aria-label="Calculating finish dates" className="skeleton h-16" />
+          ) : preview.isError ? (
+            <p role="alert" className="text-sm text-pill-review-fg">
+              {preview.error instanceof ApiError ? preview.error.message : 'Could not calculate finish dates.'}
             </p>
           ) : (
-            <div className="overflow-x-auto rounded-md border border-border-subtle">
-              <table className="w-full text-sm">
-                <caption className="sr-only">Training hours that would be booked per day</caption>
-                <thead className="bg-surface-subtle text-xs text-fg-secondary">
-                  <tr>
-                    <th scope="col" className="px-3 py-2 text-left font-semibold">
-                      Employee
-                    </th>
-                    {previewDays.map((d) => (
-                      <th key={d} scope="col" className="px-2 py-2 text-center font-semibold">
-                        {formatWeekday(d)} {formatShortDate(d)}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {selectedRows.map((r) => (
-                    <tr key={r.user.id} className="border-t border-border-subtle">
-                      <th scope="row" className="px-3 py-2 text-left font-medium text-fg">
-                        {r.user.fullName}
-                      </th>
-                      {previewDays.map((d) => {
-                        const booking = previewPlans.get(r.user.id)?.booked.find((b) => b.date === d);
-                        const free = r.days.find((x) => x.date === d)?.freeHours ?? 0;
-                        return (
-                          <td key={d} className="px-2 py-2 text-center">
-                            <span
-                              title={`${formatHours(free)} bench time`}
-                              className={cx(
-                                'inline-block whitespace-nowrap rounded-pill px-2 py-0.5 text-xs font-semibold',
-                                booking ? 'bg-pill-dedicated-bg text-pill-dedicated-fg' : 'bg-surface-subtle text-fg-muted',
-                              )}
-                            >
-                              {booking ? `${formatHours(booking.hours)} booked` : 'Skipped'}
-                              <span className="sr-only">{booking ? '' : ', no bench time'}</span>
-                            </span>
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-          {previewDays.length > 0 && skippedCount > 0 && (
-            <p className="flex items-start gap-2 text-xs text-fg-secondary">
-              <TriangleAlert size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
-              Training is booked only into bench hours. Days fully taken by projects are skipped, and a day with less bench time
-              than requested gets only what is left.
-            </p>
-          )}
-          {previewDays.length > 0 && noBench.length > 0 && dueDate <= (days[days.length - 1] ?? dueDate) && (
-            <p className="flex items-start gap-2 text-xs text-pill-review-fg">
-              <TriangleAlert size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
-              {noBench.map((r) => r.user.fullName).join(', ')} {noBench.length === 1 ? 'has' : 'have'} no bench time on these dates.
-              Choose other dates.
-            </p>
-          )}
-          {previewDays.length > 0 && isIsoDate(dueDate) && dueDate > (days[days.length - 1] ?? dueDate) && (
-            <p className="text-xs text-fg-muted">Days after this week are checked by the server on submit.</p>
+            <>
+              <p className="text-sm text-fg-secondary">
+                {formatHours(preview.data.requiredHours)} of required courses
+                {preview.data.optionalHours > 0 && ` (plus ${formatHours(preview.data.optionalHours)} optional, not scheduled)`}.
+              </p>
+              <ul aria-label="Finish date per employee" className="divide-y divide-border-subtle rounded-md border border-border-subtle text-sm">
+                {preview.data.results.map((r) => (
+                  <li key={r.userId} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                    <span className="font-medium text-fg">{r.fullName}</span>
+                    {r.shortfallHours > 0 ? (
+                      <span className="text-pill-review-fg">
+                        Only {formatHours(r.scheduledHours)} of {formatHours(r.requiredHours)} fit by{' '}
+                        {r.searchedUntil ? dayText(r.searchedUntil) : 'the end of the search'}
+                      </span>
+                    ) : r.finishDate ? (
+                      <span className={r.lateForDue ? 'text-pill-review-fg' : 'text-fg'}>
+                        Finishes {dayText(r.finishDate)} ({r.bookedDays} day{r.bookedDays === 1 ? '' : 's'})
+                        {r.lateForDue && ', after the due date'}
+                      </span>
+                    ) : (
+                      <span className="text-fg-muted">Nothing to schedule</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              {shortfall.length > 0 && (
+                <p className="flex items-start gap-2 text-xs text-pill-review-fg">
+                  <TriangleAlert size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+                  {shortfall.map((r) => r.fullName).join(', ')} {shortfall.length === 1 ? 'does' : 'do'} not have enough bench time in
+                  the next 26 weeks. Remove {shortfall.length === 1 ? 'this employee' : 'them'}, or choose a later start date.
+                </p>
+              )}
+              {shortfall.length === 0 && preview.data.results.some((r) => r.lateForDue) && (
+                <p className="text-xs text-fg-secondary">You can still assign: the due date is a target and does not limit scheduling.</p>
+              )}
+            </>
           )}
         </section>
 

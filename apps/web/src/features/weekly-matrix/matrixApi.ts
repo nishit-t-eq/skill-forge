@@ -1,4 +1,7 @@
-import type { BundleSummary, CreateAssignmentInput, CreateAssignmentResponse, WeeklyMatrixResponse } from '@skillforge/shared';
+import type {
+  AssignmentPreviewResponse,
+  BundleSummary,
+  CreateAssignmentInput, CreateAssignmentResponse, WeeklyMatrixResponse } from '@skillforge/shared';
 import { api } from '@/lib/apiClient';
 
 export const MATRIX_STATUSES = [
@@ -32,6 +35,9 @@ export function fetchWeeklyMatrix(f: MatrixFilters, signal?: AbortSignal): Promi
 
 export const fetchBundles = (signal?: AbortSignal): Promise<BundleSummary[]> =>
   api.get<BundleSummary[]>('/bundles', undefined, signal);
+
+export const previewAssignments = (input: CreateAssignmentInput, signal?: AbortSignal): Promise<AssignmentPreviewResponse> =>
+  api.post<AssignmentPreviewResponse>('/assignments/preview', input, { signal });
 
 export const createAssignments = (input: CreateAssignmentInput): Promise<CreateAssignmentResponse> =>
   api.post<CreateAssignmentResponse>('/assignments', input);

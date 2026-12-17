@@ -53,8 +53,10 @@ describe('public holidays and the working calendar', () => {
   it('skips public holidays when scheduling training', async () => {
     const bundles = (await http().get('/api/v1/bundles').set(auth('manager.eng')).expect(200)).body as BundleSummary[];
     const bundleId = bundles.find((b) => b.title.startsWith('AI-TOOL-USAGE'))!.id;
-    const body = { assigneeIds: [users.kiran], bundleId, reason: 'BENCH', startDate: '2026-12-24', dueDate: '2026-12-28', hoursPerDay: 2 };
-    await http().post('/api/v1/assignments').set(auth('manager.eng')).send(body).expect(201);
+    // AI tools is 1.5h: 1h on Thursday 24, Friday 25 is a holiday, then the weekend, then 0.5h on Monday 28.
+    const body = { assigneeIds: [users.kiran], bundleId, reason: 'BENCH', startDate: '2026-12-24', hoursPerDay: 1 };
+    const res = await http().post('/api/v1/assignments').set(auth('manager.eng')).send(body).expect(201);
+    expect(res.body.results[0]).toMatchObject({ finishDate: '2026-12-28', bookedDays: 2 });
     const dates = await db
       .selectFrom('learning_schedule_blocks')
       .select('schedule_date')
@@ -63,20 +65,17 @@ describe('public holidays and the working calendar', () => {
       .orderBy('schedule_date')
       .execute();
     expect(dates.map((d) => d.schedule_date)).toEqual(['2026-12-24', '2026-12-28']);
-
-    const only = await http()
-      .post('/api/v1/assignments')
-      .set(auth('manager.eng'))
-      .send({ ...body, startDate: '2026-12-25', dueDate: '2026-12-27' })
-      .expect(422);
-    expect(only.body.error.code).toBe('NO_WORKING_DAYS');
   });
 
   it('never books more training than the bench hours of the day', async () => {
     const bundles = (await http().get('/api/v1/bundles').set(auth('manager.eng')).expect(200)).body as BundleSummary[];
-    const body = { assigneeIds: [users.kiran], bundleId: bundles[0]!.id, reason: 'BENCH', startDate: '2026-12-22', dueDate: '2026-12-22' };
+    // SALES-CERT-01 is 8h; asking for 9h a day still books only the 8h of bench Kiran has on Tuesday 22.
+    const sales = bundles.find((b) => b.title.startsWith('SALES-CERT-01'))!;
+    const body = { assigneeIds: [users.kiran], bundleId: sales.id, reason: 'BENCH', startDate: '2026-12-22' };
     const res = await http().post('/api/v1/assignments').set(auth('manager.eng')).send({ ...body, hoursPerDay: 9 }).expect(201);
-    expect(res.body.results[0]).toMatchObject({ bookedDays: 1, bookedHours: 8 });
+    expect(res.body.results[0]).toMatchObject({ bookedDays: 1, scheduledHours: 8, finishDate: '2026-12-22' });
+    const day = row(await matrix('2026-12-21'), users.kiran!).days[1]!;
+    expect(day).toMatchObject({ freeHours: 0, overbookedHours: 0 });
     const tooLong = await http().post('/api/v1/assignments').set(auth('manager.eng')).send({ ...body, hoursPerDay: 13 }).expect(400);
     expect(tooLong.body.error.code).toBe('VALIDATION_FAILED');
   });
@@ -88,8 +87,8 @@ describe('public holidays and the working calendar', () => {
     expect(created.body).toMatchObject({ date: '2026-12-28', name: 'Company Day', affectedTrainingBlocks: 1 });
 
     const kiran = row(await matrix('2026-12-28'), users.kiran!);
-    expect(kiran.days[0]).toMatchObject({ holiday: 'Company Day', capacityHours: 0, overbookedHours: 2 });
-    expect(kiran.summary.overbookedHours).toBe(2);
+    expect(kiran.days[0]).toMatchObject({ holiday: 'Company Day', capacityHours: 0, overbookedHours: 0.5 });
+    expect(kiran.summary.overbookedHours).toBe(0.5);
 
     const dup = await http().post('/api/v1/holidays').set(auth('admin')).send({ date: '2026-12-28', name: 'Again' }).expect(409);
     expect(dup.body.error.code).toBe('HOLIDAY_EXISTS');

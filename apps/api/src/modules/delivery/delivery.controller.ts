@@ -1,6 +1,7 @@
-import { Body, Controller, Get, Inject, Post } from '@nestjs/common';
-import { createAssignmentSchema, type MyAssignment } from '@skillforge/shared';
+import { Body, Controller, Get, HttpCode, Inject, Post } from '@nestjs/common';
+import { createAssignmentSchema, previewAssignmentSchema, type AssignmentPreviewResponse, type MyAssignment } from '@skillforge/shared';
 import type { Actor, RequestMeta } from '../../common/actor';
+import { NoAuditNeeded } from '../../common/audit-context';
 import { CurrentActor, ReqMeta, RequirePermission } from '../../common/decorators';
 import { parse } from '../../common/zod';
 import { DB } from '../../db/database';
@@ -12,6 +13,15 @@ export class DeliveryController {
     @Inject(DB) private readonly db: DB,
     private readonly assignments: AssignmentService,
   ) {}
+
+  /** Finish dates per employee, before assigning (spec 4.8). Reads only. */
+  @RequirePermission('assignment:create')
+  @NoAuditNeeded('Preview only; nothing is saved')
+  @Post('assignments/preview')
+  @HttpCode(200)
+  preview(@CurrentActor() actor: Actor, @Body() body: unknown): Promise<AssignmentPreviewResponse> {
+    return this.assignments.preview(actor, parse(previewAssignmentSchema, body));
+  }
 
   @RequirePermission('assignment:create')
   @Post('assignments')

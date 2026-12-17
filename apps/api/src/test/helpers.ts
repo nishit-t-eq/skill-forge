@@ -8,6 +8,8 @@ import { createApp } from '../app';
 import { loadConfig, type AppConfig } from '../config/config';
 import { createDatabase, type DB } from '../db/database';
 import { runMigrations } from '../db/migrate';
+import { newId } from '../db/ids';
+import { addDays } from '@skillforge/shared';
 import { DEMO_DOMAIN, seedDemo } from '../seed/demo-seed';
 
 export const TEST_DB_URL = process.env.TEST_DATABASE_URL ?? 'mysql://skillforge:skillforge@127.0.0.1:3306/skillforge_test';
@@ -79,4 +81,23 @@ export async function fakeGoogleKeys() {
       .setExpirationTime('5m')
       .sign(privateKey);
   return { jwks, sign };
+}
+
+/**
+ * Books an employee on projects for every weekday of the effort-scheduling window (26 weeks), so they
+ * have no bench time at all. Returns a function that removes those rows again.
+ */
+export async function fillWithProjects(db: DB, userId: string, from: string, weeks = 26): Promise<() => Promise<void>> {
+  const user = await db.selectFrom('users').select('tenant_id').where('id', '=', userId).executeTakeFirstOrThrow();
+  const rows = [];
+  for (let i = 0; i < weeks * 7; i++) {
+    const date = addDays(from, i);
+    const dow = new Date(`${date}T00:00:00Z`).getUTCDay();
+    if (dow === 0 || dow === 6) continue;
+    rows.push({ id: newId(), tenant_id: user.tenant_id, user_id: userId, allocation_date: date, project_name: 'Test fill', hours: 12, source: 'MANUAL' as const });
+  }
+  await db.insertInto('resource_allocations').values(rows).execute();
+  return async () => {
+    await db.deleteFrom('resource_allocations').where('user_id', '=', userId).where('project_name', '=', 'Test fill').execute();
+  };
 }

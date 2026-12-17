@@ -1,24 +1,28 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
+  addDays,
+  EFFORT_SEARCH_WEEKS,
   freeHoursForDay,
-  planBenchBookings,
+  planEffortSchedule,
   roundHours,
   workingDaysBetween,
+  type AssignmentPreviewResponse,
   type AssignmentResult,
   type CreateAssignmentInput,
   type CreateAssignmentResponse,
+  type EffortBlock,
+  type EffortPreview,
 } from '@skillforge/shared';
+import type { Kysely } from 'kysely';
 import type { Actor, RequestMeta } from '../../common/actor';
 import { AppError } from '../../common/errors';
 import { toUowActor, UnitOfWork } from '../../common/unit-of-work';
 import { DB } from '../../db/database';
 import { newId } from '../../db/ids';
-import type { BlockType, ModuleType } from '../../db/types';
+import type { BlockType, Database, ModuleType } from '../../db/types';
 import { HolidayService } from '../calendar/holiday.service';
 import { WorkPatternService } from '../calendar/work-pattern.service';
 import { ScopeService } from '../iam/scope.service';
-
-const MAX_RANGE_DAYS = 92;
 
 export function blockTypeFor(moduleType: ModuleType): BlockType {
   if (moduleType === 'DESCRIPTIVE_EXAM') return 'EXAM';
@@ -26,11 +30,22 @@ export function blockTypeFor(moduleType: ModuleType): BlockType {
   return 'LEARNING';
 }
 
-/** Spreads working days across courses in bundle order: each course gets a contiguous run of days. */
+/** Spreads working days across courses in bundle order: each course gets a contiguous run of days. Used by the demo seed. */
 export function planCourseDays<T>(days: string[], courses: T[]): { date: string; course: T }[] {
   if (courses.length === 0) return [];
   return days.map((date, i) => ({ date, course: courses[Math.min(courses.length - 1, Math.floor((i * courses.length) / days.length))]! }));
 }
+
+interface BundleCourse {
+  courseId: string;
+  title: string;
+  versionId: string;
+  moduleType: ModuleType;
+  hours: number | null;
+  isRequired: boolean;
+}
+
+const fmt = (h: number) => `${roundHours(h)}h`;
 
 @Injectable()
 export class AssignmentService {
@@ -42,48 +57,39 @@ export class AssignmentService {
     private readonly patterns: WorkPatternService,
   ) {}
 
+  /** Finish dates per employee for the assign drawer (spec 4.8). Nothing is saved. */
+  async preview(actor: Actor, input: CreateAssignmentInput): Promise<AssignmentPreviewResponse> {
+    const assigneeIds = [...new Set(input.assigneeIds)];
+    for (const id of assigneeIds) await this.scope.assertCanActOnUser(actor, id);
+    const { bundle, courses } = await this.loadBundle(actor, input.bundleId);
+    const days = await this.searchDays(actor.tenantId, input.startDate);
+    const users = await this.db
+      .selectFrom('users')
+      .select(['id', 'full_name'])
+      .where('id', 'in', assigneeIds)
+      .where('tenant_id', '=', actor.tenantId)
+      .where('deleted_at', 'is', null)
+      .execute();
+    const results: EffortPreview[] = [];
+    for (const u of users) results.push((await this.planFor(this.db, actor.tenantId, u.id, u.full_name, days, courses, input)).preview);
+    return {
+      bundleTitle: bundle.title,
+      requiredHours: roundHours(courses.filter((c) => c.isRequired).reduce((n, c) => n + (c.hours ?? 0), 0)),
+      optionalHours: roundHours(courses.filter((c) => !c.isRequired).reduce((n, c) => n + (c.hours ?? 0), 0)),
+      results,
+    };
+  }
+
   /**
-   * Schedules a bundle into each employee's bench time only (ADR-009): every working day gets
-   * min(hours per day, bench hours left); days fully taken by projects are skipped. The request is
-   * all-or-nothing: if any employee has no bench time in the range, nothing is created.
+   * Effort-based scheduling (spec 4.8, ADR-012, building on ADR-009): each employee's required course
+   * hours are booked into bench time only, from the start date, until covered. All or nothing: if any
+   * employee's bench time cannot cover the hours within 26 weeks, nothing is created.
    */
   async create(actor: Actor, input: CreateAssignmentInput, meta: RequestMeta): Promise<CreateAssignmentResponse> {
     const assigneeIds = [...new Set(input.assigneeIds)];
     for (const id of assigneeIds) await this.scope.assertCanActOnUser(actor, id);
-
-    // Training is booked only on working days (Monday to Friday, not a public holiday), and only into bench time.
-    const holidays = await this.holidays.dateSet(actor.tenantId, input.startDate, input.dueDate);
-    const days = workingDaysBetween(input.startDate, input.dueDate, holidays);
-    if (days.length === 0) {
-      throw AppError.unprocessable('NO_WORKING_DAYS', 'The date range has no working days (weekends and public holidays are skipped).');
-    }
-    if (days.length > MAX_RANGE_DAYS) {
-      throw AppError.unprocessable('RANGE_TOO_LONG', `Schedule at most ${MAX_RANGE_DAYS} working days at a time.`);
-    }
-
-    const bundle = await this.db
-      .selectFrom('bundles')
-      .select(['id', 'title'])
-      .where('id', '=', input.bundleId)
-      .where('tenant_id', '=', actor.tenantId)
-      .where('deleted_at', 'is', null)
-      .executeTakeFirst();
-    if (!bundle) throw AppError.notFound('Bundle');
-
-    const courses = await this.db
-      .selectFrom('bundle_items as bi')
-      .innerJoin('courses as c', 'c.id', 'bi.course_id')
-      .leftJoin('course_versions as v', 'v.id', 'c.current_version_id')
-      .select(['c.id as courseId', 'c.title', 'v.id as versionId', 'v.module_type', 'v.published_at'])
-      .where('bi.bundle_id', '=', bundle.id)
-      .where('c.deleted_at', 'is', null)
-      .orderBy('bi.sequence_order')
-      .execute();
-    if (courses.length === 0) throw AppError.unprocessable('BUNDLE_EMPTY', 'This bundle has no courses yet.');
-    const unpublished = courses.find((c) => !c.versionId || !c.published_at || !c.module_type);
-    if (unpublished) {
-      throw AppError.unprocessable('COURSE_NOT_PUBLISHED', `"${unpublished.title}" has no published version yet.`);
-    }
+    const { bundle, courses } = await this.loadBundle(actor, input.bundleId);
+    const days = await this.searchDays(actor.tenantId, input.startDate);
     const hours = roundHours(input.hoursPerDay);
 
     return this.uow.run(toUowActor(actor), meta, async (ctx) => {
@@ -101,44 +107,17 @@ export class AssignmentService {
           .executeTakeFirst();
         if (!user || user.status !== 'ACTIVE') throw AppError.unprocessable('ASSIGNEE_INACTIVE', 'This employee is not active.');
 
-        const [capacity, allocs, blocks] = await Promise.all([
-          this.patterns.capacityMap(actor.tenantId, [assigneeId], days, ctx.tx),
-          ctx.tx
-            .selectFrom('resource_allocations')
-            .select(['allocation_date as date', 'hours'])
-            .where('user_id', '=', assigneeId)
-            .where('allocation_date', 'in', days)
-            .execute(),
-          ctx.tx
-            .selectFrom('learning_schedule_blocks')
-            .select(['schedule_date as date', 'planned_hours as hours'])
-            .where('user_id', '=', assigneeId)
-            .where('schedule_date', 'in', days)
-            .where('status', '<>', 'SKIPPED')
-            .execute(),
-        ]);
-        const freeByDay = days.map((date) => {
-          const used = [
-            ...allocs.filter((a) => a.date === date).map((a) => ({ kind: 'PROJECT' as const, hours: Number(a.hours) })),
-            ...blocks.filter((b) => b.date === date).map((b) => ({ kind: 'LEARNING' as const, hours: Number(b.hours) })),
-          ];
-          return { date, freeHours: freeHoursForDay(capacity.get(assigneeId)?.get(date) ?? 0, used) };
-        });
-        const { booked, skipped } = planBenchBookings(freeByDay, hours);
-        if (booked.length === 0) {
+        const { preview, blocks } = await this.planFor(ctx.tx, actor.tenantId, user.id, user.full_name, days, courses, input);
+        if (preview.shortfallHours > 0) {
           throw AppError.unprocessable(
-            'NO_BENCH_TIME',
-            `${user.full_name} has no bench time between ${input.startDate} and ${input.dueDate}. Choose other dates.`,
-            { userId: assigneeId },
+            'NOT_ENOUGH_BENCH_TIME',
+            preview.scheduledHours === 0
+              ? `${user.full_name} has no bench time in the ${EFFORT_SEARCH_WEEKS} weeks from ${input.startDate}. Choose another start date or fewer hours.`
+              : `Only ${fmt(preview.scheduledHours)} of ${fmt(preview.requiredHours)} fit into ${user.full_name}'s bench time by ${preview.searchedUntil}. Nobody was assigned.`,
+            { userId: assigneeId, scheduledHours: preview.scheduledHours, requiredHours: preview.requiredHours },
           );
         }
-        const plan = planCourseDays(
-          booked.map((b) => b.date),
-          courses,
-        );
-        const hoursOn = new Map(booked.map((b) => [b.date, b.hours]));
 
-        const bookedHours = roundHours(booked.reduce((sum, b) => sum + b.hours, 0));
         const assignmentId = newId();
         ids.push(assignmentId);
         await ctx.tx
@@ -152,45 +131,169 @@ export class AssignmentService {
             reason: input.reason,
             priority: input.priority,
             start_date: input.startDate,
-            due_date: input.dueDate,
+            due_date: input.dueDate ?? null,
+            end_date: preview.finishDate,
             scheduled_hours_per_day: hours,
           })
           .execute();
         await ctx.tx
           .insertInto('enrollments')
-          .values(courses.map((c) => ({ id: newId(), assignment_id: assignmentId, course_id: c.courseId, course_version_id: c.versionId! })))
+          .values(courses.map((c) => ({ id: newId(), assignment_id: assignmentId, course_id: c.courseId, course_version_id: c.versionId })))
           .execute();
-        await ctx.tx
-          .insertInto('learning_schedule_blocks')
-          .values(
-            plan.map((p) => ({
-              id: newId(),
-              tenant_id: actor.tenantId,
-              user_id: assigneeId,
-              assignment_id: assignmentId,
-              course_id: p.course.courseId,
-              schedule_date: p.date,
-              planned_hours: hoursOn.get(p.date)!,
-              block_type: blockTypeFor(p.course.module_type!),
-              created_by: actor.userId,
-            })),
-          )
-          .execute();
+        if (blocks.length > 0) {
+          const typeOf = new Map(courses.map((c) => [c.courseId, blockTypeFor(c.moduleType)]));
+          await ctx.tx
+            .insertInto('learning_schedule_blocks')
+            .values(
+              blocks.map((b) => ({
+                id: newId(),
+                tenant_id: actor.tenantId,
+                user_id: assigneeId,
+                assignment_id: assignmentId,
+                course_id: b.courseId,
+                schedule_date: b.date,
+                planned_hours: b.hours,
+                block_type: typeOf.get(b.courseId)!,
+                created_by: actor.userId,
+              })),
+            )
+            .execute();
+        }
         await ctx.emit({
           aggregateType: 'assignment',
           aggregateId: assignmentId,
           eventType: 'assignment.created',
-          payload: { assigneeId, bundleId: bundle.id, reason: input.reason, startDate: input.startDate, dueDate: input.dueDate, hoursPerDay: hours, bookedHours },
+          payload: {
+            assigneeId,
+            bundleId: bundle.id,
+            reason: input.reason,
+            startDate: input.startDate,
+            dueDate: input.dueDate ?? null,
+            finishDate: preview.finishDate,
+            hoursPerDay: hours,
+            requiredHours: preview.requiredHours,
+          },
         });
         await ctx.audit({
           action: 'assignment.create',
           resourceType: 'assignment',
           resourceId: assignmentId,
-          details: { assigneeId, bundle: bundle.title, bookedDays: booked.length, bookedHours, hoursPerDay: hours, skippedDays: skipped.length },
+          details: {
+            assigneeId,
+            bundle: bundle.title,
+            hoursPerDay: hours,
+            requiredHours: preview.requiredHours,
+            bookedDays: preview.bookedDays,
+            startDate: input.startDate,
+            finishDate: preview.finishDate,
+            dueDate: input.dueDate ?? null,
+            lateForDue: preview.lateForDue,
+          },
         });
-        results.push({ userId: assigneeId, fullName: user.full_name, assignmentId, bookedDays: booked.length, bookedHours, skipped });
+        results.push({ ...preview, assignmentId });
       }
       return { assignmentIds: ids, results };
     });
+  }
+
+  private async loadBundle(actor: Actor, bundleId: string): Promise<{ bundle: { id: string; title: string }; courses: BundleCourse[] }> {
+    const bundle = await this.db
+      .selectFrom('bundles')
+      .select(['id', 'title'])
+      .where('id', '=', bundleId)
+      .where('tenant_id', '=', actor.tenantId)
+      .where('deleted_at', 'is', null)
+      .executeTakeFirst();
+    if (!bundle) throw AppError.notFound('Bundle');
+
+    const rows = await this.db
+      .selectFrom('bundle_items as bi')
+      .innerJoin('courses as c', 'c.id', 'bi.course_id')
+      .leftJoin('course_versions as v', 'v.id', 'c.current_version_id')
+      .select(['c.id as courseId', 'c.title', 'v.id as versionId', 'v.module_type', 'v.published_at', 'v.estimated_hours', 'bi.is_required'])
+      .where('bi.bundle_id', '=', bundle.id)
+      .where('c.deleted_at', 'is', null)
+      .orderBy('bi.sequence_order')
+      .execute();
+    if (rows.length === 0) throw AppError.unprocessable('BUNDLE_EMPTY', 'This bundle has no courses yet.');
+    const unpublished = rows.find((c) => !c.versionId || !c.published_at || !c.module_type);
+    if (unpublished) throw AppError.unprocessable('COURSE_NOT_PUBLISHED', `"${unpublished.title}" has no published version yet.`);
+    const courses: BundleCourse[] = rows.map((r) => ({
+      courseId: r.courseId,
+      title: r.title,
+      versionId: r.versionId!,
+      moduleType: r.module_type!,
+      // Versions published before Content Studio may carry 0 hours: treat that as "not set".
+      hours: r.estimated_hours ? Number(r.estimated_hours) : null,
+      isRequired: !!r.is_required,
+    }));
+    const missing = courses.filter((c) => c.isRequired && c.hours == null);
+    if (missing.length > 0) {
+      throw AppError.unprocessable(
+        'COURSES_MISSING_HOURS',
+        `Set estimated hours for ${missing.map((c) => `"${c.title}"`).join(', ')} and publish ${missing.length === 1 ? 'it' : 'them'} before assigning this bundle.`,
+        { courseIds: missing.map((c) => c.courseId) },
+      );
+    }
+    return { bundle, courses };
+  }
+
+  /** Working days (Monday to Friday, not public holidays) in the 26-week search window. */
+  private async searchDays(tenantId: string, startDate: string): Promise<string[]> {
+    const last = addDays(startDate, EFFORT_SEARCH_WEEKS * 7 - 1);
+    return workingDaysBetween(startDate, last, await this.holidays.dateSet(tenantId, startDate, last));
+  }
+
+  private async planFor(
+    db: Kysely<Database>,
+    tenantId: string,
+    userId: string,
+    fullName: string,
+    days: string[],
+    courses: BundleCourse[],
+    input: CreateAssignmentInput,
+  ): Promise<{ preview: EffortPreview; blocks: EffortBlock[] }> {
+    const [capacity, allocs, existing] = await Promise.all([
+      this.patterns.capacityMap(tenantId, [userId], days, db),
+      db
+        .selectFrom('resource_allocations')
+        .select(['allocation_date as date', 'hours'])
+        .where('user_id', '=', userId)
+        .where('allocation_date', '>=', days[0]!)
+        .where('allocation_date', '<=', days[days.length - 1]!)
+        .execute(),
+      db
+        .selectFrom('learning_schedule_blocks')
+        .select(['schedule_date as date', 'planned_hours as hours'])
+        .where('user_id', '=', userId)
+        .where('schedule_date', '>=', days[0]!)
+        .where('schedule_date', '<=', days[days.length - 1]!)
+        .where('status', '<>', 'SKIPPED')
+        .execute(),
+    ]);
+    const used = new Map<string, { kind: 'PROJECT' | 'LEARNING'; hours: number }[]>();
+    for (const a of allocs) used.set(a.date, [...(used.get(a.date) ?? []), { kind: 'PROJECT', hours: Number(a.hours) }]);
+    for (const b of existing) used.set(b.date, [...(used.get(b.date) ?? []), { kind: 'LEARNING', hours: Number(b.hours) }]);
+    const freeByDay = days.map((date) => ({ date, freeHours: freeHoursForDay(capacity.get(userId)?.get(date) ?? 0, used.get(date) ?? []) }));
+
+    const plan = planEffortSchedule({
+      courses: courses.filter((c) => c.isRequired).map((c) => ({ courseId: c.courseId, hours: c.hours! })),
+      days: freeByDay,
+      hoursPerDay: roundHours(input.hoursPerDay),
+    });
+    return {
+      blocks: plan.blocks,
+      preview: {
+        userId,
+        fullName,
+        requiredHours: plan.requiredHours,
+        scheduledHours: plan.scheduledHours,
+        shortfallHours: plan.shortfallHours,
+        finishDate: plan.finishDate,
+        searchedUntil: plan.searchedUntil,
+        bookedDays: new Set(plan.blocks.map((b) => b.date)).size,
+        lateForDue: !!input.dueDate && !!plan.finishDate && plan.finishDate > input.dueDate,
+      },
+    };
   }
 }

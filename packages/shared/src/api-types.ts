@@ -70,13 +70,31 @@ export interface WorkPatternsResponse {
   patterns: WorkPattern[];
 }
 
-export interface AssignmentResult {
+/** One employee's effort-based plan (spec 4.8). */
+export interface EffortPreview {
   userId: string;
   fullName: string;
-  assignmentId: string;
+  requiredHours: number;
+  scheduledHours: number;
+  shortfallHours: number;
+  /** Day the last required hour is booked; null when no bench time was found. */
+  finishDate: string | null;
+  /** Last day searched (26 weeks from the start). */
+  searchedUntil: string | null;
   bookedDays: number;
-  bookedHours: number;
-  skipped: { date: string; reason: 'NO_BENCH_TIME'; freeHours: number }[];
+  /** The finish date is after the optional due date. Assigning is still allowed. */
+  lateForDue: boolean;
+}
+
+export interface AssignmentPreviewResponse {
+  bundleTitle: string;
+  requiredHours: number;
+  optionalHours: number;
+  results: EffortPreview[];
+}
+
+export interface AssignmentResult extends EffortPreview {
+  assignmentId: string;
 }
 
 export interface CreateAssignmentResponse {

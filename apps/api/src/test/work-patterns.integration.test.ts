@@ -4,7 +4,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DB } from '../db/database';
 import { newId } from '../db/ids';
-import { bootApp, login, resetDatabase } from './helpers';
+import { bootApp, fillWithProjects, login, resetDatabase } from './helpers';
 
 /** ADR-009: per-employee working hours and bench-only scheduling. */
 describe('work patterns and bench-only scheduling', () => {
@@ -13,6 +13,7 @@ describe('work patterns and bench-only scheduling', () => {
   let users: Record<string, string>;
   let tokens: Record<string, string>;
   let bundleId: string;
+  let engBundleId: string;
 
   beforeAll(async () => {
     ({ db, users } = await resetDatabase());
@@ -21,6 +22,7 @@ describe('work patterns and bench-only scheduling', () => {
     for (const who of ['admin', 'lnd', 'manager.eng', 'manager.sales']) tokens[who] = (await login(app, who)).token;
     const bundles = (await http().get('/api/v1/bundles').set(auth('manager.eng')).expect(200)).body as BundleSummary[];
     bundleId = bundles.find((b) => b.title.startsWith('AI-TOOL-USAGE'))!.id;
+    engBundleId = bundles.find((b) => b.title.startsWith('ENG-ONBOARD-01'))!.id;
   });
   afterAll(async () => {
     await app.close();
@@ -36,30 +38,38 @@ describe('work patterns and bench-only scheduling', () => {
     http().post('/api/v1/assignments').set(auth(who)).send({ bundleId, reason: 'BENCH', ...body });
 
   describe('bench-only scheduling', () => {
-    it('skips days fully on projects and books training on days with bench time', async () => {
-      const res = await assign('manager.eng', { assigneeIds: [users.ravi], startDate: '2026-12-14', dueDate: '2026-12-18', hoursPerDay: 4 }).expect(201);
+    it('skips days fully on projects and books the course hours into bench time, two courses on one day if needed', async () => {
+      // ENG-ONBOARD-01: Git 3h + Security 1.5h + AI tools 1.5h = 6h. Ravi is on projects Monday to Wednesday.
+      const res = await assign('manager.eng', { assigneeIds: [users.ravi], bundleId: engBundleId, startDate: '2026-12-14', hoursPerDay: 4 }).expect(201);
       const [result] = (res.body as CreateAssignmentResponse).results;
-      expect(result).toMatchObject({ userId: users.ravi, bookedDays: 2, bookedHours: 8 });
-      expect(result!.skipped.map((d) => d.date)).toEqual(['2026-12-14', '2026-12-15', '2026-12-16']);
+      expect(result).toMatchObject({ userId: users.ravi, requiredHours: 6, scheduledHours: 6, shortfallHours: 0, bookedDays: 2, finishDate: '2026-12-18' });
 
       const ravi = row(await matrix('manager.eng', '2026-12-14'), users.ravi!);
-      expect(ravi.days.map((d) => d.blocks.filter((b) => b.kind === 'LEARNING').length)).toEqual([0, 0, 0, 1, 1]);
-      expect(ravi.summary).toMatchObject({ deployedHours: 24, trainingHours: 8, benchHours: 8, overbookedHours: 0 });
+      expect(ravi.days.map((d) => d.blocks.filter((b) => b.kind === 'LEARNING').length)).toEqual([0, 0, 0, 2, 2]);
+      expect(ravi.summary).toMatchObject({ deployedHours: 24, trainingHours: 6, benchHours: 10, overbookedHours: 0 });
+      const saved = await db.selectFrom('assignments').select(['end_date', 'due_date']).where('id', '=', result!.assignmentId).executeTakeFirstOrThrow();
+      expect(saved).toEqual({ end_date: '2026-12-18', due_date: null });
     });
 
     it('books only the bench hours left on a part-project day', async () => {
-      const res = await assign('manager.eng', { assigneeIds: [users.kiran], startDate: '2026-12-14', dueDate: '2026-12-14', hoursPerDay: 6 }).expect(201);
-      expect((res.body as CreateAssignmentResponse).results[0]).toMatchObject({ bookedDays: 1, bookedHours: 5, skipped: [] });
+      const res = await assign('manager.eng', { assigneeIds: [users.kiran], bundleId: engBundleId, startDate: '2026-12-14', hoursPerDay: 6 }).expect(201);
+      expect((res.body as CreateAssignmentResponse).results[0]).toMatchObject({ scheduledHours: 6, shortfallHours: 0 });
       const kiran = row(await matrix('manager.eng', '2026-12-14'), users.kiran!);
       expect(kiran.days[0]).toMatchObject({ freeHours: 0, overbookedHours: 0 });
+      expect(kiran.summary.overbookedHours).toBe(0);
     });
 
-    it('creates nothing when one of several employees has no bench time', async () => {
-      const before = await db.selectFrom('assignments').select(db.fn.countAll<number>().as('n')).executeTakeFirstOrThrow();
-      const res = await assign('manager.eng', { assigneeIds: [users.nina, users.priya], startDate: '2026-12-14', dueDate: '2026-12-18', hoursPerDay: 2 }).expect(422);
-      expect(res.body.error).toMatchObject({ code: 'NO_BENCH_TIME', details: { userId: users.priya } });
-      const after = await db.selectFrom('assignments').select(db.fn.countAll<number>().as('n')).executeTakeFirstOrThrow();
-      expect(Number(after.n)).toBe(Number(before.n));
+    it('creates nothing when one of several employees has no bench time in the next 26 weeks', async () => {
+      const unfill = await fillWithProjects(db, users.priya!, '2026-12-14');
+      try {
+        const before = await db.selectFrom('assignments').select(db.fn.countAll<number>().as('n')).executeTakeFirstOrThrow();
+        const res = await assign('manager.eng', { assigneeIds: [users.nina, users.priya], startDate: '2026-12-14', hoursPerDay: 2 }).expect(422);
+        expect(res.body.error).toMatchObject({ code: 'NOT_ENOUGH_BENCH_TIME', details: { userId: users.priya, scheduledHours: 0 } });
+        const after = await db.selectFrom('assignments').select(db.fn.countAll<number>().as('n')).executeTakeFirstOrThrow();
+        expect(Number(after.n)).toBe(Number(before.n));
+      } finally {
+        await unfill();
+      }
     });
   });
 
@@ -71,8 +81,11 @@ describe('work patterns and bench-only scheduling', () => {
     });
 
     it('schedules a part-time employee within their shorter day', async () => {
-      const res = await assign('manager.sales', { assigneeIds: [users.sofia], startDate: '2026-12-14', dueDate: '2026-12-18', hoursPerDay: 2 }).expect(201);
-      expect((res.body as CreateAssignmentResponse).results[0]).toMatchObject({ bookedDays: 5, bookedHours: 5 });
+      // Sofia works 4h days and already has 3h of training a day: 1h of bench is left each day.
+      const res = await assign('manager.sales', { assigneeIds: [users.sofia], startDate: '2026-12-14', hoursPerDay: 2 }).expect(201);
+      expect((res.body as CreateAssignmentResponse).results[0]).toMatchObject({ scheduledHours: 1.5, bookedDays: 2, finishDate: '2026-12-15' });
+      const sofia = row(await matrix('manager.sales', '2026-12-14'), users.sofia!);
+      expect(sofia.summary.overbookedHours).toBe(0);
     });
 
     it('lists working hours with the people list', async () => {

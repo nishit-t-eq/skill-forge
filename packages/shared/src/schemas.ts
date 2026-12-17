@@ -23,11 +23,16 @@ export const createAssignmentSchema = z
     reason: z.enum(ASSIGNMENT_REASONS),
     priority: z.enum(['LOW', 'NORMAL', 'HIGH']).default('NORMAL'),
     startDate: isoDate,
-    dueDate: isoDate,
+    /** Optional target. Scheduling runs until the course hours are covered; a later finish only warns (spec 4.8). */
+    dueDate: isoDate.nullable().optional(),
     hoursPerDay: z.number().min(0.5).max(MAX_DAY_HOURS),
   })
-  .refine((v) => v.dueDate >= v.startDate, { message: 'Due date must be on or after start date', path: ['dueDate'] });
+  .refine((v) => !v.dueDate || v.dueDate >= v.startDate, { message: 'Due date must be on or after start date', path: ['dueDate'] });
 export type CreateAssignmentInput = z.infer<typeof createAssignmentSchema>;
+
+/** Finish-date preview for the assign drawer: same inputs, nothing is saved. */
+export const previewAssignmentSchema = createAssignmentSchema;
+export type PreviewAssignmentInput = CreateAssignmentInput;
 
 export const resourceSyncSchema = z.object({
   records: z
