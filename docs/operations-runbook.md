@@ -8,12 +8,15 @@ SkillForge runs in one of two ways; this runbook covers both. Step-by-step insta
 - **Without Docker**: API and worker as systemd services (`skillforge-api`, `skillforge-worker`), MySQL, Redis and nginx
   from the operating system, settings in `/etc/skillforge/skillforge.env`, releases under `/opt/skillforge/releases`.
 
+Both keep uploaded course files in `/var/lib/skillforge/files` on the server (with Docker, that folder is mounted into the
+API and worker containers). A server can move from the setup without Docker to Docker: see section 9.
+
 ## 1. Service map
 | Service | With Docker | Without Docker | Purpose | Health |
 |---|---|---|---|---|
 | web | `skillforge-web` image | `nginx` package, `/etc/nginx/conf.d/skillforge.conf` | TLS, static app, proxies `/api` | `https://<host>/health` |
-| api | `skillforge-api` image | `skillforge-api` systemd service | REST API | `GET /health` → `{status, checks:{mysql,redis}}` (503 when degraded) |
-| worker | `skillforge-api` image (`node dist/worker.js`) | `skillforge-worker` systemd service | Outbox relay; later exports, emails, webhooks | logs `worker started` |
+| api | `skillforge-api` image | `skillforge-api` systemd service | REST API, file uploads and downloads | `GET /health` → `{status, checks:{mysql,redis,files}}` (503 when degraded) |
+| worker | `skillforge-api` image (`node dist/worker.js`) | `skillforge-worker` systemd service | Outbox relay; removes unfinished uploads older than 24 hours; later exports, emails, webhooks | logs `worker started` |
 | mysql | `mysql:8.4` image | `mysql` service | Primary database, binary logs on (14 days) | `mysqladmin ping` |
 | redis | `redis:7-alpine` image | `redis-server` service | Sessions (refresh tokens), rate limits, sign-in state | `redis-cli ping` |
 
@@ -36,7 +39,8 @@ Where to look, by deployment:
 
 ## 3. Monitoring and alerts
 - **Uptime monitor** (any HTTP checker the company uses) on `https://<host>/health`: alert after 3 failed checks in a row.
-- **Disk**: alert at 80% on the disk that holds MySQL data (the Docker volume, or `/var/lib/mysql` without Docker); binary logs grow daily.
+- **Disk**: alert at 80% on the disks that hold MySQL data (the Docker volume, or `/var/lib/mysql` without Docker) and uploaded files
+  (`/var/lib/skillforge/files`, up to 250 MB per file); binary logs grow daily.
 - **Logs**: API and worker write JSON logs to stdout (see the table in section 1 for each deployment). Each request has `x-request-id`; error responses include `requestId` so a user report can be matched to a log line. Tokens and cookies are redacted.
 - **Outbox lag**: `SELECT COUNT(*) FROM domain_events WHERE published_at IS NULL;` should stay near 0. Alert if over 500 for 10 minutes (worker stuck).
 
@@ -47,6 +51,7 @@ With Docker:
 1. Install Docker Engine with the Compose plugin.
 2. Copy the repository's `deploy/` folder to the server (e.g. `/opt/skillforge/deploy`).
 3. `cp deploy/.env.prod.example deploy/.env.prod` and fill in every value. Generate secrets with `openssl rand -base64 48`. Keep the file readable by root only (`chmod 600`).
+   Create the uploaded files folder: `install -d -o 1000 -g 1000 -m 750 /var/lib/skillforge/files` (owner = `SKILLFORGE_UID`/`SKILLFORGE_GID`).
 4. Put the TLS certificate and key at `TLS_CERT_DIR/fullchain.pem` and `privkey.pem`.
 5. Load or pull the images (`IMAGE_PREFIX`/`IMAGE_TAG`).
 6. Run migrations, then start:
@@ -56,7 +61,7 @@ With Docker:
    ```bash
    docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod up -d
    ```
-7. Check `https://<host>/health` returns `"status":"ok"`.
+7. Check `https://<host>/health` returns `"status":"ok"` with MySQL, Redis and files `up`.
 8. Create the tenant and first Super Admin (until the admin console phase ships): insert the tenant row with the company's Google domain and the first user with the `SUPER_ADMIN` role. Never run `seed:demo` in production.
 
 ## 5. Routine deployment and rollback
@@ -68,14 +73,19 @@ still works with the newer schema. Never edit an applied migration (the runner r
   Roll back with `activate-release.sh --rollback`. Keep the last three releases in `/opt/skillforge/releases/`.
 
 ## 6. Backups and restore
-- Nightly: `deploy/backup.sh` from root's cron (`15 1 * * *`); without Docker, run it as `BACKUP_MODE=host /opt/skillforge/current/deploy/backup.sh`, which reads MySQL credentials from `/etc/skillforge/mysql-backup.cnf` (mode 600). It writes a compressed dump with a SHA-256 file and keeps 30 days. **Copy backups off the server** (rsync line at the end of the script).
+- Nightly: `deploy/backup.sh` from root's cron (`15 1 * * *`); without Docker, run it as `BACKUP_MODE=host /opt/skillforge/current/deploy/backup.sh`, which reads MySQL credentials from `/etc/skillforge/mysql-backup.cnf` (mode 600). It writes a compressed dump with a SHA-256 file and keeps 30 days, then copies the uploaded files to `/var/backups/skillforge/files/`
+  (files deleted in the app stay in that copy, so an older dump never points at a missing file). **Copy backups off the server**,
+  files folder included (rsync line at the end of the script).
 - Every 5 minutes: copy new MySQL binary logs off the server (for point-in-time recovery).
-- Restore drill (quarterly): start a scratch MySQL, load the latest dump, replay binary logs up to a chosen time with `mysqlbinlog --stop-datetime`, run `migrate`, start the API against it, sign in, open the matrix. Record time taken.
+- Restore drill (quarterly): start a scratch MySQL, load the latest dump, replay binary logs up to a chosen time with `mysqlbinlog --stop-datetime`, run `migrate`, copy `files/` from the backup into the files folder (owned by the service user), start the API against it,
+  sign in, open the matrix and one course file. Record time taken.
 
 ## 7. Incident playbooks
 | Symptom | Check | Action |
 |---|---|---|
 | `/health` shows `mysql: down` | Service status and mysql logs (section 1), disk space | Free disk (old binary logs), restart mysql; if the data is damaged, restore (section 6) |
+| `/health` shows `files: down` | `ls -ld /var/lib/skillforge/files`; disk space | The folder must exist and belong to the service user: `skillforge` without Docker, `SKILLFORGE_UID`/`SKILLFORGE_GID` with Docker. Without Docker, `ReadWritePaths` in both systemd units must match `FILE_STORAGE_DIR` |
+| Uploads fail with "Request Entity Too Large" | nginx error log | Files are limited to 250 MB; `client_max_body_size` in the nginx file must stay at 260m |
 | `/health` shows `redis: down` | redis logs | Restart redis. Users must sign in again; no learning data is lost |
 | Everyone signed out suddenly | Redis restarted without its saved data | Docker: check the `redis-data` volume is mounted. Without Docker: check `dir` and `save` in `/etc/redis/redis.conf` |
 | "Too many attempts" on sign-in | Rate limit 20 per minute per IP | Usually a script or shared NAT; wait one minute. Raise `AUTH_RATE_LIMIT_PER_MINUTE` only if the office shares one IP |
@@ -88,3 +98,57 @@ still works with the newer schema. Never edit an applied migration (the runner r
 - Before 2028: split the `pmax` partition of `attempt_events` into yearly partitions (`ALTER TABLE attempt_events REORGANIZE PARTITION pmax INTO (...)`).
 - Rotate `JWT_SECRET` (signs everyone out once) and database passwords.
 - Every December: an L&D Admin or Super Admin adds next year's company public holidays on the **Public Holidays** page. Without them, holidays count as 8-hour working days and bench hours are overstated (ADR-008).
+
+## 9. Move a server from without Docker to Docker
+Tried end to end on a test server (December 2026): a file uploaded before the move was served afterwards by the Docker
+stack, including partial (video-style) reads, and new uploads landed in the same folder. Plan about 30 minutes outside
+working hours. Uploaded files stay where they are; the database moves into the MySQL container; everyone signs in again
+afterwards (sessions in Redis are not moved).
+
+**Before the window**
+1. Install Docker Engine with the Compose plugin. Copy the `deploy/` folder of the release you run to `/opt/skillforge/deploy`.
+2. `cp deploy/.env.prod.example deploy/.env.prod`, `chmod 600` it and fill it in:
+   - `JWT_SECRET`, `GOOGLE_*` and the host name: the same values as in `/etc/skillforge/skillforge.env`.
+   - `SKILLFORGE_UID` and `SKILLFORGE_GID`: the output of `id -u skillforge` and `id -g skillforge`, so the containers own the existing files.
+   - `FILE_STORAGE_HOST_DIR`: the `FILE_STORAGE_DIR` the server uses now (normally `/var/lib/skillforge/files`).
+   - `TLS_CERT_DIR=/etc/skillforge/certs` (the same certificate).
+   - New `MYSQL_ROOT_PASSWORD`, `MYSQL_PASSWORD` and `REDIS_PASSWORD`.
+3. Load or pull the images for the same version (`IMAGE_TAG`) that runs now.
+
+**In the window** (as root, from `/opt/skillforge`)
+1. Stop the old services and take a final dump:
+   ```bash
+   systemctl stop skillforge-api skillforge-worker nginx
+   ```
+   ```bash
+   mysqldump --defaults-extra-file=/etc/skillforge/mysql-backup.cnf --single-transaction --routines --triggers --set-gtid-purged=OFF skillforge > /root/skillforge-move.sql
+   ```
+2. Start MySQL and Redis in Docker and load the dump:
+   ```bash
+   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod up -d --wait mysql redis
+   ```
+   ```bash
+   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod exec -T mysql sh -c 'exec mysql -uroot -p"$MYSQL_ROOT_PASSWORD" skillforge' < /root/skillforge-move.sql
+   ```
+3. Run migrations and start everything:
+   ```bash
+   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod run --rm migrate
+   ```
+   ```bash
+   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod up -d
+   ```
+4. Check: `https://<host>/health` shows MySQL, Redis and files `up`; sign in; open the Weekly Matrix and one uploaded course file.
+
+**Roll back** (only within the window: anything saved in Docker after the move is not in the old database)
+```bash
+docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod down
+```
+```bash
+systemctl start mysql redis-server skillforge-api skillforge-worker nginx
+```
+Do not add `-v` to `down`: it deletes the Docker MySQL data.
+
+**After a good move**
+- Stop the old services from starting again: `systemctl disable --now skillforge-api skillforge-worker nginx mysql redis-server`.
+- Change the backup cron line to the Docker form (`15 1 * * *  /opt/skillforge/deploy/backup.sh`); it copies the same files folder.
+- Keep `/var/lib/mysql` and `/root/skillforge-move.sql` for 30 days, then remove them and the MySQL and Redis packages.

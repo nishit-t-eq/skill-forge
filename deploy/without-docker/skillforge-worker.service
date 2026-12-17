@@ -1,4 +1,4 @@
-# SkillForge background worker (without Docker): delivers outbox events. Install: sudo cp to /etc/systemd/system/, then
+# SkillForge background worker (without Docker): delivers outbox events and removes unfinished uploads. Install: sudo cp to /etc/systemd/system/, then
 #   sudo systemctl daemon-reload && sudo systemctl enable --now skillforge-worker
 [Unit]
 Description=SkillForge background worker
@@ -20,6 +20,9 @@ PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
 ReadOnlyPaths=/opt/skillforge
+# Uploaded files (FILE_STORAGE_DIR). The folder must exist before the service starts, owned by skillforge.
+# If you change FILE_STORAGE_DIR, change this line in both units to match.
+ReadWritePaths=/var/lib/skillforge/files
 
 [Install]
 WantedBy=multi-user.target

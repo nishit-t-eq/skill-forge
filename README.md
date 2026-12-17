@@ -72,21 +72,26 @@ way to the other.
 | What runs | Docker Compose: nginx, API, worker, MySQL, Redis containers | nginx, MySQL and Redis from the operating system; API and worker as systemd services |
 | Server needs | Docker Engine with the Compose plugin | Node.js 22, MySQL 8, Redis 7, nginx 1.18 or later |
 | Settings file | `deploy/.env.prod` | `/etc/skillforge/skillforge.env` |
+| Uploaded course files | `/var/lib/skillforge/files` on the server, mounted into the API and worker | `/var/lib/skillforge/files` |
 | Updates | new image tag | new release archive (`deploy/without-docker/build-release.sh`) |
 | Rollback | previous image tag | `activate-release.sh --rollback` |
 
-Day-to-day operations (monitoring, backups, incidents) are in [docs/operations-runbook.md](docs/operations-runbook.md).
+Uploaded course files are kept in the same server folder both ways, so moving a server to Docker leaves them where they are.
+Day-to-day operations (monitoring, backups, incidents) and the steps to move a server from the setup without Docker to Docker
+are in [docs/operations-runbook.md](docs/operations-runbook.md).
 
 ### Deploy with Docker
 1. Install Docker Engine with the Compose plugin and copy the repository's `deploy/` folder to the server (for example `/opt/skillforge/deploy`).
 2. `cp deploy/.env.prod.example deploy/.env.prod`, fill in every value (secrets: `openssl rand -base64 48`) and `chmod 600` it.
+   Create the folder for uploaded files, owned by the user the API runs as (`SKILLFORGE_UID`/`SKILLFORGE_GID`, 1000 by default):
+   `install -d -o 1000 -g 1000 -m 750 /var/lib/skillforge/files`
 3. Put the TLS certificate and key at `TLS_CERT_DIR/fullchain.pem` and `privkey.pem`.
 4. Load or pull the images (`IMAGE_PREFIX`/`IMAGE_TAG`), then run migrations and start:
    ```bash
    docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod run --rm migrate
    docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod up -d
    ```
-5. Check that `https://<host>/health` returns `"status":"ok"`.
+5. Check that `https://<host>/health` returns `"status":"ok"` with MySQL, Redis and files `up`.
 
 ### Deploy without Docker
 Tested on Ubuntu 24.04 with the distribution's MySQL 8, Redis 7 and nginx 1.24 packages, and Node.js 22 from NodeSource.
@@ -95,7 +100,7 @@ Commands run as root (or with `sudo`) on the server unless the step says otherwi
 **1. Install the server software**
 ```bash
 curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
-apt-get install -y nodejs mysql-server redis-server nginx gettext-base curl
+apt-get install -y nodejs mysql-server redis-server nginx gettext-base curl rsync
 ```
 `node` must be at `/usr/bin/node` (the systemd units use that path). Do not install Node.js from Snap.
 
@@ -103,6 +108,7 @@ apt-get install -y nodejs mysql-server redis-server nginx gettext-base curl
 ```bash
 useradd --system --home /opt/skillforge --shell /usr/sbin/nologin skillforge
 mkdir -p /opt/skillforge/releases /etc/skillforge/certs
+install -d -o skillforge -g skillforge -m 750 /var/lib/skillforge/files   # uploaded course files
 usermod -aG skillforge www-data   # lets nginx read the built web app
 ```
 
@@ -121,6 +127,8 @@ cp skillforge.env.example /etc/skillforge/skillforge.env   # from deploy/without
 chown root:skillforge /etc/skillforge/skillforge.env && chmod 640 /etc/skillforge/skillforge.env
 ```
 Fill in `APP_BASE_URL`, `DATABASE_URL` (keep `?allowPublicKeyRetrieval=true` for MySQL on the same server; use `?ssl=true` for MySQL on another host), `REDIS_URL` (`redis://:<password>@127.0.0.1:6379`), `JWT_SECRET` and the `GOOGLE_*` values.
+Keep `FILE_STORAGE_DIR=/var/lib/skillforge/files`; if you choose another folder (for example on a larger disk), change
+`ReadWritePaths` in both systemd units to match, or uploads fail (the services may write only there).
 Keep `NODE_ENV=production` and `HOST=127.0.0.1`: only nginx is reachable from the network.
 
 **5. Build a release** (on a build machine or in CI, not on the server: Linux, same CPU type as the server, Node.js 22, pnpm 10)
@@ -160,7 +168,7 @@ Always pass the variable list to `envsubst`: without it, nginx's own variables s
 Use the same port in `API_UPSTREAM` as `PORT` in the settings file.
 
 **9. Check it**
-- `curl -s https://<host>/health` returns `"status":"ok"` with MySQL and Redis `up`.
+- `curl -s https://<host>/health` returns `"status":"ok"` with MySQL, Redis and files `up`.
 - `https://<host>/` opens the sign-in page; `http://` redirects to `https://`.
 - Logs: `journalctl -u skillforge-api -f` and `journalctl -u skillforge-worker -f`.
 - Then create the tenant and first Super Admin as described in the runbook (section 4).
@@ -170,7 +178,8 @@ Use the same port in `API_UPSTREAM` as `PORT` in the settings file.
 - Roll back the code: `activate-release.sh --rollback` (swaps `current` and `previous`). Migrations are additive, so the previous release still works with the newer schema.
 - Old releases stay in `/opt/skillforge/releases/`; delete all but the last three from time to time.
 
-**Backups**: add to root's crontab (`/etc/skillforge/mysql-backup.cnf`, mode 600, holds a `[client]` user and password):
+**Backups**: add to root's crontab (`/etc/skillforge/mysql-backup.cnf`, mode 600, holds a `[client]` user and password).
+The script dumps the database and copies the uploaded files to `/var/backups/skillforge/files/`:
 ```
 15 1 * * *  BACKUP_MODE=host /opt/skillforge/current/deploy/backup.sh
 ```
