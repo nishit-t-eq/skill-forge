@@ -4,14 +4,15 @@ import { createDatabase } from '../db/database';
 import { LocalDiskStorage } from '../modules/content/storage/local-disk.storage';
 import { DEMO_DOMAIN, seedDemo } from './demo-seed';
 
-/** `pnpm seed:demo [--reset]` — loads demo data. `--reset` wipes all data first (not allowed in production). */
+/** `pnpm seed:demo [--reset]` — loads demo data. `--reset` wipes all data first. Refused in production. */
 async function main() {
   const { DATABASE_URL, NODE_ENV, FILE_STORAGE_DIR } = loadConfigForTools();
   const reset = process.argv.includes('--reset');
   const db = createDatabase(DATABASE_URL, 2);
   try {
+    // Demo data uses made-up people and test answers; it never belongs on a production server.
+    if (NODE_ENV === 'production') throw new Error('seed:demo is not allowed when NODE_ENV=production');
     if (reset) {
-      if (NODE_ENV === 'production') throw new Error('--reset is not allowed when NODE_ENV=production');
       const tables = await sql<{ name: string }>`
         SELECT table_name AS name FROM information_schema.tables
         WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' AND table_name <> 'schema_migrations'`.execute(db);
