@@ -57,7 +57,9 @@ function renderAt(path: string, handler: Handler) {
 }
 
 const bodyOf = (fetchMock: ReturnType<typeof renderAt>, method: string, suffix: string) => {
-  const call = fetchMock.mock.calls.find(([u, i]) => i?.method === method && String(u).endsWith(suffix));
+  const call = fetchMock.mock.calls.find(
+    ([u, i]) => i?.method === method && String(u).endsWith(suffix),
+  );
   return call ? JSON.parse(String(call[1]!.body)) : undefined;
 };
 
@@ -66,11 +68,33 @@ describe('courses', () => {
 
   it('lists courses with their publish status and creates a new one', async () => {
     const fetchMock = renderAt('/content/courses', (url, init) => {
-      if (init?.method === 'POST') return json(detail({ id: 'new1', title: 'Kubernetes Drill' }), 201);
-      if (url.endsWith('/courses/new1')) return json(detail({ id: 'new1', title: 'Kubernetes Drill' }));
+      if (init?.method === 'POST')
+        return json(detail({ id: 'new1', title: 'Kubernetes Drill' }), 201);
+      if (url.endsWith('/courses/new1'))
+        return json(detail({ id: 'new1', title: 'Kubernetes Drill' }));
       return json([
-        { id: 'c1', title: 'Docker Basics', category: null, moduleType: 'ASSET_QUIZ', estimatedHours: 2, currentVersion: 2, publishedAt: null, hasUnpublishedChanges: true, updatedAt: '' },
-        { id: 'c2', title: 'Git Fundamentals', category: 'Engineering', moduleType: 'SCORM_2004', estimatedHours: 3, currentVersion: 1, publishedAt: null, hasUnpublishedChanges: false, updatedAt: '' },
+        {
+          id: 'c1',
+          title: 'Docker Basics',
+          category: null,
+          moduleType: 'ASSET_QUIZ',
+          estimatedHours: 2,
+          currentVersion: 2,
+          publishedAt: null,
+          hasUnpublishedChanges: true,
+          updatedAt: '',
+        },
+        {
+          id: 'c2',
+          title: 'Git Fundamentals',
+          category: 'Engineering',
+          moduleType: 'SCORM_2004',
+          estimatedHours: 3,
+          currentVersion: 1,
+          publishedAt: null,
+          hasUnpublishedChanges: false,
+          updatedAt: '',
+        },
       ]);
     });
     expect(await screen.findByText('v2, changes not published')).toBeInTheDocument();
@@ -81,15 +105,28 @@ describe('courses', () => {
     await userEvent.selectOptions(screen.getByLabelText('Type'), 'PRACTICE_TEST');
     await userEvent.click(screen.getByRole('button', { name: 'Create course' }));
     expect(await screen.findByRole('heading', { name: 'Kubernetes Drill' })).toBeInTheDocument();
-    expect(bodyOf(fetchMock, 'POST', '/courses')).toEqual({ title: 'Kubernetes Drill', moduleType: 'PRACTICE_TEST', category: null });
+    expect(bodyOf(fetchMock, 'POST', '/courses')).toEqual({
+      title: 'Kubernetes Drill',
+      moduleType: 'PRACTICE_TEST',
+      category: null,
+    });
   });
 
   it('saves only the draft when only settings changed, and shows why publishing is blocked', async () => {
     const fetchMock = renderAt('/content/courses/c1', (url, init) => {
-      if (init?.method === 'PUT') return json(detail({ draft: { ...detail().draft, estimatedHours: 2.5 } }));
+      if (init?.method === 'PUT')
+        return json(detail({ draft: { ...detail().draft, estimatedHours: 2.5 } }));
       if (init?.method === 'POST' && url.endsWith('/publish'))
         return json(
-          { error: { code: 'PUBLISH_BLOCKED', message: 'This course cannot be published yet.', details: { problems: [{ field: 'isProctored', message: 'Turn off Proctored to publish.' }] } } },
+          {
+            error: {
+              code: 'PUBLISH_BLOCKED',
+              message: 'This course cannot be published yet.',
+              details: {
+                problems: [{ field: 'isProctored', message: 'Turn off Proctored to publish.' }],
+              },
+            },
+          },
           422,
         );
       return json(detail());
@@ -101,8 +138,16 @@ describe('courses', () => {
     expect(screen.getByRole('button', { name: 'Publish' })).toBeDisabled();
     await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     expect(await screen.findByText('Changes saved to the draft.')).toBeInTheDocument();
-    expect(fetchMock.mock.calls.some(([u, i]) => i?.method === 'PUT' && String(u).endsWith('/courses/c1'))).toBe(false);
-    expect(bodyOf(fetchMock, 'PUT', '/courses/c1/draft')).toMatchObject({ estimatedHours: 2.5, maxAttempts: 3, isProctored: false });
+    expect(
+      fetchMock.mock.calls.some(
+        ([u, i]) => i?.method === 'PUT' && String(u).endsWith('/courses/c1'),
+      ),
+    ).toBe(false);
+    expect(bodyOf(fetchMock, 'PUT', '/courses/c1/draft')).toMatchObject({
+      estimatedHours: 2.5,
+      maxAttempts: 3,
+      isProctored: false,
+    });
 
     await userEvent.click(screen.getByRole('button', { name: 'Publish' }));
     expect(await screen.findByText('Turn off Proctored to publish.')).toBeInTheDocument();
@@ -154,7 +199,9 @@ describe('courses', () => {
             publishedAt: '2026-12-16T10:00:00.000Z',
             publishedBy: { id: 'u1', fullName: 'HELENA BROOKS' },
             contentHash: 'h',
-            changeSummary: [{ field: 'maxAttempts', label: 'Allowed attempts', before: 3, after: 'Unlimited' }],
+            changeSummary: [
+              { field: 'maxAttempts', label: 'Allowed attempts', before: 3, after: 'Unlimited' },
+            ],
           },
         ]);
       return json(detail());
@@ -163,5 +210,54 @@ describe('courses', () => {
     expect(await screen.findByText('Version 2')).toBeInTheDocument();
     expect(screen.getByText('Allowed attempts: 3 → Unlimited')).toBeInTheDocument();
     expect(screen.getByText(/by HELENA BROOKS/)).toBeInTheDocument();
+  });
+  it('builds a fixed test from the question bank and a pool rule with its match count', async () => {
+    const user = userEvent.setup();
+    const bankItem = (id: string, prompt: string, tags: string[]) => ({
+      id,
+      type: 'MCQ_SINGLE',
+      prompt,
+      options: [],
+      explanation: null,
+      hint: null,
+      points: 1,
+      difficulty: 'EASY',
+      tags,
+      usedBy: [],
+      createdBy: null,
+      createdAt: '2026-12-17T10:00:00.000Z',
+      updatedAt: '2026-12-17T10:00:00.000Z',
+    });
+    const fetchMock = renderAt('/content/courses/c1', (url, init) => {
+      if (url.includes('/questions'))
+        return json([
+          bankItem(A, 'Spot the phishing email', ['phishing']),
+          bankItem(B, 'Lock your screen?', ['desk']),
+        ]);
+      if (init?.method === 'PUT') return json(detail());
+      return json(detail());
+    });
+    await user.click(await screen.findByRole('tab', { name: 'Test' }));
+    await user.click(await screen.findByRole('button', { name: /Add a test/ }));
+    await user.selectOptions(await screen.findByLabelText('Add a question'), 'Lock your screen?');
+    await user.click(screen.getByRole('button', { name: 'Add' }));
+    await user.selectOptions(screen.getByLabelText('Add a question'), 'Spot the phishing email');
+    await user.click(screen.getByRole('button', { name: 'Add' }));
+    await user.click(screen.getByRole('button', { name: 'Move question 2 up' }));
+    expect(screen.getByLabelText('Show correct answers and explanations')).toHaveValue('AFTER_PASS_OR_LAST');
+    expect(screen.queryByLabelText('Allow hints')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    await screen.findAllByText('Changes saved to the draft.');
+    expect(bodyOf(fetchMock, 'PUT', '/courses/c1/draft').config.test).toEqual({
+      selection: { mode: 'FIXED', questionIds: [A, B] },
+      shuffle: true,
+      revealRule: 'AFTER_PASS_OR_LAST',
+      hintsAllowed: false,
+    });
+
+    await user.click(screen.getByLabelText('Pool draws'));
+    await user.type(screen.getByLabelText('With any of these tags (empty for any)'), 'phishing');
+    expect(screen.getByText(/1 matching question: add 4 more/)).toBeInTheDocument();
   });
 });

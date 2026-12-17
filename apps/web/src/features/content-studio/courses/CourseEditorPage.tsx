@@ -6,6 +6,7 @@ import {
   type AssetItem,
   type ChangeSummaryEntry,
   type ContentItem,
+  type AuthorableModuleType,
   type TestConfig,
   type CourseDetail,
   type PublishProblem,
@@ -23,9 +24,17 @@ import { toast } from '@/components/ui/Toast';
 import { api, ApiError } from '@/lib/apiClient';
 import { CourseStatus } from './CoursesPage';
 import { courseApi, courseKeys } from './courseApi';
+import { TestTab } from './TestTab';
 
-const inputClass = 'h-9 w-full rounded-md border border-border-strong bg-surface px-3 text-base text-fg';
-const dateTimeFmt = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+const inputClass =
+  'h-9 w-full rounded-md border border-border-strong bg-surface px-3 text-base text-fg';
+const dateTimeFmt = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: 'numeric',
+  year: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+});
 
 interface Form {
   title: string;
@@ -81,10 +90,20 @@ const draftOf = (f: Form) => ({
   isProctored: f.isProctored,
 });
 
-const TABS = ['Details', 'Content', 'Settings', 'Versions'] as const;
+const TABS = ['Details', 'Content', 'Test', 'Settings', 'Versions'] as const;
 type Tab = (typeof TABS)[number];
 
-function Field({ label, hint, children, id }: { label: string; hint?: string; children: ReactNode; id: string }) {
+function Field({
+  label,
+  hint,
+  children,
+  id,
+}: {
+  label: string;
+  hint?: string;
+  children: ReactNode;
+  id: string;
+}) {
   return (
     <div className="space-y-1">
       <label htmlFor={id} className="text-sm font-medium text-fg">
@@ -97,13 +116,16 @@ function Field({ label, hint, children, id }: { label: string; hint?: string; ch
 }
 
 export function ChangeSummary({ entries }: { entries: ChangeSummaryEntry[] }) {
-  if (entries.length === 0) return <p className="text-sm text-fg-secondary">No changes recorded.</p>;
+  if (entries.length === 0)
+    return <p className="text-sm text-fg-secondary">No changes recorded.</p>;
   return (
     <ul className="list-disc space-y-0.5 pl-5 text-sm text-fg">
       {entries.map((e, i) => (
         <li key={i}>
           {e.label}
-          {e.before !== undefined && e.after !== undefined && `: ${String(e.before ?? 'none')} → ${String(e.after ?? 'none')}`}
+          {e.before !== undefined &&
+            e.after !== undefined &&
+            `: ${String(e.before ?? 'none')} → ${String(e.after ?? 'none')}`}
           {e.before === undefined && e.after !== undefined && `: ${String(e.after)}`}
           {e.after === undefined && e.before !== undefined && `: ${String(e.before)}`}
         </li>
@@ -136,7 +158,10 @@ export function CourseEditorPage() {
     add: useId(),
   };
 
-  const course = useQuery({ queryKey: courseKeys.detail(courseId), queryFn: ({ signal }) => courseApi.get(courseId, signal) });
+  const course = useQuery({
+    queryKey: courseKeys.detail(courseId),
+    queryFn: ({ signal }) => courseApi.get(courseId, signal),
+  });
   const library = useQuery({
     queryKey: ['assets', '', ''],
     queryFn: ({ signal }) => api.get<AssetItem[]>('/assets', undefined, signal),
@@ -161,8 +186,10 @@ export function CourseEditorPage() {
 
   const names = useMemo(() => {
     const m = new Map<string, { name: string; kind: string }>();
-    for (const a of course.data?.assets ?? []) m.set(a.id, { name: a.name, kind: ASSET_KIND_LABELS[a.kind] });
-    for (const a of library.data ?? []) m.set(a.id, { name: a.name, kind: ASSET_KIND_LABELS[a.kind] });
+    for (const a of course.data?.assets ?? [])
+      m.set(a.id, { name: a.name, kind: ASSET_KIND_LABELS[a.kind] });
+    for (const a of library.data ?? [])
+      m.set(a.id, { name: a.name, kind: ASSET_KIND_LABELS[a.kind] });
     return m;
   }, [course.data, library.data]);
 
@@ -172,15 +199,18 @@ export function CourseEditorPage() {
     void queryClient.invalidateQueries({ queryKey: courseKeys.versions(courseId) });
     void queryClient.invalidateQueries({ queryKey: ['assets'] });
   };
-  const showError = (err: unknown) => toast.error(err instanceof ApiError ? err.message : 'Something went wrong. Please try again.');
+  const showError = (err: unknown) =>
+    toast.error(err instanceof ApiError ? err.message : 'Something went wrong. Please try again.');
 
   const save = useMutation({
     mutationFn: async (f: Form) => {
       const details = updateCourseDetailsSchema.parse(detailsOf(f));
       const draft = updateDraftSchema.parse(draftOf(f));
       let detail = course.data!;
-      if (JSON.stringify(detailsOf(f)) !== JSON.stringify(detailsOf(saved!))) detail = await courseApi.updateDetails(courseId, details);
-      if (JSON.stringify(draftOf(f)) !== JSON.stringify(draftOf(saved!))) detail = await courseApi.saveDraft(courseId, draft);
+      if (JSON.stringify(detailsOf(f)) !== JSON.stringify(detailsOf(saved!)))
+        detail = await courseApi.updateDetails(courseId, details);
+      if (JSON.stringify(draftOf(f)) !== JSON.stringify(draftOf(saved!)))
+        detail = await courseApi.saveDraft(courseId, draft);
       return detail;
     },
     onSuccess: (detail) => {
@@ -206,7 +236,10 @@ export function CourseEditorPage() {
       toast.success(`Published version ${detail.currentVersion?.versionNumber}.`);
     },
     onError: (err) => {
-      const list = err instanceof ApiError ? (err.details?.problems as PublishProblem[] | undefined) : undefined;
+      const list =
+        err instanceof ApiError
+          ? (err.details?.problems as PublishProblem[] | undefined)
+          : undefined;
       if (list) setProblems(list);
       else showError(err);
     },
@@ -228,7 +261,10 @@ export function CourseEditorPage() {
     if (!form) return;
     const d = updateCourseDetailsSchema.safeParse(detailsOf(form));
     const r = updateDraftSchema.safeParse(draftOf(form));
-    if (!d.success) return setFormError('Check the details: the title needs at least 3 characters, tags up to 40 characters each.');
+    if (!d.success)
+      return setFormError(
+        'Check the details: the title needs at least 3 characters, tags up to 40 characters each.',
+      );
     if (!r.success) {
       return setFormError(
         'Check the settings: hours from 0.5 to 200 in steps of 0.5, pass mark from 0 to 100, attempts from 1 to 100, time limit from 1 to 600 minutes.',
@@ -238,11 +274,21 @@ export function CourseEditorPage() {
     save.mutate(form);
   };
 
-  if (course.isPending || !form) return <div role="status" aria-label="Loading course" className="skeleton h-64" />;
-  if (course.isError) return <StateMessage role="alert" icon={TriangleAlert} title="Could not load this course" body="It may have been deleted." />;
+  if (course.isPending || !form)
+    return <div role="status" aria-label="Loading course" className="skeleton h-64" />;
+  if (course.isError)
+    return (
+      <StateMessage
+        role="alert"
+        icon={TriangleAlert}
+        title="Could not load this course"
+        body="It may have been deleted."
+      />
+    );
   const c = course.data;
   const set = (change: Partial<Form>) => setForm({ ...form, ...change });
-  const setItem = (i: number, change: Partial<ContentItem>) => set({ items: form.items.map((it, j) => (j === i ? { ...it, ...change } : it)) });
+  const setItem = (i: number, change: Partial<ContentItem>) =>
+    set({ items: form.items.map((it, j) => (j === i ? { ...it, ...change } : it)) });
   const move = (i: number, by: number) => {
     const items = [...form.items];
     const [it] = items.splice(i, 1);
@@ -253,7 +299,11 @@ export function CourseEditorPage() {
 
   return (
     <div className="space-y-4">
-      <Link to=".." relative="path" className="inline-flex items-center gap-1 text-sm text-fg-secondary hover:text-fg">
+      <Link
+        to=".."
+        relative="path"
+        className="inline-flex items-center gap-1 text-sm text-fg-secondary hover:text-fg"
+      >
         <ArrowLeft size={14} aria-hidden="true" /> All courses
       </Link>
       <Card>
@@ -262,11 +312,20 @@ export function CourseEditorPage() {
             <h2 className="text-lg font-semibold text-fg">{c.title}</h2>
             <div className="mt-1 flex items-center gap-2 text-sm text-fg-secondary">
               <span>{MODULE_TYPE_LABELS[c.draft.moduleType]}</span>
-              <CourseStatus c={{ currentVersion: c.currentVersion?.versionNumber ?? null, hasUnpublishedChanges: c.hasUnpublishedChanges }} />
+              <CourseStatus
+                c={{
+                  currentVersion: c.currentVersion?.versionNumber ?? null,
+                  hasUnpublishedChanges: c.hasUnpublishedChanges,
+                }}
+              />
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button aria-label="Delete course" variant="ghost" onClick={() => setConfirmDelete(true)}>
+            <Button
+              aria-label="Delete course"
+              variant="ghost"
+              onClick={() => setConfirmDelete(true)}
+            >
               <Trash2 size={16} aria-hidden="true" />
             </Button>
             {c.currentVersion && c.hasUnpublishedChanges && !dirty && (
@@ -275,7 +334,11 @@ export function CourseEditorPage() {
               </Button>
             )}
             {dirty && <Button onClick={() => setForm(saved)}>Undo edits</Button>}
-            <Button variant={dirty ? 'primary' : 'secondary'} disabled={!dirty || save.isPending} onClick={submitSave}>
+            <Button
+              variant={dirty ? 'primary' : 'secondary'}
+              disabled={!dirty || save.isPending}
+              onClick={submitSave}
+            >
               Save changes
             </Button>
             <Button
@@ -290,7 +353,10 @@ export function CourseEditorPage() {
         </header>
 
         {(formError || problems.length > 0) && (
-          <div role="alert" className="mx-4 mt-4 rounded-md bg-pill-review-bg p-3 text-sm text-pill-review-fg">
+          <div
+            role="alert"
+            className="mx-4 mt-4 rounded-md bg-pill-review-bg p-3 text-sm text-pill-review-fg"
+          >
             {formError ?? (
               <>
                 <p className="font-semibold">This course cannot be published yet:</p>
@@ -304,7 +370,11 @@ export function CourseEditorPage() {
           </div>
         )}
 
-        <div role="tablist" aria-label="Course editor" className="flex gap-1 border-b border-border-subtle px-4">
+        <div
+          role="tablist"
+          aria-label="Course editor"
+          className="flex gap-1 border-b border-border-subtle px-4"
+        >
           {TABS.map((t) => (
             <button
               key={t}
@@ -314,7 +384,9 @@ export function CourseEditorPage() {
               onClick={() => setTab(t)}
               className={cx(
                 '-mb-px h-10 border-b-2 px-3 text-base font-medium',
-                tab === t ? 'border-brand text-fg' : 'border-transparent text-fg-secondary hover:text-fg',
+                tab === t
+                  ? 'border-brand text-fg'
+                  : 'border-transparent text-fg-secondary hover:text-fg',
               )}
             >
               {t}
@@ -326,10 +398,22 @@ export function CourseEditorPage() {
           {tab === 'Details' && (
             <div className="grid max-w-2xl gap-4">
               <Field id={ids.title} label="Title">
-                <input id={ids.title} className={inputClass} value={form.title} maxLength={200} onChange={(e) => set({ title: e.target.value })} />
+                <input
+                  id={ids.title}
+                  className={inputClass}
+                  value={form.title}
+                  maxLength={200}
+                  onChange={(e) => set({ title: e.target.value })}
+                />
               </Field>
               <Field id={ids.category} label="Category">
-                <input id={ids.category} className={inputClass} value={form.category} maxLength={100} onChange={(e) => set({ category: e.target.value })} />
+                <input
+                  id={ids.category}
+                  className={inputClass}
+                  value={form.category}
+                  maxLength={100}
+                  onChange={(e) => set({ category: e.target.value })}
+                />
               </Field>
               <Field id={ids.description} label="Description">
                 <textarea
@@ -342,9 +426,18 @@ export function CourseEditorPage() {
                 />
               </Field>
               <Field id={ids.tags} label="Skill tags" hint="Separate tags with commas.">
-                <input id={ids.tags} className={inputClass} value={form.skillTags} onChange={(e) => set({ skillTags: e.target.value })} />
+                <input
+                  id={ids.tags}
+                  className={inputClass}
+                  value={form.skillTags}
+                  onChange={(e) => set({ skillTags: e.target.value })}
+                />
               </Field>
-              <Field id={ids.hours} label="Estimated hours" hint="Used to schedule employees' training time. 0.5 to 200, in steps of 0.5.">
+              <Field
+                id={ids.hours}
+                label="Estimated hours"
+                hint="Used to schedule employees' training time. 0.5 to 200, in steps of 0.5."
+              >
                 <input
                   id={ids.hours}
                   type="number"
@@ -362,7 +455,9 @@ export function CourseEditorPage() {
           {tab === 'Content' && (
             <div className="space-y-4">
               {form.items.length === 0 ? (
-                <p className="text-sm text-fg-secondary">No files yet. Add files from the Asset Library.</p>
+                <p className="text-sm text-fg-secondary">
+                  No files yet. Add files from the Asset Library.
+                </p>
               ) : (
                 <ol className="divide-y divide-border-subtle rounded-md border border-border-subtle">
                   {form.items.map((it, i) => {
@@ -371,14 +466,18 @@ export function CourseEditorPage() {
                       <li key={it.assetId} className="flex flex-wrap items-center gap-3 px-3 py-2">
                         <span className="min-w-48 flex-1 text-sm font-medium text-fg">
                           {info?.name ?? 'File no longer in the library'}
-                          {info && <span className="ml-2 text-xs text-fg-secondary">{info.kind}</span>}
+                          {info && (
+                            <span className="ml-2 text-xs text-fg-secondary">{info.kind}</span>
+                          )}
                         </span>
                         <label className="flex items-center gap-1 text-sm text-fg-secondary">
                           Role
                           <select
                             className="h-8 rounded-md border border-border-strong bg-surface px-2 text-sm text-fg"
                             value={it.role}
-                            onChange={(e) => setItem(i, { role: e.target.value as ContentItem['role'] })}
+                            onChange={(e) =>
+                              setItem(i, { role: e.target.value as ContentItem['role'] })
+                            }
                           >
                             <option value="PRIMARY">Main</option>
                             <option value="SUPPLEMENTAL">Extra</option>
@@ -396,7 +495,13 @@ export function CourseEditorPage() {
                           />
                         </label>
                         <div className="flex">
-                          <Button size="sm" variant="ghost" aria-label={`Move ${info?.name ?? 'file'} up`} disabled={i === 0} onClick={() => move(i, -1)}>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label={`Move ${info?.name ?? 'file'} up`}
+                            disabled={i === 0}
+                            onClick={() => move(i, -1)}
+                          >
                             <ArrowUp size={14} aria-hidden="true" />
                           </Button>
                           <Button
@@ -424,8 +529,15 @@ export function CourseEditorPage() {
               )}
               <div className="flex max-w-xl items-end gap-2">
                 <Field id={ids.add} label="Add a file from the library">
-                  <select id={ids.add} className={inputClass} value={addAsset} onChange={(e) => setAddAsset(e.target.value)}>
-                    <option value="">{library.isPending ? 'Loading files…' : 'Choose a file'}</option>
+                  <select
+                    id={ids.add}
+                    className={inputClass}
+                    value={addAsset}
+                    onChange={(e) => setAddAsset(e.target.value)}
+                  >
+                    <option value="">
+                      {library.isPending ? 'Loading files…' : 'Choose a file'}
+                    </option>
                     {available.map((a) => (
                       <option key={a.id} value={a.id}>
                         {a.name} ({ASSET_KIND_LABELS[a.kind]})
@@ -436,7 +548,12 @@ export function CourseEditorPage() {
                 <Button
                   disabled={!addAsset}
                   onClick={() => {
-                    set({ items: [...form.items, { assetId: addAsset, role: 'PRIMARY', requiredPct: 100 }] });
+                    set({
+                      items: [
+                        ...form.items,
+                        { assetId: addAsset, role: 'PRIMARY', requiredPct: 100 },
+                      ],
+                    });
                     setAddAsset('');
                   }}
                 >
@@ -444,14 +561,27 @@ export function CourseEditorPage() {
                 </Button>
               </div>
               <p className="text-xs text-fg-secondary">
-                Main files must be viewed to the required share to finish the course. Extra files are optional reading.
+                Main files must be viewed to the required share to finish the course. Extra files
+                are optional reading.
               </p>
             </div>
           )}
 
+          {tab === 'Test' && (
+            <TestTab
+              moduleType={course.data.draft.moduleType as AuthorableModuleType}
+              test={form.test}
+              onChange={(test) => set({ test })}
+            />
+          )}
+
           {tab === 'Settings' && (
             <div className="grid max-w-2xl gap-4">
-              <Field id={ids.pass} label="Pass mark (%)" hint="Used when the course has a test (Content Studio Part 2).">
+              <Field
+                id={ids.pass}
+                label="Pass mark (%)"
+                hint="The score an attempt needs to pass the test."
+              >
                 <input
                   id={ids.pass}
                   type="number"
@@ -478,13 +608,24 @@ export function CourseEditorPage() {
                     onChange={(e) => set({ maxAttempts: e.target.value })}
                   />
                   <label className="flex items-center gap-2 text-sm text-fg">
-                    <input type="checkbox" checked={form.unlimitedAttempts} onChange={(e) => set({ unlimitedAttempts: e.target.checked })} />
+                    <input
+                      type="checkbox"
+                      checked={form.unlimitedAttempts}
+                      onChange={(e) => set({ unlimitedAttempts: e.target.checked })}
+                    />
                     Unlimited
                   </label>
                 </div>
-                <p className="text-xs text-fg-secondary">Managers and admins can change the limit for one employee later; every change is logged.</p>
+                <p className="text-xs text-fg-secondary">
+                  Managers and admins can change the limit for one employee later; every change is
+                  logged.
+                </p>
               </div>
-              <Field id={ids.time} label="Time limit (minutes)" hint="Leave empty for no time limit.">
+              <Field
+                id={ids.time}
+                label="Time limit (minutes)"
+                hint="Leave empty for no time limit."
+              >
                 <input
                   id={ids.time}
                   type="number"
@@ -495,13 +636,22 @@ export function CourseEditorPage() {
                   onChange={(e) => set({ timeLimitMinutes: e.target.value })}
                 />
               </Field>
-              <label className="flex items-start gap-2 text-sm text-fg">
-                <input type="checkbox" className="mt-1" checked={form.isProctored} onChange={(e) => set({ isProctored: e.target.checked })} />
-                <span>
-                  Proctored
-                  <span className="block text-xs text-fg-secondary">Proctored courses can be published once the Exam Runner is ready.</span>
-                </span>
-              </label>
+              {course.data.draft.moduleType !== 'PRACTICE_TEST' && (
+                <label className="flex items-start gap-2 text-sm text-fg">
+                  <input
+                    type="checkbox"
+                    className="mt-1"
+                    checked={form.isProctored}
+                    onChange={(e) => set({ isProctored: e.target.checked })}
+                  />
+                  <span>
+                    Proctored
+                    <span className="block text-xs text-fg-secondary">
+                      Proctored courses can be published once the Exam Runner is ready.
+                    </span>
+                  </span>
+                </label>
+              )}
             </div>
           )}
 
@@ -511,15 +661,24 @@ export function CourseEditorPage() {
             ) : versions.isError ? (
               <StateMessage role="alert" icon={TriangleAlert} title="Could not load versions" />
             ) : versions.data.length === 0 ? (
-              <StateMessage icon={History} title="Not published yet" body="Each publish creates a new version. Employees keep the version they started." />
+              <StateMessage
+                icon={History}
+                title="Not published yet"
+                body="Each publish creates a new version. Employees keep the version they started."
+              />
             ) : (
               <ul className="divide-y divide-border-subtle rounded-md border border-border-subtle">
                 {versions.data.map((v) => (
-                  <li key={v.id} className="flex flex-wrap items-start justify-between gap-3 px-3 py-3">
+                  <li
+                    key={v.id}
+                    className="flex flex-wrap items-start justify-between gap-3 px-3 py-3"
+                  >
                     <div className="space-y-1">
                       <p className="text-base font-semibold text-fg">
                         Version {v.versionNumber}
-                        {v.id === c.currentVersion?.id && <span className="ml-2 text-xs font-medium text-brand">Current</span>}
+                        {v.id === c.currentVersion?.id && (
+                          <span className="ml-2 text-xs font-medium text-brand">Current</span>
+                        )}
                       </p>
                       <p className="text-sm text-fg-secondary">
                         {v.publishedAt ? dateTimeFmt.format(new Date(v.publishedAt)) : '—'}
@@ -537,7 +696,12 @@ export function CourseEditorPage() {
         </div>
       </Card>
 
-      <Drawer open={viewVersion != null} onClose={() => setViewVersion(null)} title={`Version ${viewVersion ?? ''}`} description="Read only. Published versions never change.">
+      <Drawer
+        open={viewVersion != null}
+        onClose={() => setViewVersion(null)}
+        title={`Version ${viewVersion ?? ''}`}
+        description="Read only. Published versions never change."
+      >
         {versionDetail.isPending ? (
           <div role="status" aria-label="Loading version" className="skeleton h-32" />
         ) : versionDetail.isError ? (
@@ -551,7 +715,11 @@ export function CourseEditorPage() {
             <dt className="text-fg-secondary">Allowed attempts</dt>
             <dd className="text-fg">{versionDetail.data.maxAttempts ?? 'Unlimited'}</dd>
             <dt className="text-fg-secondary">Time limit</dt>
-            <dd className="text-fg">{versionDetail.data.timeLimitMinutes ? `${versionDetail.data.timeLimitMinutes} minutes` : 'None'}</dd>
+            <dd className="text-fg">
+              {versionDetail.data.timeLimitMinutes
+                ? `${versionDetail.data.timeLimitMinutes} minutes`
+                : 'None'}
+            </dd>
             <dt className="text-fg-secondary">Files</dt>
             <dd className="text-fg">
               {versionDetail.data.config.contentItems.length === 0
@@ -560,7 +728,8 @@ export function CourseEditorPage() {
                     const a = versionDetail.data.assets.find((x) => x.id === it.assetId);
                     return (
                       <p key={it.assetId}>
-                        {a?.name ?? 'Deleted file'} ({it.role === 'PRIMARY' ? 'Main' : 'Extra'}, {it.requiredPct}% required)
+                        {a?.name ?? 'Deleted file'} ({it.role === 'PRIMARY' ? 'Main' : 'Extra'},{' '}
+                        {it.requiredPct}% required)
                       </p>
                     );
                   })}

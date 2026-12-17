@@ -18,6 +18,7 @@ export type ModuleTypeCode = (typeof MODULE_TYPES)[number];
 
 /** Module types that can be authored in Content Studio today. The others arrive in later parts. */
 export const AUTHORABLE_MODULE_TYPES = ['ASSET_QUIZ', 'PRACTICE_TEST'] as const satisfies readonly ModuleTypeCode[];
+export type AuthorableModuleType = (typeof AUTHORABLE_MODULE_TYPES)[number];
 
 export const MODULE_TYPE_LABELS: Record<ModuleTypeCode, string> = {
   SCORM_2004: 'SCORM 2004',

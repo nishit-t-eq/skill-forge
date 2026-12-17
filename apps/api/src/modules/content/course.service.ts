@@ -24,6 +24,7 @@ import { newId } from '../../db/ids';
 import type { Database } from '../../db/types';
 import type { Kysely } from 'kysely';
 import { diffSnapshots, snapshotHash, type CourseSnapshot } from './course-snapshot';
+import { hasTest, loadBank, publishSnapshot, type BankQuestion } from './test-freeze';
 
 type AssetSummary = CourseDetail['assets'][number];
 
@@ -54,7 +55,12 @@ const itemsOf = (config: Record<string, unknown>): ContentItem[] =>
 export const testSettingsOf = (config: Record<string, unknown>): TestConfig | null => {
   const t = config.test as TestConfig | null | undefined;
   if (!t) return null;
-  return { selection: t.selection, shuffle: t.shuffle, revealRule: t.revealRule, hintsAllowed: t.hintsAllowed };
+  return {
+    selection: t.selection,
+    shuffle: t.shuffle,
+    revealRule: t.revealRule,
+    hintsAllowed: t.hintsAllowed,
+  };
 };
 
 const isoOrNull = (d: Date | string | null) => (d ? new Date(d).toISOString() : null);
@@ -92,6 +98,7 @@ export class CourseService {
       .where('c.deleted_at', 'is', null)
       .orderBy('c.title')
       .execute();
+    const bank = rows.some((r) => hasTest(r.config)) ? await loadBank(this.db, actor.tenantId) : [];
     return rows.map((r) => ({
       id: r.id,
       title: r.title,
@@ -100,7 +107,8 @@ export class CourseService {
       estimatedHours: r.estimated_hours == null ? null : Number(r.estimated_hours),
       currentVersion: r.version_number,
       publishedAt: isoOrNull(r.published_at),
-      hasUnpublishedChanges: r.content_hash !== snapshotHash(toSnapshot(r)),
+      hasUnpublishedChanges:
+        r.content_hash !== snapshotHash(publishSnapshot(toSnapshot(r), bank).snapshot),
       updatedAt: new Date(r.updated_at).toISOString(),
     }));
   }
@@ -137,7 +145,10 @@ export class CourseService {
     const snapshot = toSnapshot(course);
     const draft: CourseDraft = {
       moduleType: snapshot.moduleType,
-      config: { contentItems: itemsOf(snapshot.config), test: testSettingsOf(snapshot.config) } satisfies CourseConfig,
+      config: {
+        contentItems: itemsOf(snapshot.config),
+        test: testSettingsOf(snapshot.config),
+      } satisfies CourseConfig,
       estimatedHours: snapshot.estimatedHours,
       passingScore: snapshot.passingScore,
       maxAttempts: snapshot.maxAttempts,
@@ -146,10 +157,18 @@ export class CourseService {
       updatedAt: new Date(course.updated_at).toISOString(),
       updatedBy: { id: course.updated_by_id, fullName: course.updated_by_name },
     };
-    const current = course.current_version_id ? await this.versionRow(course.id, { id: course.current_version_id }) : null;
-    const [assets, active] = await Promise.all([
-      this.assetSummaries(actor.tenantId, itemsOf(snapshot.config).map((i) => i.assetId)),
+    const current = course.current_version_id
+      ? await this.versionRow(course.id, { id: course.current_version_id })
+      : null;
+    const [assets, active, bank] = await Promise.all([
+      this.assetSummaries(
+        actor.tenantId,
+        itemsOf(snapshot.config).map((i) => i.assetId),
+      ),
       this.activeAssignmentCount(course.id),
+      hasTest(snapshot.config)
+        ? loadBank(this.db, actor.tenantId)
+        : Promise.resolve([] as BankQuestion[]),
     ]);
     return {
       id: course.id,
@@ -160,7 +179,8 @@ export class CourseService {
       draft,
       assets,
       currentVersion: current ? this.toVersionItem(current) : null,
-      hasUnpublishedChanges: current?.content_hash !== snapshotHash(snapshot),
+      hasUnpublishedChanges:
+        current?.content_hash !== snapshotHash(publishSnapshot(snapshot, bank).snapshot),
       activeAssignments: active,
     };
   }
@@ -170,7 +190,13 @@ export class CourseService {
     await this.uow.run(toUowActor(actor), meta, async (ctx) => {
       await ctx.tx
         .insertInto('courses')
-        .values({ id, tenant_id: actor.tenantId, title: input.title, category: input.category ?? null, created_by: actor.userId })
+        .values({
+          id,
+          tenant_id: actor.tenantId,
+          title: input.title,
+          category: input.category ?? null,
+          created_by: actor.userId,
+        })
         .execute();
       await ctx.tx
         .insertInto('course_drafts')
@@ -192,13 +218,22 @@ export class CourseService {
         action: 'course.create',
         resourceType: 'course',
         resourceId: id,
-        details: { title: input.title, moduleType: input.moduleType, category: input.category ?? null },
+        details: {
+          title: input.title,
+          moduleType: input.moduleType,
+          category: input.category ?? null,
+        },
       });
     });
     return this.get(actor, id);
   }
 
-  async updateDetails(actor: Actor, meta: RequestMeta, id: string, input: UpdateCourseDetailsInput): Promise<CourseDetail> {
+  async updateDetails(
+    actor: Actor,
+    meta: RequestMeta,
+    id: string,
+    input: UpdateCourseDetailsInput,
+  ): Promise<CourseDetail> {
     const before = await this.get(actor, id);
     const changes: Record<string, { before: unknown; after: unknown }> = {};
     const compare = (field: string, a: unknown, b: unknown) => {
@@ -211,21 +246,63 @@ export class CourseService {
     await this.uow.run(toUowActor(actor), meta, async (ctx) => {
       await ctx.tx
         .updateTable('courses')
-        .set({ title: input.title, category: input.category, description: input.description, skill_tags: JSON.stringify(input.skillTags) })
+        .set({
+          title: input.title,
+          category: input.category,
+          description: input.description,
+          skill_tags: JSON.stringify(input.skillTags),
+        })
         .where('id', '=', id)
         .execute();
-      await ctx.audit({ action: 'course.update', resourceType: 'course', resourceId: id, details: { changes } });
+      await ctx.audit({
+        action: 'course.update',
+        resourceType: 'course',
+        resourceId: id,
+        details: { changes },
+      });
     });
     return this.get(actor, id);
   }
 
-  async saveDraft(actor: Actor, meta: RequestMeta, id: string, input: UpdateDraftInput): Promise<CourseDetail> {
+  async saveDraft(
+    actor: Actor,
+    meta: RequestMeta,
+    id: string,
+    input: UpdateDraftInput,
+  ): Promise<CourseDetail> {
     const ids = input.config.contentItems.map((i) => i.assetId);
-    if (new Set(ids).size !== ids.length) throw AppError.unprocessable('DUPLICATE_FILE', 'Each file can be added to a course only once.');
+    if (new Set(ids).size !== ids.length)
+      throw AppError.unprocessable(
+        'DUPLICATE_FILE',
+        'Each file can be added to a course only once.',
+      );
     const known = await this.assetSummaries(actor.tenantId, ids);
     const missing = ids.filter((a) => !known.some((k) => k.id === a));
     if (missing.length > 0) {
-      throw AppError.unprocessable('UNKNOWN_FILE', 'Some files are no longer in the library. Remove them and try again.', { assetIds: missing });
+      throw AppError.unprocessable(
+        'UNKNOWN_FILE',
+        'Some files are no longer in the library. Remove them and try again.',
+        { assetIds: missing },
+      );
+    }
+    const selection = input.config.test?.selection;
+    if (selection?.mode === 'FIXED' && selection.questionIds.length > 0) {
+      // Deleted questions are allowed here, so a draft that already uses one can still be saved;
+      // publishing is what refuses them.
+      const found = await this.db
+        .selectFrom('question_bank_items')
+        .select('id')
+        .where('tenant_id', '=', actor.tenantId)
+        .where('id', 'in', selection.questionIds)
+        .execute();
+      const unknown = selection.questionIds.filter((q) => !found.some((f) => f.id === q));
+      if (unknown.length > 0) {
+        throw AppError.unprocessable(
+          'UNKNOWN_QUESTION',
+          'Some questions are not in the question bank. Remove them and try again.',
+          { questionIds: unknown },
+        );
+      }
     }
     await this.uow.run(toUowActor(actor), meta, async (ctx) => {
       const prev = await this.lockDraft(ctx.tx, actor.tenantId, id);
@@ -252,7 +329,10 @@ export class CourseService {
         .where('course_id', '=', id)
         .execute();
       const names = new Map(known.map((k) => [k.id, k.name]));
-      const prevNames = await this.assetSummaries(actor.tenantId, itemsOf(prev.config).map((i) => i.assetId));
+      const prevNames = await this.assetSummaries(
+        actor.tenantId,
+        itemsOf(prev.config).map((i) => i.assetId),
+      );
       for (const p of prevNames) names.set(p.id, p.name);
       await ctx.audit({
         action: 'course.draft_save',
@@ -267,16 +347,27 @@ export class CourseService {
   async discardDraft(actor: Actor, meta: RequestMeta, id: string): Promise<CourseDetail> {
     await this.uow.run(toUowActor(actor), meta, async (ctx) => {
       await this.lockDraft(ctx.tx, actor.tenantId, id);
-      const course = await ctx.tx.selectFrom('courses').select('current_version_id').where('id', '=', id).executeTakeFirstOrThrow();
+      const course = await ctx.tx
+        .selectFrom('courses')
+        .select('current_version_id')
+        .where('id', '=', id)
+        .executeTakeFirstOrThrow();
       if (!course.current_version_id) {
-        throw AppError.conflict('NOT_PUBLISHED', 'This course has no published version to go back to.');
+        throw AppError.conflict(
+          'NOT_PUBLISHED',
+          'This course has no published version to go back to.',
+        );
       }
-      const v = await ctx.tx.selectFrom('course_versions').selectAll().where('id', '=', course.current_version_id).executeTakeFirstOrThrow();
+      const v = await ctx.tx
+        .selectFrom('course_versions')
+        .selectAll()
+        .where('id', '=', course.current_version_id)
+        .executeTakeFirstOrThrow();
       await ctx.tx
         .updateTable('course_drafts')
         .set({
           module_type: v.module_type,
-          config: JSON.stringify(v.config),
+          config: JSON.stringify({ ...v.config, test: testSettingsOf(v.config) }),
           estimated_hours: v.estimated_hours,
           passing_score: v.passing_score,
           max_attempts: v.max_attempts,
@@ -297,26 +388,51 @@ export class CourseService {
   }
 
   /** Checks a draft against the publish rules (spec 4.5). An empty list means it can be published. */
-  async publishProblems(actor: Actor, draft: CourseSnapshot): Promise<PublishProblem[]> {
+  async publishProblems(
+    actor: Actor,
+    draft: CourseSnapshot,
+    testProblems: PublishProblem[],
+  ): Promise<PublishProblem[]> {
     const problems: PublishProblem[] = [];
     if (!(AUTHORABLE_MODULE_TYPES as readonly string[]).includes(draft.moduleType)) {
-      problems.push({ field: 'moduleType', message: 'Courses of this type cannot be published from Content Studio yet.' });
+      problems.push({
+        field: 'moduleType',
+        message: 'Courses of this type cannot be published from Content Studio yet.',
+      });
     }
-    if (draft.moduleType === 'PRACTICE_TEST') {
-      problems.push({ field: 'content', message: 'Practice Tests can be published once questions can be added to them (Content Studio Part 2).' });
+    const test = draft.config.test;
+    if (draft.moduleType === 'PRACTICE_TEST' && !test)
+      problems.push({ field: 'test', message: 'Add questions to the practice test.' });
+    if (draft.moduleType === 'ASSET_QUIZ' && test && draft.passingScore == null) {
+      problems.push({ field: 'passingScore', message: 'Enter the pass mark (0 to 100).' });
     }
-    if (draft.estimatedHours == null) problems.push({ field: 'estimatedHours', message: 'Enter the estimated hours (0.5 to 200).' });
+    problems.push(...testProblems);
+    if (draft.estimatedHours == null)
+      problems.push({
+        field: 'estimatedHours',
+        message: 'Enter the estimated hours (0.5 to 200).',
+      });
     const items = itemsOf(draft.config);
     if (draft.moduleType === 'ASSET_QUIZ' && items.length === 0) {
       problems.push({ field: 'content', message: 'Add at least one file to the course.' });
     }
-    const known = await this.assetSummaries(actor.tenantId, items.map((i) => i.assetId));
+    const known = await this.assetSummaries(
+      actor.tenantId,
+      items.map((i) => i.assetId),
+    );
     const missing = items.length - known.length;
     if (missing > 0) {
-      problems.push({ field: 'content', message: `${missing} file${missing === 1 ? ' was' : 's were'} deleted from the library. Remove ${missing === 1 ? 'it' : 'them'} from the course.` });
+      problems.push({
+        field: 'content',
+        message: `${missing} file${missing === 1 ? ' was' : 's were'} deleted from the library. Remove ${missing === 1 ? 'it' : 'them'} from the course.`,
+      });
     }
     if (draft.isProctored) {
-      problems.push({ field: 'isProctored', message: 'Proctored courses can be published once the Exam Runner is ready. Turn off Proctored to publish.' });
+      problems.push({
+        field: 'isProctored',
+        message:
+          'Proctored courses can be published once the Exam Runner is ready. Turn off Proctored to publish.',
+      });
     }
     return problems;
   }
@@ -325,24 +441,50 @@ export class CourseService {
     if (!actor.permissions.includes('content:manage')) throw AppError.forbidden();
     await this.uow.run(toUowActor(actor), meta, async (ctx) => {
       const draftRow = await this.lockDraft(ctx.tx, actor.tenantId, id);
-      const draft = toSnapshot(draftRow);
-      const problems = await this.publishProblems(actor, draft);
+      const bank = hasTest(draftRow.config) ? await loadBank(ctx.tx, actor.tenantId) : [];
+      const frozen = publishSnapshot(toSnapshot(draftRow), bank);
+      const draft = frozen.snapshot;
+      const problems = await this.publishProblems(actor, draft, frozen.problems);
       if (problems.length > 0) {
-        throw AppError.unprocessable('PUBLISH_BLOCKED', 'This course cannot be published yet.', { problems });
+        throw AppError.unprocessable('PUBLISH_BLOCKED', 'This course cannot be published yet.', {
+          problems,
+        });
       }
-      const course = await ctx.tx.selectFrom('courses').select('current_version_id').where('id', '=', id).executeTakeFirstOrThrow();
+      const course = await ctx.tx
+        .selectFrom('courses')
+        .select('current_version_id')
+        .where('id', '=', id)
+        .executeTakeFirstOrThrow();
       const prev = course.current_version_id
-        ? await ctx.tx.selectFrom('course_versions').selectAll().where('id', '=', course.current_version_id).executeTakeFirstOrThrow()
+        ? await ctx.tx
+            .selectFrom('course_versions')
+            .selectAll()
+            .where('id', '=', course.current_version_id)
+            .executeTakeFirstOrThrow()
         : null;
       const hash = snapshotHash(draft);
-      if (prev?.content_hash === hash) throw AppError.conflict('NOTHING_TO_PUBLISH', 'There are no changes since the last published version.');
+      if (prev?.content_hash === hash)
+        throw AppError.conflict(
+          'NOTHING_TO_PUBLISH',
+          'There are no changes since the last published version.',
+        );
 
       const items = itemsOf(draft.config);
       const prevItems = prev ? itemsOf(prev.config) : [];
       const names = new Map(
-        (await this.assetSummaries(actor.tenantId, [...items, ...prevItems].map((i) => i.assetId), true)).map((a) => [a.id, a.name]),
+        (
+          await this.assetSummaries(
+            actor.tenantId,
+            [...items, ...prevItems].map((i) => i.assetId),
+            true,
+          )
+        ).map((a) => [a.id, a.name]),
       );
-      const changeSummary: ChangeSummaryEntry[] = diffSnapshots(prev ? toSnapshot(prev) : null, draft, names);
+      const changeSummary: ChangeSummaryEntry[] = diffSnapshots(
+        prev ? toSnapshot(prev) : null,
+        draft,
+        names,
+      );
       const last = await ctx.tx
         .selectFrom('course_versions')
         .select((eb) => eb.fn.max('version_number').as('n'))
@@ -377,7 +519,11 @@ export class CourseService {
           .values(items.map((i) => ({ course_version_id: versionId, asset_id: i.assetId })))
           .execute();
       }
-      await ctx.tx.updateTable('courses').set({ current_version_id: versionId }).where('id', '=', id).execute();
+      await ctx.tx
+        .updateTable('courses')
+        .set({ current_version_id: versionId })
+        .where('id', '=', id)
+        .execute();
       await ctx.audit({
         action: 'course.publish',
         resourceType: 'course',
@@ -413,7 +559,11 @@ export class CourseService {
       timeLimitMinutes: snapshot.timeLimitMinutes,
       isProctored: snapshot.isProctored,
       config: { contentItems: items, test: testSettingsOf(snapshot.config) },
-      assets: await this.assetSummaries(actor.tenantId, items.map((i) => i.assetId), true),
+      assets: await this.assetSummaries(
+        actor.tenantId,
+        items.map((i) => i.assetId),
+        true,
+      ),
     };
   }
 
@@ -433,7 +583,11 @@ export class CourseService {
         .where('bi.course_id', '=', id)
         .execute();
       await ctx.tx.deleteFrom('bundle_items').where('course_id', '=', id).execute();
-      await ctx.tx.updateTable('courses').set({ deleted_at: new Date() }).where('id', '=', id).execute();
+      await ctx.tx
+        .updateTable('courses')
+        .set({ deleted_at: new Date() })
+        .where('id', '=', id)
+        .execute();
       await ctx.audit({
         action: 'course.delete',
         resourceType: 'course',
@@ -460,7 +614,15 @@ export class CourseService {
     const row = await tx
       .selectFrom('course_drafts as d')
       .innerJoin('courses as c', 'c.id', 'd.course_id')
-      .select(['d.module_type', 'd.config', 'd.estimated_hours', 'd.passing_score', 'd.max_attempts', 'd.time_limit_minutes', 'd.is_proctored'])
+      .select([
+        'd.module_type',
+        'd.config',
+        'd.estimated_hours',
+        'd.passing_score',
+        'd.max_attempts',
+        'd.time_limit_minutes',
+        'd.is_proctored',
+      ])
       .where('d.course_id', '=', id)
       .where('c.tenant_id', '=', tenantId)
       .where('c.deleted_at', 'is', null)
@@ -495,24 +657,34 @@ export class CourseService {
 
   private versionRow(courseId: string, by: { id: string } | { number: number }) {
     const q = this.versionQuery(courseId);
-    return ('id' in by ? q.where('v.id', '=', by.id) : q.where('v.version_number', '=', by.number)).executeTakeFirst();
+    return (
+      'id' in by ? q.where('v.id', '=', by.id) : q.where('v.version_number', '=', by.number)
+    ).executeTakeFirst();
   }
 
-  private toVersionItem(r: NonNullable<Awaited<ReturnType<CourseService['versionRow']>>>): CourseVersionItem {
+  private toVersionItem(
+    r: NonNullable<Awaited<ReturnType<CourseService['versionRow']>>>,
+  ): CourseVersionItem {
     return {
       id: r.id,
       versionNumber: r.version_number,
       moduleType: r.module_type,
       estimatedHours: Number(r.estimated_hours),
       publishedAt: isoOrNull(r.published_at),
-      publishedBy: r.published_by_id ? { id: r.published_by_id, fullName: r.published_by_name ?? '' } : null,
+      publishedBy: r.published_by_id
+        ? { id: r.published_by_id, fullName: r.published_by_name ?? '' }
+        : null,
       contentHash: r.content_hash,
       changeSummary: (r.change_summary ?? []) as unknown as ChangeSummaryEntry[],
     };
   }
 
   /** Library files by id, in the order asked. Deleted files are left out unless `includeDeleted`. */
-  private async assetSummaries(tenantId: string, ids: string[], includeDeleted = false): Promise<AssetSummary[]> {
+  private async assetSummaries(
+    tenantId: string,
+    ids: string[],
+    includeDeleted = false,
+  ): Promise<AssetSummary[]> {
     if (ids.length === 0) return [];
     let q = this.db
       .selectFrom('content_assets')
@@ -524,7 +696,15 @@ export class CourseService {
     return ids.flatMap((id) => {
       const r = rows.get(id);
       return r
-        ? [{ id: r.id, name: r.original_filename, kind: assetKindFromMime(r.mime_type) ?? 'PDF', pageCount: r.page_count, durationSeconds: r.duration_seconds }]
+        ? [
+            {
+              id: r.id,
+              name: r.original_filename,
+              kind: assetKindFromMime(r.mime_type) ?? 'PDF',
+              pageCount: r.page_count,
+              durationSeconds: r.duration_seconds,
+            },
+          ]
         : [];
     });
   }

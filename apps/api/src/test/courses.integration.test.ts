@@ -157,12 +157,12 @@ describe('courses, drafts and published versions', () => {
     expect(publishAudit.details).toMatchObject({ versionNumber: 2 });
   });
 
-  it('does not publish Practice Tests before questions exist', async () => {
+  it('does not publish a Practice Test without questions', async () => {
     const pt = (await http().post('/api/v1/courses').set(as('lnd')).send({ title: 'Kubernetes Drill', moduleType: 'PRACTICE_TEST' }).expect(201)).body as CourseDetail;
     expect(pt.draft.maxAttempts).toBeNull();
     await http().put(`/api/v1/courses/${pt.id}/draft`).set(as('lnd')).send(settings({ maxAttempts: null })).expect(200);
     const res = await http().post(`/api/v1/courses/${pt.id}/publish`).set(as('lnd')).expect(422);
-    expect(res.body.error.details.problems[0].message).toMatch(/Practice Tests can be published once questions/);
+    expect(res.body.error.details.problems[0].message).toMatch(/Add questions to the practice test/);
   });
 
   it('deletes unused courses but not ones in active assignments', async () => {
