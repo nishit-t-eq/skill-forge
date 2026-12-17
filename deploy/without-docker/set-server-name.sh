@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Sets or changes the server's host name on a server without Docker. Run as root:
-#   sudo /opt/skillforge/current/deploy/set-server-name.sh skillforge.yourcompany.com
+#   sudo /opt/skillforge/current/deploy/set-server-name.sh skillforge.equest.solutions
 # It writes SERVER_NAME to the settings file, renders the nginx site from the template, checks it,
 # reloads nginx and restarts SkillForge. If the nginx check fails, the previous files are put back.
 # The certificate in TLS_CERT_PATH must cover the new name; register the new Google redirect address too.
@@ -16,11 +16,11 @@ SERVICES=(skillforge-api skillforge-worker)
 
 die() { echo "$*" >&2; exit 1; }
 
-[[ -n "$NAME" ]] || die "Usage: $0 <host name>   for example: $0 skillforge.yourcompany.com"
+[[ -n "$NAME" ]] || die "Usage: $0 <host name>   for example: $0 skillforge.equest.solutions"
 # Lowercase letters, digits, hyphens and dots only; no scheme, port or path.
 NAME="${NAME,,}"
 [[ "$NAME" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$ && ${#NAME} -le 253 ]] \
-  || die "\"$1\" is not a host name. Give only the name, such as skillforge.yourcompany.com (no https:// and no path)."
+  || die "\"$1\" is not a host name. Give only the name, such as skillforge.equest.solutions (no https:// and no path)."
 [[ $EUID -eq 0 ]] || die "Run as root (sudo)."
 [[ -f "$ENV_FILE" ]] || die "Settings file not found: $ENV_FILE"
 [[ -f "$TEMPLATE" ]] || die "nginx template not found: $TEMPLATE"

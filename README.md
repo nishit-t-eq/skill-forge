@@ -77,25 +77,31 @@ way to the other.
 | Server needs | Docker Engine with the Compose plugin | Node.js 22, MySQL 8, Redis 7, nginx 1.18 or later |
 | Settings file | `deploy/.env.prod` | `/etc/skillforge/skillforge.env` |
 | Uploaded course files | `/var/lib/skillforge/files` on the server, mounted into the API and worker | `/var/lib/skillforge/files` |
-| Updates | new image tag | new release archive (`deploy/without-docker/build-release.sh`) |
+| Updates | new images built with `deploy/docker/build-images.sh` (no registry) | new release archive (`deploy/without-docker/build-release.sh`) |
 | Rollback | previous image tag | `activate-release.sh --rollback` |
 
 Uploaded course files are kept in the same server folder both ways, so moving a server to Docker leaves them where they are.
+**Step-by-step guide for the Linux admin:** [docs/admin-deployment-guide.md](docs/admin-deployment-guide.md) (first installation, updates, rollback, server name, first Super Admin, Google sign-in).
 Day-to-day operations (monitoring, backups, incidents) and the steps to move a server from the setup without Docker to Docker
 are in [docs/operations-runbook.md](docs/operations-runbook.md).
 
 ### Deploy with Docker
-1. Install Docker Engine with the Compose plugin and copy the repository's `deploy/` folder to the server (for example `/opt/skillforge/deploy`).
+No registry is used (ADR-016): the server builds its own images, or loads them from a file built elsewhere.
+1. Install Docker Engine with the Compose plugin and copy the `deploy/` folder to `/opt/skillforge/deploy`. Run the commands below from `/opt/skillforge`.
 2. `cp deploy/.env.prod.example deploy/.env.prod`, fill in every value (secrets: `openssl rand -base64 48`) and `chmod 600` it.
    Create the folder for uploaded files, owned by the user the API runs as (`SKILLFORGE_UID`/`SKILLFORGE_GID`, 1000 by default):
    `install -d -o 1000 -g 1000 -m 750 /var/lib/skillforge/files`
 3. Put the TLS certificate and key at `TLS_CERT_DIR/fullchain.pem` and `privkey.pem`.
-4. Load or pull the images (`IMAGE_PREFIX`/`IMAGE_TAG`), then run migrations and start:
+4. Build the images from the source code of the version to run, unpacked in its own folder (for example `/opt/skillforge/build/<version>`), then set `IMAGE_TAG` in `/opt/skillforge/deploy/.env.prod` to the version the script prints. A server without internet access loads them from a file built elsewhere instead (see the comments at the top of the script).
+   ```bash
+   cd /opt/skillforge/build/<version> && deploy/docker/build-images.sh
+   ```
+   Then run migrations and start:
    ```bash
    docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod run --rm migrate
    docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod up -d
    ```
-5. Check that `https://<host>/health` returns `"status":"ok"` with MySQL, Redis and files `up`.
+5. Create the first Super Admin (see the admin guide, step 6), then check that `https://<host>/health` returns `"status":"ok"` with MySQL, Redis and files `up`.
 
 ### Deploy without Docker
 Tested on Ubuntu 24.04 with the distribution's MySQL 8, Redis 7 and nginx 1.24 packages, and Node.js 22 from NodeSource.
@@ -135,7 +141,7 @@ Keep `FILE_STORAGE_DIR=/var/lib/skillforge/files`; if you choose another folder 
 `ReadWritePaths` in both systemd units to match, or uploads fail (the services may write only there).
 Keep `NODE_ENV=production` and `HOST=127.0.0.1`: only nginx is reachable from the network.
 
-**5. Build a release** (on a build machine or in CI, not on the server: Linux, same CPU type as the server, Node.js 22, pnpm 10)
+**5. Build a release** (on a build machine, or on the server itself if it has internet access: Linux, same CPU type as the server, Node.js 22, pnpm 10)
 ```bash
 deploy/without-docker/build-release.sh            # version defaults to the short commit id
 ```
@@ -165,7 +171,7 @@ rm -f /etc/nginx/sites-enabled/default
 ```
 Set the server name. The script writes `SERVER_NAME` to the settings file, renders the nginx site, checks it, reloads nginx and restarts SkillForge:
 ```bash
-sudo /opt/skillforge/current/deploy/set-server-name.sh skillforge.yourcompany.com
+sudo /opt/skillforge/current/deploy/set-server-name.sh skillforge.equest.solutions
 ```
 Run the same command again whenever the name changes (runbook: "Change the server name").
 
@@ -173,7 +179,7 @@ Run the same command again whenever the name changes (runbook: "Change the serve
 - `curl -s https://<host>/health` returns `"status":"ok"` with MySQL, Redis and files `up`.
 - `https://<host>/` opens the sign-in page; `http://` redirects to `https://`.
 - Logs: `journalctl -u skillforge-api -f` and `journalctl -u skillforge-worker -f`.
-- Then create the tenant and first Super Admin as described in the runbook (section 4).
+- Then create the first Super Admin with the setup command ([admin guide, step 6](docs/admin-deployment-guide.md#6-create-the-first-super-admin)).
 
 **Updates and rollback**
 - Update: build a new release, copy it over, run `activate-release.sh <new archive>`. Migrations run before the switch.

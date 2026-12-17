@@ -22,6 +22,9 @@ import { TokenService } from './token.service';
 
 const WRONG = 'The email or password is wrong.';
 
+/** For server-side tools (the first-admin setup command), which may import only service files. */
+export { generateTemporaryPassword, hashPassword } from './password-hash';
+
 export type PasswordSignIn = { kind: 'session'; user: User } | { kind: 'change'; user: User; changeToken: string };
 
 /** Ties a password-change token to one password hash (ADR-015). */

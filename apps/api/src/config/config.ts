@@ -15,11 +15,11 @@ const schema = z.object({
   JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters'),
   ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().min(60).max(3600).default(900),
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(14),
-  // The server's host name, e.g. skillforge.yourcompany.com. When set, the app's address and the Google
+  // The server's host name, e.g. skillforge.equest.solutions. When set, the app's address and the Google
   // redirect address are worked out from it, so changing the host name means changing this one value.
   SERVER_NAME: z
     .string()
-    .regex(/^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/i, 'SERVER_NAME must be a host name such as skillforge.yourcompany.com')
+    .regex(/^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/i, 'SERVER_NAME must be a host name such as skillforge.equest.solutions')
     .optional(),
   APP_BASE_URL: z.string().url().optional(),
   COOKIE_SECURE: bool,

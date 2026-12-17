@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
-import { DEFAULT_ROLE_PERMISSIONS, ROLE_CODES, type ContentItem, type RoleCode, type TestConfig } from '@skillforge/shared';
+import { DEFAULT_ROLE_PERMISSIONS, ROLE_CODES, ROLE_NAMES, type ContentItem, type RoleCode, type TestConfig } from '@skillforge/shared';
 import type { DB } from '../db/database';
 import { newId } from '../db/ids';
 import type { ModuleType, ResourceModel } from '../db/types';
@@ -16,14 +16,6 @@ import { CRM_QUESTIONS, SECURITY_HANDBOOK, SECURITY_QUESTIONS, SECURITY_TEST, cr
  */
 export const DEMO_DOMAIN = 'skillforge.test';
 export const DEMO_WEEK = ['2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18'] as const;
-
-const ROLE_NAMES: Record<RoleCode, string> = {
-  SUPER_ADMIN: 'Super Admin',
-  LND_ADMIN: 'L&D Admin',
-  MANAGER: 'Manager',
-  EMPLOYEE: 'Employee',
-  AUDITOR: 'Auditor',
-};
 
 interface SeedUser {
   key: string;

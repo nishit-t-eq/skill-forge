@@ -1,0 +1,164 @@
+# SkillForge deployment guide for the Linux admin
+
+This guide is the order of work for installing and running SkillForge on a company server. The detailed commands
+live in [README.md](../README.md) (installation) and [operations-runbook.md](operations-runbook.md) (day-to-day
+operations); this guide tells you which step to do when, and what to check.
+
+**Decisions already made**
+- First installation **without Docker**. Docker comes later; the [last section](#later-move-to-docker) covers it.
+- **No image registry.** Without Docker, you copy a release file to the server. With Docker, the server builds its own images (ADR-016).
+- Server name for now: **`skillforge.equest.solutions`**. It is one setting and can be changed at any time ([Change the server name](#change-the-server-name)).
+- Sign-in: Google, with password sign-in as the fallback on days Google is unavailable (ADR-015).
+
+Commands run as root (or with `sudo`) on the server unless a step says otherwise.
+
+## Before you start
+| What | Who provides it | Needed for |
+|---|---|---|
+| A Linux server (Ubuntu 24.04 tested) with disk space for uploaded course files (up to 250 MB a file) | IT | Step 1 |
+| DNS record: `skillforge.equest.solutions` pointing at the server | Whoever manages the `equest.solutions` domain | Step 5 |
+| TLS certificate covering `skillforge.equest.solutions` (`fullchain.pem`, `privkey.pem`) | IT, or Let's Encrypt | Step 5 |
+| The company's Google Workspace domain (the part after `@` in work email addresses) | IT | Steps 4 and 6 |
+| Google sign-in client ID and secret | Google Workspace admin ([Google sign-in](#7-set-up-google-sign-in)) | Step 7; not needed to go live, people can use passwords until then |
+
+## First installation (without Docker)
+
+### 1. Install the server software
+[README: steps 1 and 2](../README.md#deploy-without-docker) install Node.js 22, MySQL 8, Redis 7 and nginx, create the
+`skillforge` user and the folders.
+
+### 2. Prepare MySQL and Redis
+[README: step 3](../README.md#deploy-without-docker). Generate each password with `openssl rand -hex 32` and keep them in the company password manager.
+
+### 3. Build the release file
+On a build machine, or on the server itself if it has internet access (Node.js 22 and pnpm 10 needed), from the SkillForge source code:
+```bash
+deploy/without-docker/build-release.sh
+```
+This writes `release/skillforge-<version>.tar.gz` and a `.sha256` file. Copy both to the server (for example to `/root/`) and check the file arrived intact:
+```bash
+sha256sum -c skillforge-<version>.tar.gz.sha256
+```
+
+### 4. Write the settings file
+[README: step 4](../README.md#deploy-without-docker). In `/etc/skillforge/skillforge.env`:
+- `SERVER_NAME=skillforge.equest.solutions`
+- `DATABASE_URL`, `REDIS_URL` with the passwords from step 2
+- `JWT_SECRET`: `openssl rand -base64 48`
+- `GOOGLE_HOSTED_DOMAIN`: the company's Google Workspace domain. Leave `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` empty until step 7.
+- Leave `AUTH_PASSWORD_LOGIN=true`.
+
+### 5. Install, start and connect nginx
+1. [README: steps 6 and 7](../README.md#deploy-without-docker): install the two services and activate the release:
+   ```bash
+   activate-release.sh /root/skillforge-<version>.tar.gz
+   ```
+2. Put the certificate at `/etc/skillforge/certs/fullchain.pem` and `privkey.pem` (`chmod 640`), remove nginx's default site, and set the server name. The script writes the setting, sets up nginx, checks it and restarts SkillForge:
+   ```bash
+   rm -f /etc/nginx/sites-enabled/default
+   ```
+   ```bash
+   /opt/skillforge/current/deploy/set-server-name.sh skillforge.equest.solutions
+   ```
+3. Check: `curl -s https://skillforge.equest.solutions/health` shows `"status":"ok"` with `mysql`, `redis` and `files` all `up`, and the address opens the sign-in page in a browser.
+
+### 6. Create the first Super Admin
+SkillForge starts empty. This command creates the company record and its first Super Admin, and prints a
+temporary password **once**. Replace the values in angle brackets:
+```bash
+/opt/skillforge/current/deploy/skillforge-setup.sh first-admin --domain <google domain> --email <admin address> --name "<full name>" --company "<company name>"
+```
+- The email must be an address at the Google Workspace domain.
+- Give the temporary password to that person in person or by phone, not by email or chat. It works for 72 hours.
+- They open the site, use **Sign in with a password**, and choose their own password (at least 12 characters).
+- Run the command again with another `--email` and `--name` to add a second Super Admin (`--company` is needed only the first time). Two Super Admins are recommended, so one can help the other.
+
+From then on, admins add people and passwords in the app (**Users & Roles**). The command is also the way back in if
+no admin can sign in ([Recovery](#recovery-no-admin-can-sign-in)).
+
+### 7. Set up Google sign-in
+Can be done on the same day or later; people use passwords until then.
+1. The Google Workspace admin creates an OAuth client of type "Web application" in Google Cloud Console, with this authorised redirect address:
+   `https://skillforge.equest.solutions/api/v1/auth/google/callback`
+2. Put the client ID and secret in `/etc/skillforge/skillforge.env` (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`), then:
+   ```bash
+   systemctl restart skillforge-api
+   ```
+3. Check: the sign-in page shows **Sign in with Google**, and a Super Admin can sign in with it.
+
+### 8. Backups and monitoring
+- Backups: [README, Backups](../README.md#deploy-without-docker) (nightly cron line, database and uploaded files).
+- Monitoring and alerts: [runbook section 3](operations-runbook.md#3-monitoring-and-alerts).
+- Yearly tasks are in [runbook section 8](operations-runbook.md#8-yearly-maintenance). Each December an L&D Admin adds next year's public holidays in the app; remind them.
+
+### 9. Before people start using it
+- Each Super Admin and L&D Admin has a password of their own (step 6, or **Temporary password** on Users & Roles), so someone can sign in on a day Google is down.
+- A restore from backup has been tried once ([runbook section 6](operations-runbook.md#6-backups-and-restore)).
+
+## Routine work
+
+### Install an update
+1. Build the new release file (step 3) and copy it with its `.sha256` file to the server. Check it with `sha256sum -c`.
+2. Outside working hours:
+   ```bash
+   activate-release.sh /root/skillforge-<new version>.tar.gz
+   ```
+   It runs the database changes, switches to the new version, restarts and waits until `/health` answers.
+   If the database changes fail, it stops before switching and the old version keeps running. If the new version does not start, it says so: roll back (below) and send the output of `journalctl -u skillforge-api -n 100` to the developers.
+3. Check `/health` and sign in once.
+
+### Roll back an update
+```bash
+activate-release.sh --rollback
+```
+This returns to the previous version. Database changes are always additive, so the previous version works with them.
+
+### Change the server name
+The name is one setting. To move from `skillforge.equest.solutions` to another name:
+1. Get a certificate for the new name and put it in `/etc/skillforge/certs/` (`fullchain.pem`, `privkey.pem`).
+2. Point the new name at the server in DNS.
+3. If Google sign-in is set up, ask the Google Workspace admin to add `https://<new name>/api/v1/auth/google/callback` to the client's redirect addresses (keep the old one until the move is done).
+4. Apply it:
+   ```bash
+   /opt/skillforge/current/deploy/set-server-name.sh <new name>
+   ```
+   If nginx does not accept the new settings, the script puts the old files back and changes nothing.
+5. Check `https://<new name>/health` and sign in. Everyone signs in again once.
+
+Details: [runbook section 10](operations-runbook.md#10-change-the-server-name).
+
+### Recovery: no admin can sign in
+For example, Google is down and every admin forgot their password or is locked out. From the server console:
+```bash
+/opt/skillforge/current/deploy/skillforge-setup.sh first-admin --domain <google domain> --email <admin address> --new-password
+```
+It prints a new temporary password for that admin and unlocks the account. The change is recorded in the audit log as done from the server console.
+
+### Turn password sign-in off or on
+Set `AUTH_PASSWORD_LOGIN=false` (or `true`) in `/etc/skillforge/skillforge.env`, then `systemctl restart skillforge-api`. Stored passwords are kept. More: [runbook section 11](operations-runbook.md#11-password-sign-in-fallback-to-google).
+
+## Later: move to Docker
+Plan it once the setup without Docker has run well for a while. Uploaded files stay in the same folder.
+
+**Images without a registry.** The server builds the images itself from the source code of the version you run:
+```bash
+cd /opt/skillforge/build/<version> && deploy/docker/build-images.sh <version>
+```
+This needs internet access on the server (it downloads the base images and packages). Without internet access,
+build on another Linux machine with the same CPU type, using `--save`, then copy the file and its `.sha256` file to the server and load it:
+```bash
+sha256sum -c skillforge-images-<version>.tar.gz.sha256
+```
+```bash
+gunzip -c skillforge-images-<version>.tar.gz | docker load
+```
+Then follow [runbook section 9](operations-runbook.md#9-move-a-server-from-without-docker-to-docker).
+The settings stay in `/opt/skillforge/deploy/.env.prod`, outside the build folder, so a new version never overwrites them.
+
+**With Docker afterwards**
+| Task | Command (from `/opt/skillforge`) |
+|---|---|
+| Update | Build the new version's images, set `IMAGE_TAG=<new version>` in `deploy/.env.prod`, then `docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod run --rm migrate` and `... up -d` |
+| Roll back | Set `IMAGE_TAG` back to the previous version, then `... up -d` (old images stay on the server) |
+| Change the server name | Edit `SERVER_NAME` in `deploy/.env.prod`, then `... up -d` (certificate, DNS and Google steps as above) |
+| First Super Admin or recovery | `docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod run --rm migrate node dist/setup/setup-cli.js first-admin ...` with the same options as step 6 |

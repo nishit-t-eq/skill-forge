@@ -2,6 +2,15 @@
 export const ROLE_CODES = ['SUPER_ADMIN', 'LND_ADMIN', 'MANAGER', 'EMPLOYEE', 'AUDITOR'] as const;
 export type RoleCode = (typeof ROLE_CODES)[number];
 
+/** Display names stored on the system roles when a company is created. */
+export const ROLE_NAMES: Record<RoleCode, string> = {
+  SUPER_ADMIN: 'Super Admin',
+  LND_ADMIN: 'L&D Admin',
+  MANAGER: 'Manager',
+  EMPLOYEE: 'Employee',
+  AUDITOR: 'Auditor',
+};
+
 /** Permission strings formatted as `resource:action` (spec Section 8.2). */
 export const PERMISSIONS = [
   'user:read',

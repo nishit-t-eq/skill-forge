@@ -27,7 +27,7 @@ if [[ -n "$outside" ]]; then echo "links that leave the release:" >&2; echo "$ou
 cp -r apps/web/dist "$out/web"
 mkdir -p "$out/deploy"
 cp deploy/nginx/default.conf.template "$out/deploy/nginx.conf.template"
-cp deploy/without-docker/*.service deploy/without-docker/skillforge.env.example deploy/without-docker/activate-release.sh deploy/without-docker/set-server-name.sh deploy/backup.sh "$out/deploy/"
+cp deploy/without-docker/*.service deploy/without-docker/skillforge.env.example deploy/without-docker/activate-release.sh deploy/without-docker/set-server-name.sh deploy/without-docker/skillforge-setup.sh deploy/backup.sh "$out/deploy/"
 echo "$version" > "$out/VERSION"
 
 tar -C release -czf "$out.tar.gz" "skillforge-$version"

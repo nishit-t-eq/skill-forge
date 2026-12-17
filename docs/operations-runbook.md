@@ -49,11 +49,11 @@ Without Docker: follow [README.md, Deploy without Docker](../README.md#deploy-wi
 
 With Docker:
 1. Install Docker Engine with the Compose plugin.
-2. Copy the repository's `deploy/` folder to the server (e.g. `/opt/skillforge/deploy`).
+2. Copy the `deploy/` folder to `/opt/skillforge/deploy` and run the commands below from `/opt/skillforge`. No registry is used (ADR-016): images are built from the source code unpacked in `/opt/skillforge/build/<version>` (step 5).
 3. `cp deploy/.env.prod.example deploy/.env.prod` and fill in every value. Generate secrets with `openssl rand -base64 48`. Keep the file readable by root only (`chmod 600`).
    Create the uploaded files folder: `install -d -o 1000 -g 1000 -m 750 /var/lib/skillforge/files` (owner = `SKILLFORGE_UID`/`SKILLFORGE_GID`).
 4. Put the TLS certificate and key at `TLS_CERT_DIR/fullchain.pem` and `privkey.pem`.
-5. Load or pull the images (`IMAGE_PREFIX`/`IMAGE_TAG`).
+5. Build the images with `deploy/docker/build-images.sh` and set `IMAGE_TAG` to the version it prints. Without internet access on the server, build elsewhere with `--save` and load the file (`gunzip -c <file> | docker load`).
 6. Run migrations, then start:
    ```bash
    docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod run --rm migrate
@@ -62,12 +62,14 @@ With Docker:
    docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod up -d
    ```
 7. Check `https://<host>/health` returns `"status":"ok"` with MySQL, Redis and files `up`.
-8. Create the tenant and first Super Admin (until the admin console phase ships): insert the tenant row with the company's Google domain and the first user with the `SUPER_ADMIN` role. Never run `seed:demo` in production.
+8. Create the company and its first Super Admin with the setup command; it prints a temporary password once (see [the admin guide, step 6](admin-deployment-guide.md#6-create-the-first-super-admin)). Never run `seed:demo` in production.
+   - Without Docker: `sudo /opt/skillforge/current/deploy/skillforge-setup.sh first-admin --domain <google domain> --email <address> --name "<full name>" --company "<company>"`
+   - Docker: `docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod run --rm migrate node dist/setup/setup-cli.js first-admin ...` with the same options.
 
 ## 5. Routine deployment and rollback
 Deploy outside working hours; the API restarts in a few seconds. Migrations are additive only, so the previous code
 still works with the newer schema. Never edit an applied migration (the runner refuses).
-- **With Docker**: set the new `IMAGE_TAG`, run `migrate`, then `up -d`. Roll back by setting the previous `IMAGE_TAG` and running `up -d`.
+- **With Docker**: unpack the new source code in `/opt/skillforge/build/<version>`, build there with `deploy/docker/build-images.sh`, set the new `IMAGE_TAG`, run `migrate`, then `up -d`. Roll back by setting the previous `IMAGE_TAG` and running `up -d`; older images stay on the server. Remove images older than the last three versions with `docker image rm skillforge-api:<old> skillforge-web:<old>`.
 - **Without Docker**: build with `deploy/without-docker/build-release.sh`, copy the archive and its `.sha256` file, check it with
   `sha256sum -c`, then `activate-release.sh <archive>` (runs migrations, switches `/opt/skillforge/current`, restarts, waits for `/health`).
   Roll back with `activate-release.sh --rollback`. Keep the last three releases in `/opt/skillforge/releases/`.
@@ -91,6 +93,7 @@ still works with the newer schema. Never edit an applied migration (the runner r
 | "Too many attempts" on sign-in | Rate limit 20 per minute per IP | Usually a script or shared NAT; wait one minute. Raise `AUTH_RATE_LIMIT_PER_MINUTE` only if the office shares one IP |
 | API does not start after an update (without Docker) | `journalctl -u skillforge-api -n 100` | `activate-release.sh --rollback`, then fix and build a new release |
 | nginx shows 502 Bad Gateway (without Docker) | `systemctl status skillforge-api`; `API_UPSTREAM` port matches `PORT` in the settings file | Restart the API; re-render the nginx file if the port changed |
+| No admin can sign in (all locked out or no password, and Google is down) | Audit log, if anyone can reach it | Issue a new temporary password from the server console: `skillforge-setup.sh first-admin --domain <d> --email <admin> --new-password` (Docker: `run --rm migrate node dist/setup/setup-cli.js ...`) |
 | Google sign-in fails for everyone | API logs `GOOGLE_*` errors | Check client secret, redirect URI, server clock (`timedatectl`). Meanwhile people can sign in with a password (section 11) |
 | "Too many wrong passwords" for one person | Audit log, actions `auth.sign_in_failed` and `auth.account_locked` | Confirm with the person that the tries were theirs, then **Unlock** on Users & Roles; if not theirs, set a new temporary password instead |
 | Outbox count growing | worker logs | Restart worker; if one event keeps failing, the log shows its id |
@@ -107,14 +110,14 @@ working hours. Uploaded files stay where they are; the database moves into the M
 afterwards (sessions in Redis are not moved).
 
 **Before the window**
-1. Install Docker Engine with the Compose plugin. Copy the `deploy/` folder of the release you run to `/opt/skillforge/deploy`.
+1. Install Docker Engine with the Compose plugin. Copy the `deploy/` folder of the release you run to `/opt/skillforge/deploy` (the release archive has it as `deploy/`; take `docker-compose.prod.yml`, `.env.prod.example` and `backup.sh` from the same version's source code).
 2. `cp deploy/.env.prod.example deploy/.env.prod`, `chmod 600` it and fill it in:
    - `JWT_SECRET`, `GOOGLE_*` and the host name: the same values as in `/etc/skillforge/skillforge.env`.
    - `SKILLFORGE_UID` and `SKILLFORGE_GID`: the output of `id -u skillforge` and `id -g skillforge`, so the containers own the existing files.
    - `FILE_STORAGE_HOST_DIR`: the `FILE_STORAGE_DIR` the server uses now (normally `/var/lib/skillforge/files`).
    - `TLS_CERT_DIR=/etc/skillforge/certs` (the same certificate).
    - New `MYSQL_ROOT_PASSWORD`, `MYSQL_PASSWORD` and `REDIS_PASSWORD`.
-3. Load or pull the images for the same version (`IMAGE_TAG`) that runs now.
+3. Build the images for the same version that runs now (`deploy/docker/build-images.sh <version>`, or load them from a file) and set `IMAGE_TAG` to it.
 
 **In the window** (as root, from `/opt/skillforge`)
 1. Stop the old services and take a final dump:

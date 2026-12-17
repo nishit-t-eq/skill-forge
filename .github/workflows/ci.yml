@@ -86,9 +86,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Compose file renders with the example settings
-        run: docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod.example config --quiet
+        run: IMAGE_TAG=ci docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod.example config --quiet
       - name: Shell scripts parse
-        run: for f in deploy/backup.sh deploy/without-docker/*.sh; do bash -n "$f"; done
+        run: for f in deploy/backup.sh deploy/docker/*.sh deploy/without-docker/*.sh; do bash -n "$f"; done
       - name: nginx template is valid
         run: |
           mkdir -p /tmp/ng/certs

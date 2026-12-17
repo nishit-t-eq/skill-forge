@@ -1,6 +1,8 @@
 # SkillForge production stack for company servers (ADR-006).
-# Usage (from the repository root on the server):
-#   cp deploy/.env.prod.example deploy/.env.prod   # then fill in secrets
+# No registry (ADR-016): the app images are built with deploy/docker/build-images.sh on this server,
+# or built elsewhere and loaded with `docker load`. Compose never tries to download them.
+# Usage (from the source folder on the server):
+#   cp deploy/.env.prod.example deploy/.env.prod   # then fill in secrets and IMAGE_TAG
 #   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod run --rm migrate
 #   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod up -d
 name: skillforge
@@ -67,7 +69,8 @@ services:
       REDIS_PASSWORD: ${REDIS_PASSWORD}
 
   migrate:
-    image: ${IMAGE_PREFIX:-skillforge}-api:${IMAGE_TAG:-latest}
+    image: skillforge-api:${IMAGE_TAG:?set IMAGE_TAG in deploy/.env.prod}
+    pull_policy: never
     profiles: ['tools']
     command: ['node', 'dist/db/migrate-cli.js']
     environment: *api-env
@@ -76,7 +79,8 @@ services:
 
   api:
     <<: *files
-    image: ${IMAGE_PREFIX:-skillforge}-api:${IMAGE_TAG:-latest}
+    image: skillforge-api:${IMAGE_TAG:?set IMAGE_TAG in deploy/.env.prod}
+    pull_policy: never
     restart: unless-stopped
     environment: *api-env
     depends_on:
@@ -85,7 +89,8 @@ services:
 
   worker:
     <<: *files
-    image: ${IMAGE_PREFIX:-skillforge}-api:${IMAGE_TAG:-latest}
+    image: skillforge-api:${IMAGE_TAG:?set IMAGE_TAG in deploy/.env.prod}
+    pull_policy: never
     restart: unless-stopped
     command: ['node', 'dist/worker.js']
     environment: *api-env
@@ -94,7 +99,8 @@ services:
       mysql: { condition: service_healthy }
 
   web:
-    image: ${IMAGE_PREFIX:-skillforge}-web:${IMAGE_TAG:-latest}
+    image: skillforge-web:${IMAGE_TAG:?set IMAGE_TAG in deploy/.env.prod}
+    pull_policy: never
     restart: unless-stopped
     ports:
       - '80:80'
