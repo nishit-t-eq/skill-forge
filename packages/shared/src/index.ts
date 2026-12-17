@@ -5,3 +5,4 @@ export * from './api-types';
 export * from './content';
 export * from './effort';
 export * from './tests';
+export * from './test-engine';
