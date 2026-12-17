@@ -61,7 +61,7 @@ describe('question bank', () => {
     await http().post('/api/v1/questions').set(as('lnd')).send(sample({ type: 'TRUE_FALSE', prompt: 'Passwords can be shared with your manager.', options: [{ id: 't', text: 'True', isCorrect: false }, { id: 'f', text: 'False', isCorrect: true }], difficulty: 'MEDIUM', tags: ['passwords'] })).expect(201);
     const byTag = (await http().get('/api/v1/questions?tag=Passwords').set(as('lnd')).expect(200)).body as QuestionItem[];
     expect(byTag.map((q) => q.type)).toEqual(['TRUE_FALSE']);
-    const byText = (await http().get('/api/v1/questions?q=confirm%20your').set(as('lnd')).expect(200)).body as QuestionItem[];
+    const byText = (await http().get('/api/v1/questions?q=password.%20What%20do%20you%20do').set(as('lnd')).expect(200)).body as QuestionItem[];
     expect(byText.map((q) => q.id)).toEqual([created.id]);
     const byDifficulty = (await http().get('/api/v1/questions?difficulty=MEDIUM&type=TRUE_FALSE').set(as('lnd')).expect(200)).body as QuestionItem[];
     expect(byDifficulty).toHaveLength(1);

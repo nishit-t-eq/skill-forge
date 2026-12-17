@@ -43,6 +43,9 @@ Prerequisites: Node 22, pnpm 10, MySQL 8.0+ and Redis 7 running locally.
    ```bash
    cd apps/api && set -a && . ./.env && set +a && pnpm migrate && pnpm seed:demo --reset
    ```
+   The demo data includes a Security Awareness quiz (a three-page handbook PDF and five questions drawn
+   from eight) and a CRM Scenarios practice test (ten questions with hints, no attempt limit). The seed
+   writes the handbook to `FILE_STORAGE_DIR` from `.env`, the same folder the API reads files from.
 4. Run the API and the web app (two terminals):
    ```bash
    pnpm dev:api

@@ -1,9 +1,14 @@
-import { DEFAULT_ROLE_PERMISSIONS, ROLE_CODES, type RoleCode } from '@skillforge/shared';
+import { createHash } from 'node:crypto';
+import { Readable } from 'node:stream';
+import { DEFAULT_ROLE_PERMISSIONS, ROLE_CODES, type ContentItem, type RoleCode, type TestConfig } from '@skillforge/shared';
 import type { DB } from '../db/database';
 import { newId } from '../db/ids';
 import type { ModuleType, ResourceModel } from '../db/types';
 import { snapshotHash, type CourseSnapshot } from '../modules/content/course-snapshot';
+import type { FileStorage } from '../modules/content/storage/file-storage';
+import { loadBank, publishSnapshot } from '../modules/content/test-freeze';
 import { blockTypeFor, planCourseDays } from '../modules/delivery/assignment.service';
+import { CRM_QUESTIONS, SECURITY_HANDBOOK, SECURITY_QUESTIONS, SECURITY_TEST, crmTest, makeDemoPdf, type DemoQuestion } from './demo-tests';
 
 /**
  * Demo data (spec Section 17) with made-up names (user decision 2026-12-16).
@@ -123,7 +128,15 @@ export const DEFAULT_INTEGRITY_RULES = {
   fatal_events: ['DUPLICATE_SESSION'],
 };
 
-export async function seedDemo(db: DB): Promise<{ tenantId: string; users: Record<string, string> }> {
+export interface SeedOptions {
+  /**
+   * Where to store the demo course files. Without it (the test suite) no files are written and the
+   * Security Awareness quiz has its test only.
+   */
+  storage?: FileStorage;
+}
+
+export async function seedDemo(db: DB, opts: SeedOptions = {}): Promise<{ tenantId: string; users: Record<string, string> }> {
   return db.transaction().execute(async (tx) => {
     const tenantId = newId();
     await tx
@@ -207,6 +220,71 @@ export async function seedDemo(db: DB): Promise<{ tenantId: string; users: Recor
       .execute();
 
     const adminId = userIds.admin!;
+    const lndId = userIds.lnd!;
+
+    // Question bank (Content Studio Part 2): written by the L&D admin, oldest first so pools freeze in order.
+    const insertQuestions = async (questions: DemoQuestion[], start: number): Promise<string[]> => {
+      const ids: string[] = [];
+      for (const [i, q] of questions.entries()) {
+        const id = newId();
+        ids.push(id);
+        await tx
+          .insertInto('question_bank_items')
+          .values({
+            id,
+            tenant_id: tenantId,
+            question_type: q.type,
+            prompt: q.prompt,
+            options: JSON.stringify(q.options),
+            explanation: q.explanation,
+            hint: q.hint,
+            points: q.points,
+            difficulty: q.difficulty,
+            tags: JSON.stringify(q.tags),
+            created_by: lndId,
+            updated_by: lndId,
+            created_at: new Date(Date.UTC(2026, 11, 1, 8, 0, start + i)),
+          })
+          .execute();
+      }
+      return ids;
+    };
+    await insertQuestions(SECURITY_QUESTIONS, 0);
+    const crmQuestionIds = await insertQuestions(CRM_QUESTIONS, SECURITY_QUESTIONS.length);
+    const bank = await loadBank(tx, tenantId);
+
+    // The Security Awareness handbook (a PDF) when the seed has somewhere to store files.
+    const securityItems: ContentItem[] = [];
+    if (opts.storage) {
+      const pdf = makeDemoPdf(SECURITY_HANDBOOK);
+      const temp = await opts.storage.receive(Readable.from([pdf]), pdf.length + 1);
+      const key = await opts.storage.commit(temp, tenantId);
+      const assetId = newId();
+      await tx
+        .insertInto('content_assets')
+        .values({
+          id: assetId,
+          tenant_id: tenantId,
+          course_version_id: null,
+          asset_role: 'PDF',
+          original_filename: 'security-awareness-handbook.pdf',
+          storage_key: key,
+          mime_type: 'application/pdf',
+          size_bytes: pdf.length,
+          sha256: createHash('sha256').update(pdf).digest('hex'),
+          duration_seconds: null,
+          page_count: SECURITY_HANDBOOK.length,
+          extracted_text: SECURITY_HANDBOOK.map((page) => page.join('\n')).join('\n\n'),
+          uploaded_by: lndId,
+        })
+        .execute();
+      securityItems.push({ assetId, role: 'PRIMARY', requiredPct: 100 });
+    }
+    const authoredConfig: Record<string, { contentItems: ContentItem[]; test: TestConfig | null }> = {
+      security: { contentItems: securityItems, test: SECURITY_TEST },
+      crm: { contentItems: [], test: crmTest(crmQuestionIds) },
+    };
+
     const courseInfo: Record<string, { id: string; versionId: string; moduleType: ModuleType; title: string }> = {};
     for (const c of COURSES) {
       const id = newId();
@@ -221,9 +299,13 @@ export async function seedDemo(db: DB): Promise<{ tenantId: string; users: Recor
         maxAttempts: c.moduleType === 'PRACTICE_TEST' ? null : 3,
         timeLimitMinutes: c.timeLimit ?? null,
         isProctored: c.proctored ?? false,
-        config: authorable ? { contentItems: [] } : c.config,
+        config: authorable ? (authoredConfig[c.key] ?? { contentItems: [] }) : c.config,
       };
-      const config = JSON.stringify(snapshot.config);
+      // The draft keeps the test settings; the published version holds the frozen questions.
+      const draftConfig = JSON.stringify(snapshot.config);
+      const published = publishSnapshot(snapshot, bank);
+      if (published.problems.length) throw new Error(`Demo course ${c.title}: ${published.problems.map((p) => p.message).join(' ')}`);
+      const config = JSON.stringify(published.snapshot.config);
       await tx.insertInto('courses').values({ id, tenant_id: tenantId, title: c.title, category: c.category, created_by: adminId }).execute();
       await tx
         .insertInto('course_versions')
@@ -239,7 +321,7 @@ export async function seedDemo(db: DB): Promise<{ tenantId: string; users: Recor
           max_attempts: snapshot.maxAttempts,
           is_proctored: snapshot.isProctored,
           integrity_policy_id: c.proctored ? policyId : null,
-          content_hash: snapshotHash(snapshot),
+          content_hash: snapshotHash(published.snapshot),
           change_summary: JSON.stringify([{ field: 'initial', label: 'First published version' }]),
           published_at: new Date('2026-12-01T09:00:00Z'),
           published_by: adminId,
@@ -252,7 +334,7 @@ export async function seedDemo(db: DB): Promise<{ tenantId: string; users: Recor
           course_id: id,
           tenant_id: tenantId,
           module_type: c.moduleType,
-          config,
+          config: draftConfig,
           estimated_hours: c.hours,
           passing_score: c.passing,
           max_attempts: snapshot.maxAttempts,
@@ -261,6 +343,10 @@ export async function seedDemo(db: DB): Promise<{ tenantId: string; users: Recor
           updated_by: adminId,
         })
         .execute();
+      const items = authorable ? (snapshot.config as { contentItems: ContentItem[] }).contentItems : [];
+      for (const item of items) {
+        await tx.insertInto('course_version_assets').values({ course_version_id: versionId, asset_id: item.assetId }).execute();
+      }
       await tx.updateTable('courses').set({ current_version_id: versionId }).where('id', '=', id).execute();
       courseInfo[c.key] = { id, versionId, moduleType: c.moduleType, title: c.title };
     }

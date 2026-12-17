@@ -1,11 +1,12 @@
 import { sql } from 'kysely';
 import { loadConfigForTools } from '../config/tool-config';
 import { createDatabase } from '../db/database';
+import { LocalDiskStorage } from '../modules/content/storage/local-disk.storage';
 import { DEMO_DOMAIN, seedDemo } from './demo-seed';
 
 /** `pnpm seed:demo [--reset]` — loads demo data. `--reset` wipes all data first (not allowed in production). */
 async function main() {
-  const { DATABASE_URL, NODE_ENV } = loadConfigForTools();
+  const { DATABASE_URL, NODE_ENV, FILE_STORAGE_DIR } = loadConfigForTools();
   const reset = process.argv.includes('--reset');
   const db = createDatabase(DATABASE_URL, 2);
   try {
@@ -25,7 +26,7 @@ async function main() {
       console.log(JSON.stringify({ msg: 'demo tenant already present; use --reset to reload', tenantId: existing.id }));
       return;
     }
-    const { tenantId } = await seedDemo(db);
+    const { tenantId } = await seedDemo(db, { storage: new LocalDiskStorage(FILE_STORAGE_DIR) });
     console.log(JSON.stringify({ msg: 'demo data loaded', tenantId, domain: DEMO_DOMAIN }));
   } finally {
     await db.destroy();
