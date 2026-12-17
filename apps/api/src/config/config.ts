@@ -24,6 +24,11 @@ const schema = z.object({
   APP_BASE_URL: z.string().url().optional(),
   COOKIE_SECURE: bool,
   AUTH_DEV_LOGIN: bool,
+  // Password sign-in, the fallback when Google is unavailable (ADR-015). On unless set to false.
+  AUTH_PASSWORD_LOGIN: z
+    .enum(['true', 'false', '1', '0'])
+    .optional()
+    .transform((v) => v !== 'false' && v !== '0'),
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),
   GOOGLE_REDIRECT_URI: z.string().url().optional(),

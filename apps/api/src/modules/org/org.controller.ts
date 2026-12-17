@@ -5,6 +5,7 @@ import { CurrentActor, RequirePermission } from '../../common/decorators';
 import { parse } from '../../common/zod';
 import { DB } from '../../db/database';
 import { WorkPatternService } from '../calendar/work-pattern.service';
+import { passwordStatusOf } from '../iam/password.service';
 import { ScopeService } from '../iam/scope.service';
 import { todayUtc } from '../matrix/matrix.service';
 
@@ -41,6 +42,10 @@ export class OrgController {
         'u.status',
         'm.full_name as managerName',
         'd.name as department',
+        'u.password_hash',
+        'u.password_temporary',
+        'u.password_expires_at',
+        'u.locked_until',
       ])
       .where('u.tenant_id', '=', actor.tenantId)
       .where('u.deleted_at', 'is', null)
@@ -51,7 +56,13 @@ export class OrgController {
     const users = await qb.execute();
     // Working hours in force today, Monday to Friday (ADR-009).
     const weeks = await this.patterns.weeksOn(actor.tenantId, users.map((u) => u.id), todayUtc());
-    return users.map((u) => ({ ...u, workHours: weeks.get(u.id)! }));
+    // Password sign-in state (ADR-015), only for people who can act on it; never the hash.
+    const canManage = actor.permissions.includes('user:manage');
+    return users.map(({ password_hash, password_temporary, password_expires_at, locked_until, ...u }) => ({
+      ...u,
+      workHours: weeks.get(u.id)!,
+      ...(canManage ? { passwordStatus: passwordStatusOf({ password_hash, password_temporary, password_expires_at, locked_until }) } : {}),
+    }));
   }
 
   @RequirePermission('department:read')

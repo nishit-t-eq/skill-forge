@@ -10,6 +10,9 @@ const AUDIENCE = 'skillforge-api';
 /** Viewing cookie for file downloads only (ADR-011): media elements cannot send the Bearer header. */
 const FILE_AUDIENCE = 'skillforge-files';
 export const FILE_SESSION_TTL_SECONDS = 60 * 60;
+/** Choosing a password after signing in with a temporary one (ADR-015); never opens a session. */
+const PASSWORD_CHANGE_AUDIENCE = 'skillforge-password-change';
+const PASSWORD_CHANGE_TTL_SECONDS = 10 * 60;
 
 /** Short-lived HS256 access tokens carrying tenant, roles and permissions (ADR-003, spec 8.3). */
 @Injectable()
@@ -35,6 +38,28 @@ export class TokenService {
 
   async verifyFileSession(token: string): Promise<Actor> {
     return this.verifyFor(token, FILE_AUDIENCE);
+  }
+
+  /** `fingerprint` ties the token to the current password hash, so it stops working once the password changes. */
+  async signPasswordChange(userId: string, tenantId: string, fingerprint: string): Promise<string> {
+    return new SignJWT({ tid: tenantId, fp: fingerprint })
+      .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
+      .setSubject(userId)
+      .setIssuer(ISSUER)
+      .setAudience(PASSWORD_CHANGE_AUDIENCE)
+      .setIssuedAt()
+      .setExpirationTime(`${PASSWORD_CHANGE_TTL_SECONDS}s`)
+      .sign(this.key);
+  }
+
+  async verifyPasswordChange(token: string): Promise<{ userId: string; tenantId: string; fingerprint: string }> {
+    try {
+      const { payload } = await jwtVerify(token, this.key, { issuer: ISSUER, audience: PASSWORD_CHANGE_AUDIENCE, algorithms: ['HS256'] });
+      if (typeof payload.sub !== 'string' || typeof payload.tid !== 'string' || typeof payload.fp !== 'string') throw new Error('malformed');
+      return { userId: payload.sub, tenantId: payload.tid, fingerprint: payload.fp };
+    } catch {
+      throw AppError.unauthorized('This step has expired. Sign in with the temporary password again.', 'CHANGE_TOKEN_INVALID');
+    }
   }
 
   private async signFor(actor: Actor, audience: string, ttlSeconds: number): Promise<string> {

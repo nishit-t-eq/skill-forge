@@ -42,6 +42,12 @@ export interface UsersTable {
   id: string;
   tenant_id: string;
   google_sub: string | null;
+  password_hash: ColumnType<string | null, string | null | undefined, string | null>;
+  password_temporary: ColumnType<number, number | undefined, number>;
+  password_expires_at: NullableDt;
+  password_changed_at: NullableDt;
+  failed_sign_ins: ColumnType<number, number | undefined, number>;
+  locked_until: NullableDt;
   email: string;
   employee_code: string | null;
   full_name: string;

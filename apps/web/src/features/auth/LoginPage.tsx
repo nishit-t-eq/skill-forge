@@ -6,9 +6,10 @@ import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { BrandMark } from '@/app/shell/IconRail';
 import { ThemeToggle } from '@/app/shell/ThemeToggle';
-import { ApiError } from '@/lib/apiClient';
+import { ApiError, type SessionResponse } from '@/lib/apiClient';
 import { useAuthStore } from '@/lib/authStore';
 import { authErrorMessage, DEMO_ACCOUNTS, devLogin, fetchAuthConfig, GOOGLE_SIGN_IN_URL } from './authApi';
+import { PasswordSignIn } from './PasswordSignIn';
 
 function GoogleGlyph() {
   return (
@@ -32,13 +33,11 @@ export function LoginPage() {
 
   const config = useQuery({ queryKey: ['auth-config'], queryFn: fetchAuthConfig, retry: 1 });
 
-  const login = useMutation({
-    mutationFn: devLogin,
-    onSuccess: (session) => {
-      setSession(session.accessToken, session.user);
-      navigate('/', { replace: true });
-    },
-  });
+  const startSession = (session: SessionResponse) => {
+    setSession(session.accessToken, session.user);
+    navigate('/', { replace: true });
+  };
+  const login = useMutation({ mutationFn: devLogin, onSuccess: startSession });
 
   if (status === 'authenticated') return <Navigate to="/" replace />;
 
@@ -100,12 +99,24 @@ export function LoginPage() {
           </a>
         )}
 
-        {config.data && !config.data.googleEnabled && !config.data.devLoginEnabled && (
+        {config.data?.passwordLoginEnabled && (
+          <section aria-labelledby="password-heading" className={config.data.googleEnabled ? 'mt-6 border-t border-border-subtle pt-6' : ''}>
+            <h2 id="password-heading" className="mb-3 text-sm font-semibold uppercase tracking-wide text-fg-secondary">
+              {config.data.googleEnabled ? 'Or sign in with a password' : 'Sign in with a password'}
+            </h2>
+            <PasswordSignIn onSession={startSession} />
+          </section>
+        )}
+
+        {config.data && !config.data.googleEnabled && !config.data.devLoginEnabled && !config.data.passwordLoginEnabled && (
           <p className="text-sm text-fg-secondary">No sign-in method is configured. Contact your administrator.</p>
         )}
 
         {config.data?.devLoginEnabled && (
-          <section aria-labelledby="dev-login-heading" className={config.data.googleEnabled ? 'mt-6 border-t border-border-subtle pt-6' : ''}>
+          <section
+            aria-labelledby="dev-login-heading"
+            className={config.data.googleEnabled || config.data.passwordLoginEnabled ? 'mt-6 border-t border-border-subtle pt-6' : ''}
+          >
             <h2 id="dev-login-heading" className="text-sm font-semibold uppercase tracking-wide text-fg-secondary">
               Development login
             </h2>

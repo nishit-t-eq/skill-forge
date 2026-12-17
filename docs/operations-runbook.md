@@ -91,7 +91,8 @@ still works with the newer schema. Never edit an applied migration (the runner r
 | "Too many attempts" on sign-in | Rate limit 20 per minute per IP | Usually a script or shared NAT; wait one minute. Raise `AUTH_RATE_LIMIT_PER_MINUTE` only if the office shares one IP |
 | API does not start after an update (without Docker) | `journalctl -u skillforge-api -n 100` | `activate-release.sh --rollback`, then fix and build a new release |
 | nginx shows 502 Bad Gateway (without Docker) | `systemctl status skillforge-api`; `API_UPSTREAM` port matches `PORT` in the settings file | Restart the API; re-render the nginx file if the port changed |
-| Google sign-in fails for everyone | API logs `GOOGLE_*` errors | Check client secret, redirect URI, server clock (`timedatectl`) |
+| Google sign-in fails for everyone | API logs `GOOGLE_*` errors | Check client secret, redirect URI, server clock (`timedatectl`). Meanwhile people can sign in with a password (section 11) |
+| "Too many wrong passwords" for one person | Audit log, actions `auth.sign_in_failed` and `auth.account_locked` | Confirm with the person that the tries were theirs, then **Unlock** on Users & Roles; if not theirs, set a new temporary password instead |
 | Outbox count growing | worker logs | Restart worker; if one event keeps failing, the log shows its id |
 
 ## 8. Yearly maintenance
@@ -165,3 +166,19 @@ The host name is one setting, `SERVER_NAME`. The app address, the Google redirec
 5. Check `https://<new name>/health` and sign in once.
 
 Everyone is signed out once, because sign-in cookies belong to the old name. Bookmarks to the old name stop working unless DNS for it is kept and nginx gets a redirect for it.
+
+## 11. Password sign-in (fallback to Google)
+Password sign-in (ADR-015) keeps SkillForge usable on a day Google sign-in is down. It is on unless `AUTH_PASSWORD_LOGIN=false`.
+
+**Give someone a password, or reset a forgotten one**
+1. A Super Admin or L&D Admin opens **Users & Roles**, finds the person and chooses **Temporary password**, then **Create temporary password**.
+2. The password is shown once. Give it to the person in person or by phone, not by email or chat.
+3. It works for 72 hours. At sign-in they must choose their own (at least 12 characters). Their old password, if any, stops working and they are signed out everywhere.
+
+Only a Super Admin can set one for another Super Admin, and nobody can set one for themselves (use **Change password** in the header).
+
+**Locked account**: five wrong passwords in a row lock it for 15 minutes. Check the audit log first; then **Unlock**, or issue a new temporary password if the tries were not the person's own.
+
+**Before Google is unavailable**: give the Super Admins and L&D Admins their own passwords ahead of time, so at least one admin can sign in and issue passwords to everyone else.
+
+**Turn it off**: set `AUTH_PASSWORD_LOGIN=false` and restart the API (Docker: `docker compose up -d`; without Docker: `systemctl restart skillforge-api`). Stored passwords are kept, so turning it back on needs no new passwords.

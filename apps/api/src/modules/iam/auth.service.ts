@@ -167,7 +167,7 @@ export class AuthService {
     return this.db.selectFrom('users').selectAll().where('id', '=', id).executeTakeFirstOrThrow();
   }
 
-  private async findByEmail(email: string): Promise<User | undefined> {
+  async findByEmail(email: string): Promise<User | undefined> {
     const domain = email.split('@')[1];
     if (!domain) return undefined;
     return this.db
@@ -180,13 +180,13 @@ export class AuthService {
       .executeTakeFirst();
   }
 
-  private assertActive(user: User) {
+  assertActive(user: User) {
     if (user.status !== 'ACTIVE') {
       throw new LoginError('account_inactive', 'This account is not active. Contact your administrator.');
     }
   }
 
-  private async recordLogin(user: User, action: string, meta: RequestMeta) {
+  async recordLogin(user: User, action: string, meta: RequestMeta) {
     await this.uow.run({ tenantId: user.tenant_id, userId: user.id, email: user.email }, meta, async (ctx) => {
       await ctx.tx.updateTable('users').set({ last_login_at: new Date() }).where('id', '=', user.id).execute();
       await ctx.audit({ action, resourceType: 'user', resourceId: user.id });

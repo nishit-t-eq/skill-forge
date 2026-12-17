@@ -1,5 +1,5 @@
 import { Body, Controller, Get, HttpCode, Inject, Post, Query, Req, Res } from '@nestjs/common';
-import { devLoginSchema, type SessionUser } from '@skillforge/shared';
+import { changePasswordSchema, devLoginSchema, firstPasswordSchema, passwordSignInSchema, type SessionUser } from '@skillforge/shared';
 import type { CookieOptions, Request, Response } from 'express';
 import type { Actor, RequestMeta } from '../../common/actor';
 import { markNothingToAudit, NoAuditNeeded } from '../../common/audit-context';
@@ -17,6 +17,7 @@ import { parse } from '../../common/zod';
 import { CONFIG, type AppConfig } from '../../config/config';
 import { AuthService, LoginError } from './auth.service';
 import { GoogleOidcService } from './google-oidc.service';
+import { PasswordService } from './password.service';
 import { RefreshStore } from './refresh-store';
 import { TokenService } from './token.service';
 
@@ -33,12 +34,60 @@ export class AuthController {
     private readonly tokens: TokenService,
     private readonly refresh: RefreshStore,
     private readonly google: GoogleOidcService,
+    private readonly passwords: PasswordService,
   ) {}
 
   @Public()
   @Get('config')
   authConfig() {
-    return { devLoginEnabled: this.config.AUTH_DEV_LOGIN, googleEnabled: this.google.enabled };
+    return {
+      devLoginEnabled: this.config.AUTH_DEV_LOGIN,
+      googleEnabled: this.google.enabled,
+      passwordLoginEnabled: this.config.AUTH_PASSWORD_LOGIN,
+    };
+  }
+
+  /** Password sign-in, the fallback to Google (ADR-015). A temporary password returns a change step, not a session. */
+  @Public()
+  @RateLimited('auth')
+  @Post('password-login')
+  @HttpCode(200)
+  async passwordLogin(@Body() body: unknown, @ReqMeta() meta: RequestMeta, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    if (!this.config.AUTH_PASSWORD_LOGIN) throw AppError.notFound('Route');
+    this.assertSameOrigin(req);
+    const { email, password } = parse(passwordSignInSchema, body);
+    const result = await this.passwords.signIn(email, password, meta);
+    if (result.kind === 'change') return { passwordChangeRequired: true, changeToken: result.changeToken, email: result.user.email };
+    return this.startSession(result.user, res);
+  }
+
+  @Public()
+  @RateLimited('auth')
+  @Post('password/first')
+  @HttpCode(200)
+  async firstPassword(@Body() body: unknown, @ReqMeta() meta: RequestMeta, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    if (!this.config.AUTH_PASSWORD_LOGIN) throw AppError.notFound('Route');
+    this.assertSameOrigin(req);
+    const { changeToken, newPassword } = parse(firstPasswordSchema, body);
+    const user = await this.passwords.chooseFirstPassword(changeToken, newPassword, meta);
+    return this.startSession(user, res);
+  }
+
+  /** Changes one's own password; other sessions end and this browser gets a fresh one. */
+  @Authenticated()
+  @RateLimited('auth')
+  @Post('password')
+  @HttpCode(200)
+  async changePassword(
+    @CurrentActor() actor: Actor,
+    @Body() body: unknown,
+    @ReqMeta() meta: RequestMeta,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    if (!this.config.AUTH_PASSWORD_LOGIN) throw AppError.notFound('Route');
+    const { currentPassword, newPassword } = parse(changePasswordSchema, body);
+    const user = await this.passwords.changeOwn(actor, currentPassword, newPassword, meta);
+    return this.startSession(user, res);
   }
 
   @Public()

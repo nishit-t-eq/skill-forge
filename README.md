@@ -63,6 +63,7 @@ API integration tests use the `skillforge_test` database and Redis database 1 (o
 
 ## Sign-in
 - **Google** (production): set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `GOOGLE_HOSTED_DOMAIN`, and register `https://<SERVER_NAME>/api/v1/auth/google/callback` as a redirect address in the Google client. The redirect address is worked out from `SERVER_NAME`; set `GOOGLE_REDIRECT_URI` only to override it. Only accounts from the tenant's primary domain can sign in.
+- **Password** (fallback, ADR-015): on by default (`AUTH_PASSWORD_LOGIN=true`), so sign-in still works on a day Google is unavailable. Anyone can use it once an admin (Super Admin or L&D Admin) sets a temporary password for them on **Users & Roles**; it is shown once, works for 72 hours, and must be replaced at the first sign-in. Passwords need at least 12 characters. Five wrong passwords in a row lock the account for 15 minutes; an admin can unlock it sooner. Everyone can change their own password from the header. Every step is in the audit log; passwords never are. Set `AUTH_PASSWORD_LOGIN=false` to allow Google only.
 - **Development login**: `AUTH_DEV_LOGIN=true`, accepted only when `NODE_ENV` is explicitly `development` or `test`. `NODE_ENV` defaults to `production`, so a missing setting fails closed.
 
 ## Deployment

@@ -1,14 +1,31 @@
+import type { PasswordChangeRequired } from '@skillforge/shared';
 import { api, type SessionResponse } from '@/lib/apiClient';
 
 export interface AuthConfig {
   devLoginEnabled: boolean;
   googleEnabled: boolean;
+  /** Email and password sign-in, the fallback when Google is unavailable (ADR-015). */
+  passwordLoginEnabled?: boolean;
 }
 
 export const fetchAuthConfig = (): Promise<AuthConfig> => api.get<AuthConfig>('/auth/config');
 
 export const devLogin = (email: string): Promise<SessionResponse> =>
   api.post<SessionResponse>('/auth/dev-login', { email }, { noRetry: true });
+
+/** A session, or a change step when the password was a temporary one. */
+export type PasswordSignInResult = SessionResponse | PasswordChangeRequired;
+
+export const isChangeStep = (r: PasswordSignInResult): r is PasswordChangeRequired => 'passwordChangeRequired' in r;
+
+export const passwordLogin = (email: string, password: string): Promise<PasswordSignInResult> =>
+  api.post<PasswordSignInResult>('/auth/password-login', { email, password }, { noRetry: true });
+
+export const chooseFirstPassword = (changeToken: string, newPassword: string): Promise<SessionResponse> =>
+  api.post<SessionResponse>('/auth/password/first', { changeToken, newPassword }, { noRetry: true });
+
+export const changeOwnPassword = (currentPassword: string, newPassword: string): Promise<SessionResponse> =>
+  api.post<SessionResponse>('/auth/password', { currentPassword, newPassword });
 
 export const GOOGLE_SIGN_IN_URL = '/api/v1/auth/google';
 

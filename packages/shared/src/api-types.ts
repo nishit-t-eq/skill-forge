@@ -1,4 +1,5 @@
 import type { BlockKind, MatrixSummary } from './matrix';
+import type { PasswordStatus } from './passwords';
 import type { RoleCode } from './permissions';
 
 export interface SessionUser {
@@ -55,6 +56,8 @@ export interface UserListItem {
   department: string | null;
   /** Working hours in force today, Monday to Friday. */
   workHours: number[];
+  /** Password sign-in state (ADR-015); only sent to people who manage users. */
+  passwordStatus?: PasswordStatus;
 }
 
 export interface WorkPattern {

@@ -6,3 +6,4 @@ export * from './content';
 export * from './effort';
 export * from './tests';
 export * from './test-engine';
+export * from './passwords';

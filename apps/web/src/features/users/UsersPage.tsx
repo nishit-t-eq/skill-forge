@@ -8,6 +8,7 @@ import { Pill } from '@/components/ui/Pill';
 import { StateMessage } from '@/components/ui/StateMessage';
 import { api } from '@/lib/apiClient';
 import { humanize } from '@/lib/formatters';
+import { PasswordActions, PasswordStatusCell } from './PasswordActions';
 import { WorkHoursDrawer } from './WorkHoursDrawer';
 
 const fetchUsers = (q: string, signal?: AbortSignal) => api.get<UserListItem[]>('/users', { q: q.trim(), limit: '500' }, signal);
@@ -49,7 +50,7 @@ export function UsersPage() {
         <StateMessage icon={Users} title="No one matches" body="Try another name or email." />
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[860px] border-collapse">
+          <table className="w-full min-w-[1040px] border-collapse">
             <caption className="sr-only">People and their working hours</caption>
             <thead className="bg-surface-subtle">
               <tr>
@@ -58,6 +59,7 @@ export function UsersPage() {
                 <th scope="col" className={headCell}>Manager</th>
                 <th scope="col" className={headCell}>Model</th>
                 <th scope="col" className={headCell}>Working hours</th>
+                <th scope="col" className={headCell}>Password sign-in</th>
                 <th scope="col" className={headCell}><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
@@ -80,10 +82,16 @@ export function UsersPage() {
                       </Pill>
                     )}
                   </td>
-                  <td className="px-3 py-3 text-right">
-                    <Button size="sm" onClick={() => setEditing(u)} aria-label={`Edit working hours for ${u.fullName}`}>
-                      Edit hours
-                    </Button>
+                  <td className="px-3 py-3 text-sm">
+                    <PasswordStatusCell status={u.passwordStatus} />
+                  </td>
+                  <td className="px-3 py-3">
+                    <div className="flex flex-wrap justify-end gap-2">
+                      <PasswordActions user={u} />
+                      <Button size="sm" onClick={() => setEditing(u)} aria-label={`Edit working hours for ${u.fullName}`}>
+                        Edit hours
+                      </Button>
+                    </div>
                   </td>
                 </tr>
               ))}
