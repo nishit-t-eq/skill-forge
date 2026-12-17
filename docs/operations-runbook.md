@@ -152,3 +152,16 @@ Do not add `-v` to `down`: it deletes the Docker MySQL data.
 - Stop the old services from starting again: `systemctl disable --now skillforge-api skillforge-worker nginx mysql redis-server`.
 - Change the backup cron line to the Docker form (`15 1 * * *  /opt/skillforge/deploy/backup.sh`); it copies the same files folder.
 - Keep `/var/lib/mysql` and `/root/skillforge-move.sql` for 30 days, then remove them and the MySQL and Redis packages.
+
+## 10. Change the server name
+The host name is one setting, `SERVER_NAME`. The app address, the Google redirect address and the nginx site follow from it.
+
+1. Get a certificate that covers the new name and put it in the certificate folder (`fullchain.pem`, `privkey.pem`).
+2. Point the new name at the server in DNS.
+3. If Google sign-in is on, add `https://<new name>/api/v1/auth/google/callback` to the redirect addresses of the Google client. Keep the old one until the move is done.
+4. Apply the name:
+   - Without Docker: `sudo /opt/skillforge/current/deploy/set-server-name.sh <new name>`. If nginx refuses the new site, the script puts the previous files back and changes nothing. Backups are kept next to the files with a time stamp.
+   - Docker: change `SERVER_NAME` in `deploy/.env.prod`, then `docker compose --env-file deploy/.env.prod -f deploy/docker-compose.prod.yml up -d`.
+5. Check `https://<new name>/health` and sign in once.
+
+Everyone is signed out once, because sign-in cookies belong to the old name. Bookmarks to the old name stop working unless DNS for it is kept and nginx gets a redirect for it.

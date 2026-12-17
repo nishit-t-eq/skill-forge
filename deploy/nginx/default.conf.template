@@ -1,5 +1,5 @@
 # One template for both deployments; only these four variables are substituted:
-#   ${SERVER_NAME}    public host name, for example skillforge.yourcompany.internal
+#   ${SERVER_NAME}    public host name, for example skillforge.yourcompany.com
 #   ${API_UPSTREAM}   where the API listens: api:3000 (Docker) or 127.0.0.1:3000 (without Docker)
 #   ${WEB_ROOT}       built web app: /usr/share/nginx/html (Docker) or /opt/skillforge/current/web (without Docker)
 #   ${TLS_CERT_PATH}  folder with fullchain.pem and privkey.pem

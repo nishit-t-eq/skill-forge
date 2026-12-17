@@ -62,7 +62,7 @@ pnpm lint && pnpm typecheck && pnpm test
 API integration tests use the `skillforge_test` database and Redis database 1 (override with `TEST_DATABASE_URL` / `TEST_REDIS_URL`). They drop and recreate all tables in the test database.
 
 ## Sign-in
-- **Google** (production): set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` (`https://<host>/api/v1/auth/google/callback`) and `GOOGLE_HOSTED_DOMAIN`. Only accounts from the tenant's primary domain can sign in.
+- **Google** (production): set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `GOOGLE_HOSTED_DOMAIN`, and register `https://<SERVER_NAME>/api/v1/auth/google/callback` as a redirect address in the Google client. The redirect address is worked out from `SERVER_NAME`; set `GOOGLE_REDIRECT_URI` only to override it. Only accounts from the tenant's primary domain can sign in.
 - **Development login**: `AUTH_DEV_LOGIN=true`, accepted only when `NODE_ENV` is explicitly `development` or `test`. `NODE_ENV` defaults to `production`, so a missing setting fails closed.
 
 ## Deployment
@@ -129,7 +129,7 @@ In `/etc/redis/redis.conf` set `requirepass <openssl rand -hex 32>` and keep `bi
 cp skillforge.env.example /etc/skillforge/skillforge.env   # from deploy/without-docker/ or the release's deploy/ folder
 chown root:skillforge /etc/skillforge/skillforge.env && chmod 640 /etc/skillforge/skillforge.env
 ```
-Fill in `APP_BASE_URL`, `DATABASE_URL` (keep `?allowPublicKeyRetrieval=true` for MySQL on the same server; use `?ssl=true` for MySQL on another host), `REDIS_URL` (`redis://:<password>@127.0.0.1:6379`), `JWT_SECRET` and the `GOOGLE_*` values.
+Fill in `SERVER_NAME`, `DATABASE_URL` (keep `?allowPublicKeyRetrieval=true` for MySQL on the same server; use `?ssl=true` for MySQL on another host), `REDIS_URL` (`redis://:<password>@127.0.0.1:6379`), `JWT_SECRET` and the `GOOGLE_*` values.
 Keep `FILE_STORAGE_DIR=/var/lib/skillforge/files`; if you choose another folder (for example on a larger disk), change
 `ReadWritePaths` in both systemd units to match, or uploads fail (the services may write only there).
 Keep `NODE_ENV=production` and `HOST=127.0.0.1`: only nginx is reachable from the network.
@@ -158,17 +158,15 @@ points `/opt/skillforge/current` at the new release (keeping the old one as `/op
 restarts both services and waits until `/health` answers.
 
 **8. Configure nginx**
-Put the certificate and key at `/etc/skillforge/certs/fullchain.pem` and `privkey.pem` (`chmod 640`, group `root`), then render the template:
+Put the certificate and key at `/etc/skillforge/certs/fullchain.pem` and `privkey.pem` (`chmod 640`, group `root`), then remove the default site:
 ```bash
-SERVER_NAME=skillforge.yourcompany.internal API_UPSTREAM=127.0.0.1:3000 \
-WEB_ROOT=/opt/skillforge/current/web TLS_CERT_PATH=/etc/skillforge/certs \
-envsubst '${SERVER_NAME} ${API_UPSTREAM} ${WEB_ROOT} ${TLS_CERT_PATH}' \
-  < /opt/skillforge/current/deploy/nginx.conf.template > /etc/nginx/conf.d/skillforge.conf
 rm -f /etc/nginx/sites-enabled/default
-nginx -t && systemctl reload nginx
 ```
-Always pass the variable list to `envsubst`: without it, nginx's own variables such as `$host` are erased.
-Use the same port in `API_UPSTREAM` as `PORT` in the settings file.
+Set the server name. The script writes `SERVER_NAME` to the settings file, renders the nginx site, checks it, reloads nginx and restarts SkillForge:
+```bash
+sudo /opt/skillforge/current/deploy/set-server-name.sh skillforge.yourcompany.com
+```
+Run the same command again whenever the name changes (runbook: "Change the server name").
 
 **9. Check it**
 - `curl -s https://<host>/health` returns `"status":"ok"` with MySQL, Redis and files `up`.

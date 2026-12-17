@@ -15,7 +15,13 @@ const schema = z.object({
   JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters'),
   ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().min(60).max(3600).default(900),
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(14),
-  APP_BASE_URL: z.string().url().default('http://localhost:5173'),
+  // The server's host name, e.g. skillforge.yourcompany.com. When set, the app's address and the Google
+  // redirect address are worked out from it, so changing the host name means changing this one value.
+  SERVER_NAME: z
+    .string()
+    .regex(/^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/i, 'SERVER_NAME must be a host name such as skillforge.yourcompany.com')
+    .optional(),
+  APP_BASE_URL: z.string().url().optional(),
   COOKIE_SECURE: bool,
   AUTH_DEV_LOGIN: bool,
   GOOGLE_CLIENT_ID: z.string().optional(),
@@ -31,7 +37,8 @@ const schema = z.object({
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
 });
 
-export type AppConfig = z.infer<typeof schema> & {
+export type AppConfig = Omit<z.infer<typeof schema>, 'APP_BASE_URL'> & {
+  APP_BASE_URL: string;
   googleEnabled: boolean;
   cookieSecure: boolean;
 };
@@ -52,9 +59,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   if (c.AUTH_DEV_LOGIN && c.NODE_ENV === 'production') {
     throw new Error('AUTH_DEV_LOGIN is only allowed when NODE_ENV is explicitly development or test');
   }
-  const googleEnabled = Boolean(c.GOOGLE_CLIENT_ID && c.GOOGLE_CLIENT_SECRET && c.GOOGLE_REDIRECT_URI);
+  // An explicit APP_BASE_URL or GOOGLE_REDIRECT_URI still wins, for setups that need a different address.
+  const appBaseUrl = (c.APP_BASE_URL ?? (c.SERVER_NAME ? `https://${c.SERVER_NAME}` : 'http://localhost:5173')).replace(/\/+$/, '');
+  const googleRedirectUri = c.GOOGLE_REDIRECT_URI ?? `${appBaseUrl}/api/v1/auth/google/callback`;
+  const googleEnabled = Boolean(c.GOOGLE_CLIENT_ID && c.GOOGLE_CLIENT_SECRET);
   // Secure cookies unless the app itself is served over plain http (local development).
-  const cookieSecure =
-    cleaned.COOKIE_SECURE === undefined ? !c.APP_BASE_URL.startsWith('http://') : c.COOKIE_SECURE;
-  return { ...c, googleEnabled, cookieSecure };
+  const cookieSecure = cleaned.COOKIE_SECURE === undefined ? !appBaseUrl.startsWith('http://') : c.COOKIE_SECURE;
+  return { ...c, APP_BASE_URL: appBaseUrl, GOOGLE_REDIRECT_URI: googleRedirectUri, googleEnabled, cookieSecure };
 }
