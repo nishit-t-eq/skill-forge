@@ -40,6 +40,7 @@ export const NAV_ITEMS: NavItem[] = [
     subtitle: 'Your assigned bundles, due dates and progress',
     icon: GraduationCap,
     permission: 'learning:self',
+    nested: true,
   },
   {
     key: 'bundles',

@@ -6,7 +6,7 @@ import { AuthCallbackPage } from '@/features/auth/AuthCallbackPage';
 import { HomeRedirect, NoAccess, RequireAuth, RequirePermission, SessionBootstrap } from '@/features/auth/guards';
 import { LoginPage } from '@/features/auth/LoginPage';
 import { HolidaysPage } from '@/features/holidays/HolidaysPage';
-import { MyLearningPage } from '@/features/my-learning/MyLearningPage';
+import { MyLearningRoutes } from '@/features/my-learning/MyLearningRoutes';
 import { UsersPage } from '@/features/users/UsersPage';
 import { ComingSoonPage } from '@/features/placeholder/ComingSoonPage';
 import { WeeklyMatrixPage } from '@/features/weekly-matrix/WeeklyMatrixPage';
@@ -15,7 +15,7 @@ import { AppShell } from './shell/AppShell';
 
 const BUILT: Record<string, JSX.Element> = {
   matrix: <WeeklyMatrixPage />,
-  'my-learning': <MyLearningPage />,
+  'my-learning': <MyLearningRoutes />,
   holidays: <HolidaysPage />,
   users: <UsersPage />,
   audit: <AuditLogPage />,

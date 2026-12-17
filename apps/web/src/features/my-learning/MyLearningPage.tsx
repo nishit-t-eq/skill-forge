@@ -1,13 +1,14 @@
 import type { MyAssignment } from '@skillforge/shared';
 import { useQuery } from '@tanstack/react-query';
 import { BellRing, CalendarClock, CircleCheck, GraduationCap, Play, TriangleAlert } from 'lucide-react';
-import { useId } from 'react';
+import { Link } from 'react-router-dom';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Pill, type PillTone } from '@/components/ui/Pill';
 import { StateMessage } from '@/components/ui/StateMessage';
 import { ModuleTypeIcon } from '@/components/ModuleTypeIcon';
 import { api } from '@/lib/apiClient';
+import { learningKeys } from './learningApi';
 import { daysBetween, formatLongDate, humanize, todayIso } from '@/lib/formatters';
 import { ProgressRing } from './ProgressRing';
 
@@ -54,9 +55,9 @@ function DueSoonBanner({ dueSoon, total }: { dueSoon: number; total: number }) {
 }
 
 function AssignmentCard({ assignment, today }: { assignment: MyAssignment; today: string }) {
-  const tooltipId = useId();
   const due = assignment.dueDate?.slice(0, 10) ?? null;
   const overdue = !!due && due < today && !isDone(assignment.status);
+  const next = assignment.courses.find((c) => !isDone(c.status) && c.status.toUpperCase() !== 'FAILED');
   return (
     <Card className="flex flex-col p-5">
       <div className="flex items-start gap-4">
@@ -78,7 +79,9 @@ function AssignmentCard({ assignment, today }: { assignment: MyAssignment; today
         {assignment.courses.map((c) => (
           <li key={c.courseId} className="flex items-center gap-3 px-3 py-2">
             <ModuleTypeIcon moduleType={c.moduleType} />
-            <span className="min-w-0 flex-1 truncate text-sm text-fg">{c.title}</span>
+            <Link to={c.enrollmentId} className="min-w-0 flex-1 truncate text-sm text-fg hover:text-brand hover:underline">
+              {c.title}
+            </Link>
             <span className="text-xs text-fg-secondary">{Math.round(c.progressPct)}%</span>
             <Pill tone={statusTone(c.status)}>{humanize(c.status)}</Pill>
           </li>
@@ -86,30 +89,21 @@ function AssignmentCard({ assignment, today }: { assignment: MyAssignment; today
         {assignment.courses.length === 0 && <li className="px-3 py-2 text-sm text-fg-muted">No courses in this bundle yet.</li>}
       </ul>
 
-      <div className="group relative mt-4 self-start">
-        <Button
-          variant="primary"
-          aria-disabled="true"
-          aria-describedby={tooltipId}
-          onClick={(e) => e.preventDefault()}
+      {next && (
+        <Link
+          to={next.enrollmentId}
+          className="mt-4 inline-flex h-9 items-center gap-2 self-start rounded-md border border-transparent bg-brand px-4 text-base font-medium text-brand-on hover:bg-brand-hover"
         >
-          <Play size={14} aria-hidden="true" /> Resume
-        </Button>
-        <span
-          id={tooltipId}
-          role="tooltip"
-          className="pointer-events-none absolute bottom-full left-0 mb-2 whitespace-nowrap rounded-sm bg-slate-900 px-2 py-1 text-xs text-white opacity-0 shadow-popover transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
-        >
-          Player arrives in a later phase
-        </span>
-      </div>
+          <Play size={14} aria-hidden="true" /> {next.status.toUpperCase() === 'NOT_STARTED' ? 'Start' : 'Continue'}: {next.title}
+        </Link>
+      )}
     </Card>
   );
 }
 
 export function MyLearningPage() {
   const today = todayIso();
-  const query = useQuery({ queryKey: ['my-assignments'], queryFn: ({ signal }) => fetchMyAssignments(signal) });
+  const query = useQuery({ queryKey: learningKeys.assignments, queryFn: ({ signal }) => fetchMyAssignments(signal) });
 
   if (query.isPending) {
     return (
