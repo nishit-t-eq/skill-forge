@@ -15,6 +15,7 @@ import { toUowActor, UnitOfWork } from '../../common/unit-of-work';
 import { DB } from '../../db/database';
 import { newId } from '../../db/ids';
 import type { AssetRole } from '../../db/types';
+import { loadRolesAndPermissions } from '../iam/role-permissions';
 import type { IncomingFile } from './multipart';
 import { isDocx, isUtf8Prefix, mp4DurationSeconds, pdfPageCount, sniffKind } from './storage/file-sniff';
 import { FILE_STORAGE, type FileStorage, FileTooLargeError, type TempFile } from './storage/file-storage';
@@ -69,6 +70,7 @@ export class AssetService {
         await this.rejectAudit(actor, meta, name, 'too_large');
         throw new AppError(413, 'FILE_TOO_LARGE', 'Files can be up to 250 MB.');
       }
+      await this.rejectAudit(actor, meta, name, 'interrupted').catch(() => undefined);
       throw err;
     }
 
@@ -132,6 +134,8 @@ export class AssetService {
     } catch (err) {
       if (committedKey) await this.storage.remove(committedKey).catch(() => undefined);
       else await this.storage.discard(temp);
+      // Refusals above are already recorded; record anything unexpected too, so every failed upload is in the audit log.
+      if (!(err instanceof AppError)) await this.rejectAudit(actor, meta, name, 'error').catch(() => undefined);
       throw err;
     }
   }
@@ -211,7 +215,10 @@ export class AssetService {
       .executeTakeFirst();
     if (user?.status !== 'ACTIVE') throw AppError.unauthorized('Your account is not active.');
 
-    let allowed = actor.permissions.includes('content:manage') && !asset.deleted_at;
+    // The viewing cookie carries the permissions of when it was issued (up to an hour ago), so check
+    // the user's current roles: a removed role must stop working at once.
+    const { permissions } = await loadRolesAndPermissions(this.db, actor.userId, actor.tenantId);
+    let allowed = permissions.includes('content:manage') && !asset.deleted_at;
     if (!allowed) {
       const enrolled = await this.db
         .selectFrom('course_version_assets as cva')

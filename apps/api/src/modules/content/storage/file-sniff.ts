@@ -5,6 +5,11 @@ import type { AssetKind } from '@skillforge/shared';
  * Decides a file's type from its bytes (spec 4.2). Names and browser-claimed types are never
  * trusted. Returns 'ZIP' for archives, which must then pass `isDocx`.
  */
+const MP4_MOOV_READ_BYTES = 1024 * 1024;
+const PDF_CHUNK_BYTES = 1024 * 1024;
+const PDF_OVERLAP = 64;
+const PAGE_OBJECT = /\/Type\s*\/Page(?![a-zA-Z])/g;
+
 export function sniffKind(head: Buffer, filename: string): AssetKind | 'ZIP' | null {
   const starts = (sig: number[], offset = 0) => sig.every((b, i) => head[offset + i] === b);
   if (head.subarray(0, 5).toString('latin1') === '%PDF-') return 'PDF';
@@ -105,10 +110,15 @@ export async function mp4DurationSeconds(path: string): Promise<number | null> {
       }
       if (boxSize < headerLen) return null;
       if (type === 'moov') {
-        const len = Math.min(boxSize - headerLen, 64 * 1024 * 1024);
+        // 'mvhd' comes first inside 'moov', so the first 1 MB is plenty and keeps memory small.
+        const len = Math.min(boxSize - headerLen, MP4_MOOV_READ_BYTES);
         const moov = Buffer.alloc(len);
         await fh.read(moov, 0, len, pos + headerLen);
-        return mvhdDuration(moov);
+        try {
+          return mvhdDuration(moov);
+        } catch {
+          return null; // malformed box sizes: duration unknown, the upload itself is still fine
+        }
       }
       pos += boxSize;
     }
@@ -143,17 +153,27 @@ function mvhdDuration(moov: Buffer): number | null {
 
 /**
  * Best-effort PDF page count: counts page objects (`/Type /Page`, not `/Pages`). The viewer reads
- * the exact count; this is for the library list. Files over 50 MB are skipped.
+ * the exact count; this is for the library list. Reads the file in 1 MB pieces so a large upload
+ * never has to fit in memory.
  */
-export async function pdfPageCount(path: string): Promise<number | null> {
+export async function pdfPageCount(path: string, chunkBytes = PDF_CHUNK_BYTES): Promise<number | null> {
   const fh = await open(path, 'r');
   try {
     const { size } = await fh.stat();
-    if (size > 50 * 1024 * 1024) return null;
-    const buf = Buffer.alloc(size);
-    await fh.read(buf, 0, size, 0);
-    const matches = buf.toString('latin1').match(/\/Type\s*\/Page(?![a-zA-Z])/g);
-    return matches && matches.length > 0 ? matches.length : null;
+    const chunk = Buffer.alloc(chunkBytes);
+    let carry = '';
+    let count = 0;
+    for (let pos = 0; pos < size; pos += chunkBytes) {
+      const { bytesRead } = await fh.read(chunk, 0, chunkBytes, pos);
+      const text = carry + chunk.subarray(0, bytesRead).toString('latin1');
+      const last = pos + bytesRead >= size;
+      // A match starting in the last PDF_OVERLAP characters is counted with the next piece,
+      // which starts with them, so nothing is counted twice or split in half.
+      const limit = last ? text.length : text.length - PDF_OVERLAP;
+      for (const m of text.matchAll(PAGE_OBJECT)) if (m.index < limit) count++;
+      carry = last ? '' : text.slice(-PDF_OVERLAP);
+    }
+    return count > 0 ? count : null;
   } finally {
     await fh.close();
   }

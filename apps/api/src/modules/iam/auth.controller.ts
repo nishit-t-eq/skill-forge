@@ -3,7 +3,15 @@ import { devLoginSchema, type SessionUser } from '@skillforge/shared';
 import type { CookieOptions, Request, Response } from 'express';
 import type { Actor, RequestMeta } from '../../common/actor';
 import { markNothingToAudit, NoAuditNeeded } from '../../common/audit-context';
-import { Authenticated, CurrentActor, Public, RateLimited, ReqMeta } from '../../common/decorators';
+import {
+  Authenticated,
+  CurrentActor,
+  FILE_SESSION_COOKIE,
+  FILE_SESSION_COOKIE_PATH,
+  Public,
+  RateLimited,
+  ReqMeta,
+} from '../../common/decorators';
 import { AppError } from '../../common/errors';
 import { parse } from '../../common/zod';
 import { CONFIG, type AppConfig } from '../../config/config';
@@ -134,6 +142,13 @@ export class AuthController {
     else if (session) await this.auth.recordLogout({ tenantId: session.tenantId, userId: session.userId, email: null }, meta);
     else markNothingToAudit(); // no session existed, so nothing changed
     res.clearCookie(REFRESH_COOKIE, this.cookieOptions());
+    // The file viewing cookie carries this user's identity for up to an hour: end it with the session.
+    res.clearCookie(FILE_SESSION_COOKIE, {
+      httpOnly: true,
+      secure: this.config.cookieSecure,
+      sameSite: 'strict',
+      path: FILE_SESSION_COOKIE_PATH,
+    });
   }
 
   @Authenticated()

@@ -1,6 +1,8 @@
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import type { AssetItem, UploadAssetResponse } from '@skillforge/shared';
-import { rm } from 'node:fs/promises';
+import { readdir, rm } from 'node:fs/promises';
+import { connect, type AddressInfo } from 'node:net';
+import { join } from 'node:path';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DB } from '../db/database';
@@ -146,6 +148,58 @@ describe('asset library and file serving', () => {
     await http().get(`/api/v1/assets/${videoAsset.id}/file`).set('cookie', value).expect(404);
     await http().get('/api/v1/assets').set('cookie', value).expect(401);
     await http().get('/api/v1/auth/me').set('cookie', value).expect(401);
+  });
+
+  it('removes the temporary file when the connection drops half-way through an upload', async () => {
+    const server = app.getHttpServer();
+    if (!server.listening) await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const { port } = server.address() as AddressInfo;
+    const boundary = 'sfboundary';
+    const head = `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="big.pdf"\r\nContent-Type: application/pdf\r\n\r\n`;
+    const socket = connect(port, '127.0.0.1');
+    await new Promise<void>((r) => socket.once('connect', () => r()));
+    socket.write(
+      `POST /api/v1/assets HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer ${tokens.lnd}\r\n` +
+        `Content-Type: multipart/form-data; boundary=${boundary}\r\nContent-Length: 10000000\r\n\r\n${head}`,
+    );
+    socket.write(Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(200_000, 65)]));
+    const tmp = join(TEST_FILE_DIR, '.tmp');
+    for (let i = 0; i < 50 && (await readdir(tmp).catch(() => [])).length === 0; i++) await new Promise((r) => setTimeout(r, 20));
+    expect((await readdir(tmp)).length).toBeGreaterThan(0); // the upload had started
+    socket.destroy();
+    for (let i = 0; i < 50 && (await readdir(tmp)).length > 0; i++) await new Promise((r) => setTimeout(r, 20));
+    expect(await readdir(tmp)).toEqual([]);
+    const audits = await auditFor('asset.upload_rejected');
+    expect(audits.some((a) => JSON.stringify(a.details).includes('interrupted'))).toBe(true);
+  });
+
+  it('ends the viewing cookie at sign-out', async () => {
+    const res = await http().post('/api/v1/auth/logout').set(auth('manager.eng')).expect(204);
+    const cleared = (res.headers['set-cookie'] as unknown as string[]).find((c) => c.startsWith('sf_fs='));
+    expect(cleared).toMatch(/^sf_fs=;/);
+    expect(cleared).toMatch(/Path=\/api\/v1\/assets/);
+    expect(cleared).toMatch(/Expires=Thu, 01 Jan 1970/);
+  });
+
+  it('stops a viewing cookie from opening files as soon as the content role is removed', async () => {
+    const session = await http().post('/api/v1/assets/file-session').set(auth('lnd')).expect(204);
+    const value = (session.headers['set-cookie'] as unknown as string[]).find((c) => c.startsWith('sf_fs='))!.split(';')[0]!;
+    await http().get(`/api/v1/assets/${videoAsset.id}/file`).set('cookie', value).expect(200);
+
+    const lnd = await db.selectFrom('users').select('id').where('email', 'like', 'lnd@%').executeTakeFirstOrThrow();
+    const removed = await db
+      .selectFrom('user_roles as ur')
+      .innerJoin('roles as r', 'r.id', 'ur.role_id')
+      .selectAll('ur')
+      .where('ur.user_id', '=', lnd.id)
+      .where('r.code', '=', 'LND_ADMIN')
+      .executeTakeFirstOrThrow();
+    await db.deleteFrom('user_roles').where('user_id', '=', lnd.id).where('role_id', '=', removed.role_id).execute();
+    try {
+      await http().get(`/api/v1/assets/${videoAsset.id}/file`).set('cookie', value).expect(404);
+    } finally {
+      await db.insertInto('user_roles').values(removed).execute();
+    }
   });
 
   it('blocks deleting a file that a published course uses and audits the delete of an unused one', async () => {

@@ -1,11 +1,12 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { DEFAULT_ROLE_PERMISSIONS, type RoleCode, type SessionUser } from '@skillforge/shared';
-import type { Actor, ActorRole, RequestMeta } from '../../common/actor';
+import type { SessionUser } from '@skillforge/shared';
+import type { Actor, RequestMeta } from '../../common/actor';
 import { AppError } from '../../common/errors';
 import { UnitOfWork } from '../../common/unit-of-work';
 import { DB } from '../../db/database';
 import { newId } from '../../db/ids';
 import type { User } from '../../db/types';
+import { loadRolesAndPermissions } from './role-permissions';
 
 export interface GoogleIdentity {
   sub: string;
@@ -32,26 +33,8 @@ export class AuthService {
 
   /** Builds the actor (roles + permissions) for a user. Permissions come from the roles table. */
   async buildActor(user: Pick<User, 'id' | 'tenant_id' | 'email'>): Promise<Actor> {
-    const rows = await this.db
-      .selectFrom('user_roles as ur')
-      .innerJoin('roles as r', 'r.id', 'ur.role_id')
-      .select(['r.code', 'r.permissions', 'ur.scope_type', 'ur.scope_id'])
-      .where('ur.user_id', '=', user.id)
-      .where('r.tenant_id', '=', user.tenant_id)
-      .execute();
-    const roles: ActorRole[] = rows.map((r) => ({
-      code: r.code as RoleCode,
-      scopeType: r.scope_type,
-      scopeId: r.scope_id,
-    }));
-    const perms = new Set<string>();
-    for (const r of rows) {
-      const list = Array.isArray(r.permissions)
-        ? r.permissions
-        : (DEFAULT_ROLE_PERMISSIONS[r.code as RoleCode] ?? []);
-      list.forEach((p) => perms.add(p));
-    }
-    return { userId: user.id, tenantId: user.tenant_id, email: user.email, roles, permissions: [...perms].sort() };
+    const { roles, permissions } = await loadRolesAndPermissions(this.db, user.id, user.tenant_id);
+    return { userId: user.id, tenantId: user.tenant_id, email: user.email, roles, permissions };
   }
 
   async sessionUser(actor: Actor): Promise<SessionUser> {

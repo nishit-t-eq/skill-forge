@@ -73,6 +73,14 @@ server {
   location /assets/ {
     expires 1y;
     try_files $uri =404;
+    # The PDF viewer's worker is an .mjs file, which nginx's built-in type list does not know;
+    # browsers refuse to run a module served as text/plain.
+    location ~ \.mjs$ {
+      types { }
+      default_type text/javascript;
+      expires 1y;
+      try_files $uri =404;
+    }
   }
 
   location / {

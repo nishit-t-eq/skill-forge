@@ -52,6 +52,23 @@ describe('file type detection', () => {
       expect(await mp4DurationSeconds(await put('bad.mp4', Buffer.from('nothing here')))).toBeNull();
       expect(await pdfPageCount(await put('p.pdf', pdf(4)))).toBe(4);
     });
+
+    it('counts PDF pages the same whatever size of piece the file is read in', async () => {
+      const path = await put('pieces.pdf', pdf(9));
+      for (const chunk of [7, 31, 100, 4096]) expect(await pdfPageCount(path, chunk)).toBe(9);
+    });
+
+    it('treats a video with a broken header box as length unknown instead of failing the upload', async () => {
+      const box = (type: string, body: Buffer) => {
+        const head = Buffer.alloc(8);
+        head.writeUInt32BE(8 + body.length, 0);
+        head.write(type, 4, 'latin1');
+        return Buffer.concat([head, body]);
+      };
+      const shortMvhd = box('mvhd', Buffer.alloc(8)); // too short to hold a timescale and duration
+      const file = Buffer.concat([box('ftyp', Buffer.from('isom\0\0\0\0', 'latin1')), box('moov', shortMvhd)]);
+      expect(await mp4DurationSeconds(await put('short.mp4', file))).toBeNull();
+    });
   });
 });
 

@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { api } from '@/lib/apiClient';
+import { resetFileSession } from '@/features/content-studio/viewer/fileSession';
 import { useAuthStore } from '@/lib/authStore';
 import { NAV_ITEMS } from '../navItems';
 import { IconRail } from './IconRail';
@@ -19,6 +20,7 @@ export function AppShell() {
       /* the local session is cleared regardless */
     }
     useAuthStore.getState().clear();
+    resetFileSession();
     queryClient.clear();
     navigate('/login', { replace: true });
   };

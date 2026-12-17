@@ -19,7 +19,15 @@ export function singleFile(req: Request, handle: (file: IncomingFile) => Promise
   }
   return new Promise((resolve, reject) => {
     let started = false;
+    let fileStream: Readable | undefined;
     let parser: busboy.Busboy;
+    const interrupted = () =>
+      AppError.badRequest('UPLOAD_FAILED', 'The upload was interrupted. Please try again.');
+    // A dropped connection leaves the file stream waiting for data that never comes. Fail it, so
+    // the storage pipeline stops, removes its temporary file and the request settles.
+    const abort = () => {
+      if (!req.complete && fileStream && !fileStream.destroyed) fileStream.destroy(interrupted());
+    };
     try {
       parser = busboy({ headers: req.headers, limits: { files: 1, fields: 10, fieldSize: 1024 } });
     } catch {
@@ -32,9 +40,14 @@ export function singleFile(req: Request, handle: (file: IncomingFile) => Promise
         return;
       }
       started = true;
+      fileStream = stream;
       handle({ filename: info.filename ?? 'file', stream }).then(resolve, reject);
     });
-    parser.on('error', () => reject(AppError.badRequest('UPLOAD_FAILED', 'The upload was interrupted. Please try again.')));
+    parser.on('error', () => {
+      if (fileStream && !fileStream.destroyed) fileStream.destroy(interrupted());
+      reject(interrupted());
+    });
+    req.on('close', abort);
     parser.on('close', () => {
       if (!started) reject(AppError.badRequest('NO_FILE', 'Choose a file to upload.'));
     });
