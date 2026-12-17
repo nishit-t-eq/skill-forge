@@ -6,6 +6,7 @@ import {
   type AssetItem,
   type ChangeSummaryEntry,
   type ContentItem,
+  type TestConfig,
   type CourseDetail,
   type PublishProblem,
 } from '@skillforge/shared';
@@ -38,6 +39,7 @@ interface Form {
   timeLimitMinutes: string;
   isProctored: boolean;
   items: ContentItem[];
+  test: TestConfig | null;
 }
 
 const text = (n: number | null) => (n == null ? '' : String(n));
@@ -56,6 +58,7 @@ function fromDetail(c: CourseDetail): Form {
     timeLimitMinutes: text(c.draft.timeLimitMinutes),
     isProctored: c.draft.isProctored,
     items: c.draft.config.contentItems,
+    test: c.draft.config.test ?? null,
   };
 }
 
@@ -70,7 +73,7 @@ const detailsOf = (f: Form) => ({
 });
 
 const draftOf = (f: Form) => ({
-  config: { contentItems: f.items },
+  config: { contentItems: f.items, test: f.test },
   estimatedHours: num(f.estimatedHours),
   passingScore: num(f.passingScore),
   maxAttempts: f.unlimitedAttempts ? null : num(f.maxAttempts),

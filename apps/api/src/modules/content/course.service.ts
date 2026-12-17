@@ -12,6 +12,7 @@ import {
   type ChangeSummaryEntry,
   type CreateCourseInput,
   type PublishProblem,
+  type TestConfig,
   type UpdateCourseDetailsInput,
   type UpdateDraftInput,
 } from '@skillforge/shared';
@@ -48,6 +49,13 @@ const toSnapshot = (r: DraftRow): CourseSnapshot => ({
 
 const itemsOf = (config: Record<string, unknown>): ContentItem[] =>
   Array.isArray(config.contentItems) ? (config.contentItems as ContentItem[]) : [];
+
+/** The test settings of a stored config, without any frozen questions (those hold the answer key). */
+export const testSettingsOf = (config: Record<string, unknown>): TestConfig | null => {
+  const t = config.test as TestConfig | null | undefined;
+  if (!t) return null;
+  return { selection: t.selection, shuffle: t.shuffle, revealRule: t.revealRule, hintsAllowed: t.hintsAllowed };
+};
 
 const isoOrNull = (d: Date | string | null) => (d ? new Date(d).toISOString() : null);
 
@@ -129,7 +137,7 @@ export class CourseService {
     const snapshot = toSnapshot(course);
     const draft: CourseDraft = {
       moduleType: snapshot.moduleType,
-      config: { contentItems: itemsOf(snapshot.config) } satisfies CourseConfig,
+      config: { contentItems: itemsOf(snapshot.config), test: testSettingsOf(snapshot.config) } satisfies CourseConfig,
       estimatedHours: snapshot.estimatedHours,
       passingScore: snapshot.passingScore,
       maxAttempts: snapshot.maxAttempts,
@@ -404,7 +412,7 @@ export class CourseService {
       maxAttempts: snapshot.maxAttempts,
       timeLimitMinutes: snapshot.timeLimitMinutes,
       isProctored: snapshot.isProctored,
-      config: { contentItems: items },
+      config: { contentItems: items, test: testSettingsOf(snapshot.config) },
       assets: await this.assetSummaries(actor.tenantId, items.map((i) => i.assetId), true),
     };
   }

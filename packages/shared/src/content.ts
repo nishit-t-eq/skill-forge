@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { BundleSummary } from './api-types';
+import { testConfigSchema } from './tests';
 
 /** Content Studio shared definitions (spec 2026-12-16-content-studio-design, ADR-011/012). */
 
@@ -81,9 +82,10 @@ export const contentItemSchema = z.object({
 });
 export type ContentItem = z.infer<typeof contentItemSchema>;
 
-/** Draft configuration. Part 2 adds the question selection. */
+/** Draft configuration: the files, and for a Quiz or Practice Test the test settings (null until set). */
 export const courseConfigSchema = z.object({
   contentItems: z.array(contentItemSchema).max(30).default([]),
+  test: testConfigSchema.nullable().default(null),
 });
 export type CourseConfig = z.infer<typeof courseConfigSchema>;
 

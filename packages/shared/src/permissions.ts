@@ -29,6 +29,7 @@ export const PERMISSIONS = [
   'integration:resource-sync',
   'holiday:manage',
   'content:manage',
+  'attempt:limit',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -50,6 +51,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<RoleCode, Permission[]> = {
     'learning:self',
     'attempt:review',
     'attempt:grade',
+    'attempt:limit',
     'report:read',
     'report:export',
     'certificate:read',

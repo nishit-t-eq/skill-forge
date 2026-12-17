@@ -215,8 +215,81 @@ export interface EnrollmentsTable {
   course_version_id: string;
   status: ColumnType<EnrollmentStatus, EnrollmentStatus | undefined, EnrollmentStatus>;
   progress_pct: ColumnType<number, number | undefined, number>;
+  /** NULL = unlimited (decision U6). */
+  allowed_attempts: ColumnType<number | null, number | null | undefined, number | null>;
   started_at: NullableDt;
   completed_at: NullableDt;
+}
+
+export type QuestionTypeCode = 'MCQ_SINGLE' | 'MCQ_MULTI' | 'TRUE_FALSE' | 'SHORT_ANSWER' | 'DESCRIPTIVE' | 'CODE' | 'FILE_UPLOAD';
+
+export interface QuestionBankItemsTable {
+  id: string;
+  tenant_id: string;
+  course_version_id: ColumnType<string | null, string | null | undefined, string | null>;
+  question_type: QuestionTypeCode;
+  prompt: string;
+  /** [{id, text, isCorrect}] */
+  options: NullableJson<{ id: string; text: string; isCorrect: boolean }[]>;
+  correct_answer: NullableJson<unknown>;
+  rubric: NullableJson<unknown>;
+  points: ColumnType<number, number | undefined, number>;
+  difficulty: ColumnType<'EASY' | 'MEDIUM' | 'HARD', 'EASY' | 'MEDIUM' | 'HARD' | undefined, 'EASY' | 'MEDIUM' | 'HARD'>;
+  explanation: ColumnType<string | null, string | null | undefined, string | null>;
+  hint: ColumnType<string | null, string | null | undefined, string | null>;
+  tags: NullableJson<string[]>;
+  created_by: ColumnType<string | null, string | null | undefined, string | null>;
+  updated_by: ColumnType<string | null, string | null | undefined, string | null>;
+  deleted_at: NullableDt;
+  created_at: CreatedAt;
+  updated_at: UpdatedAt;
+}
+
+export type AttemptStatus = 'IN_PROGRESS' | 'SUBMITTED' | 'GRADING' | 'PASSED' | 'FAILED' | 'VOIDED' | 'NEEDS_REVIEW';
+
+export interface AttemptsTable {
+  id: string;
+  enrollment_id: string;
+  course_version_id: string;
+  attempt_number: number;
+  status: ColumnType<AttemptStatus, AttemptStatus | undefined, AttemptStatus>;
+  started_at: ColumnType<Date, Date | string, Date | string>;
+  deadline_at: NullableDt;
+  submitted_at: NullableDt;
+  score: ColumnType<number | null, number | null | undefined, number | null>;
+  passed: ColumnType<number | null, boolean | number | null | undefined, boolean | number | null>;
+  integrity_score: ColumnType<number | null, number | null | undefined, number | null>;
+  integrity_verdict: ColumnType<string | null, string | null | undefined, string | null>;
+  randomization_seed: string;
+  question_order: NullableJson<string[]>;
+  draw: NullableJson<{ questionKeys: string[]; optionOrder: Record<string, string[]> }>;
+  answers_json: NullableJson<Record<string, string[]>>;
+  graded_by: ColumnType<string | null, string | null | undefined, string | null>;
+  grader_notes: ColumnType<string | null, string | null | undefined, string | null>;
+  reviewed_at: NullableDt;
+  reviewed_by: ColumnType<string | null, string | null | undefined, string | null>;
+}
+
+export interface AttemptEventsTable {
+  id: Generated<number>;
+  attempt_id: string;
+  sequence_no: number;
+  event_type: string;
+  occurred_at: ColumnType<Date, Date | string, never>;
+  duration_ms: ColumnType<number | null, number | null | undefined, never>;
+  payload: NullableJson<Record<string, unknown>>;
+  prev_hash: ColumnType<string | null, string | null, never>;
+  event_hash: ColumnType<string, string, never>;
+}
+
+export interface AssetProgressTable {
+  enrollment_id: string;
+  asset_id: string;
+  seconds_credited: ColumnType<number, number | undefined, number>;
+  units_seen: Json<Record<string, unknown>>;
+  percent: ColumnType<number, number | undefined, number>;
+  last_report_at: NullableDt;
+  updated_at: UpdatedAt;
 }
 
 export interface IntegrityPoliciesTable {
@@ -311,6 +384,10 @@ export interface Database {
   assignments: AssignmentsTable;
   learning_schedule_blocks: LearningScheduleBlocksTable;
   enrollments: EnrollmentsTable;
+  question_bank_items: QuestionBankItemsTable;
+  attempts: AttemptsTable;
+  attempt_events: AttemptEventsTable;
+  asset_progress: AssetProgressTable;
   integrity_policies: IntegrityPoliciesTable;
   domain_events: DomainEventsTable;
   audit_logs: AuditLogsTable;

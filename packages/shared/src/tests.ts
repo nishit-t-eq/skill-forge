@@ -1,0 +1,275 @@
+import { z } from 'zod';
+
+/** Question types in Content Studio Part 2. Short answer, descriptive, code and file upload come with Part 4. */
+export const QUESTION_TYPES = ['MCQ_SINGLE', 'MCQ_MULTI', 'TRUE_FALSE'] as const;
+export type QuestionType = (typeof QUESTION_TYPES)[number];
+export const QUESTION_TYPE_LABELS: Record<QuestionType, string> = {
+  MCQ_SINGLE: 'Single choice',
+  MCQ_MULTI: 'Multiple choice',
+  TRUE_FALSE: 'True or false',
+};
+
+export const DIFFICULTIES = ['EASY', 'MEDIUM', 'HARD'] as const;
+export type Difficulty = (typeof DIFFICULTIES)[number];
+
+/** When an employee may see correct answers and explanations (spec 5.5 point 6). */
+export const REVEAL_RULES = ['NEVER', 'AFTER_EACH_ATTEMPT', 'AFTER_PASS_OR_LAST'] as const;
+export type RevealRule = (typeof REVEAL_RULES)[number];
+export const REVEAL_RULE_LABELS: Record<RevealRule, string> = {
+  NEVER: 'Never',
+  AFTER_EACH_ATTEMPT: 'After each attempt',
+  AFTER_PASS_OR_LAST: 'After passing or the last attempt',
+};
+
+/** Answers saved after the deadline are refused, except within this allowance for network delay. */
+export const DEADLINE_GRACE_SECONDS = 5;
+
+const tag = z.string().trim().min(1).max(40);
+const optionId = z.string().regex(/^[a-z0-9]{1,12}$/);
+
+export const questionOptionSchema = z.object({
+  id: optionId,
+  text: z.string().trim().min(1).max(1000),
+  isCorrect: z.boolean(),
+});
+export type QuestionOption = z.infer<typeof questionOptionSchema>;
+
+export const saveQuestionSchema = z
+  .object({
+    type: z.enum(QUESTION_TYPES),
+    prompt: z.string().trim().min(1).max(10000),
+    options: z.array(questionOptionSchema).min(2).max(8),
+    explanation: z.string().trim().max(5000).nullable(),
+    hint: z.string().trim().max(2000).nullable(),
+    points: z
+      .number()
+      .min(0.5)
+      .max(100)
+      .refine((p) => Number.isInteger(p * 2), 'Use steps of 0.5 points'),
+    difficulty: z.enum(DIFFICULTIES),
+    tags: z.array(tag).max(20),
+  })
+  .superRefine((q, ctx) => {
+    const correct = q.options.filter((o) => o.isCorrect).length;
+    if (new Set(q.options.map((o) => o.id)).size !== q.options.length) {
+      ctx.addIssue({ code: 'custom', path: ['options'], message: 'Each option needs its own id.' });
+    }
+    if (q.type === 'TRUE_FALSE' && q.options.length !== 2) {
+      ctx.addIssue({ code: 'custom', path: ['options'], message: 'A true or false question has exactly two options.' });
+    }
+    if (q.type !== 'MCQ_MULTI' && correct !== 1) {
+      ctx.addIssue({ code: 'custom', path: ['options'], message: 'Mark exactly one option as correct.' });
+    }
+    if (q.type === 'MCQ_MULTI' && correct < 1) {
+      ctx.addIssue({ code: 'custom', path: ['options'], message: 'Mark at least one option as correct.' });
+    }
+  });
+export type SaveQuestionInput = z.infer<typeof saveQuestionSchema>;
+
+export const questionListQuerySchema = z.object({
+  q: z.string().trim().max(100).optional(),
+  type: z.enum(QUESTION_TYPES).optional(),
+  difficulty: z.enum(DIFFICULTIES).optional(),
+  tag: tag.optional(),
+});
+export type QuestionListQuery = z.infer<typeof questionListQuerySchema>;
+
+/** A pool rule: draw `count` questions with any of `tags` (all questions when empty) and the given difficulty. */
+export const poolRuleSchema = z.object({
+  count: z.number().int().min(1).max(100),
+  tags: z.array(tag).max(10),
+  difficulty: z.enum(DIFFICULTIES).nullable(),
+});
+export type PoolRule = z.infer<typeof poolRuleSchema>;
+
+export const testSelectionSchema = z.discriminatedUnion('mode', [
+  z.object({
+    mode: z.literal('FIXED'),
+    questionIds: z
+      .array(z.string().uuid())
+      .max(200)
+      .refine((ids) => new Set(ids).size === ids.length, 'A question can be used once.'),
+  }),
+  z.object({ mode: z.literal('POOL'), rules: z.array(poolRuleSchema).min(1).max(20) }),
+]);
+export type TestSelection = z.infer<typeof testSelectionSchema>;
+
+/** Test settings of a Quiz or Practice Test draft; frozen with the version (ADR-012). */
+export const testConfigSchema = z.object({
+  selection: testSelectionSchema,
+  shuffle: z.boolean(),
+  revealRule: z.enum(REVEAL_RULES),
+  hintsAllowed: z.boolean(),
+});
+export type TestConfig = z.infer<typeof testConfigSchema>;
+
+/** A question as frozen into a published version. Server side only: it holds the answer key. */
+export interface FrozenQuestion {
+  key: string;
+  type: QuestionType;
+  prompt: string;
+  options: QuestionOption[];
+  explanation: string | null;
+  hint: string | null;
+  points: number;
+  difficulty: Difficulty;
+  tags: string[];
+  /** Index of the pool rule this question belongs to (pool mode only). */
+  rule: number | null;
+}
+
+/** What a published version's `config.test` holds. Server side only. */
+export interface FrozenTest extends TestConfig {
+  questions: FrozenQuestion[];
+}
+
+/** The questions and option order chosen for one attempt (stored on `attempts.draw`). */
+export interface AttemptDraw {
+  questionKeys: string[];
+  optionOrder: Record<string, string[]>;
+}
+
+/** option ids chosen per question key */
+export type AttemptAnswers = Record<string, string[]>;
+
+export const saveAnswerSchema = z.object({
+  optionIds: z.array(optionId).max(8),
+});
+export type SaveAnswerInput = z.infer<typeof saveAnswerSchema>;
+
+export const setAttemptLimitSchema = z.object({
+  allowedAttempts: z.number().int().min(1).max(100).nullable(),
+  reason: z.string().trim().min(5).max(500),
+});
+export type SetAttemptLimitInput = z.infer<typeof setAttemptLimitSchema>;
+
+// ---------------------------------------------------------------------------
+// Author-facing types (content:manage)
+
+export interface QuestionItem extends SaveQuestionInput {
+  id: string;
+  usedBy: { courseId: string; title: string }[];
+  createdBy: { id: string; fullName: string } | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// ---------------------------------------------------------------------------
+// Learner-facing types (ADR-013). They have no answer, explanation or hint fields except where a
+// rule allows them, and are built field by field on the server, never by copying frozen questions.
+
+export interface LearnerOption {
+  id: string;
+  text: string;
+}
+
+export interface LearnerQuestion {
+  key: string;
+  type: QuestionType;
+  prompt: string;
+  options: LearnerOption[];
+  points: number;
+  /** Only when the course allows hints. */
+  hint?: string;
+}
+
+export interface LearnerQuestionReview {
+  key: string;
+  correctOptionIds: string[];
+  explanation: string | null;
+  earned: number;
+}
+
+export interface LearnerAttemptSummary {
+  id: string;
+  attemptNumber: number;
+  status: 'IN_PROGRESS' | 'PASSED' | 'FAILED';
+  startedAt: string;
+  submittedAt: string | null;
+  autoSubmitted: boolean;
+  score: number | null;
+  passed: boolean | null;
+}
+
+export interface LearnerAttempt extends LearnerAttemptSummary {
+  deadlineAt: string | null;
+  serverNow: string;
+  questions: LearnerQuestion[];
+  answers: AttemptAnswers;
+  result: { pointsEarned: number; pointsPossible: number } | null;
+  /** Only when the reveal rule allows it. */
+  review: LearnerQuestionReview[] | null;
+  attemptsUsed: number;
+  allowedAttempts: number | null;
+}
+
+export interface LearnerContentItem {
+  assetId: string;
+  name: string;
+  kind: string;
+  role: 'PRIMARY' | 'SUPPLEMENTAL';
+  requiredPct: number;
+  percent: number;
+  pageCount: number | null;
+  durationSeconds: number | null;
+}
+
+export interface LearnerTestInfo {
+  questionCount: number;
+  passingScore: number;
+  timeLimitMinutes: number | null;
+  hintsAllowed: boolean;
+  attemptsUsed: number;
+  allowedAttempts: number | null;
+  /** Null when the test can be started; otherwise what is left to do, in plain words. */
+  lockedReason: string | null;
+  openAttemptId: string | null;
+}
+
+export interface LearnerEnrollment {
+  id: string;
+  course: { id: string; title: string; moduleType: string; description: string | null };
+  versionNumber: number;
+  estimatedHours: number;
+  status: string;
+  progressPct: number;
+  contentItems: LearnerContentItem[];
+  test: LearnerTestInfo | null;
+  attempts: LearnerAttemptSummary[];
+}
+
+export const progressReportSchema = z.discriminatedUnion('kind', [
+  /** Video: the span of the video played since the last report, in seconds. */
+  z.object({ kind: z.literal('VIDEO'), assetId: z.string().uuid(), from: z.number().min(0), to: z.number().min(0) }),
+  /** PDF: the page on screen since the last report. */
+  z.object({ kind: z.literal('PDF'), assetId: z.string().uuid(), page: z.number().int().min(1) }),
+  /** Markdown, images and Word files: whether the end has been reached. */
+  z.object({ kind: z.literal('DOCUMENT'), assetId: z.string().uuid(), reachedEnd: z.boolean() }),
+]);
+export type ProgressReport = z.infer<typeof progressReportSchema>;
+
+// ---------------------------------------------------------------------------
+// Attempt history for managers and admins (attempt:limit or assignment:read, in scope).
+
+export interface AttemptHistoryEntry {
+  kind: 'ATTEMPT' | 'LIMIT_CHANGE';
+  at: string;
+  attempt?: LearnerAttemptSummary;
+  limitChange?: {
+    oldLimit: number | null;
+    newLimit: number | null;
+    attemptsUsed: number;
+    reason: string;
+    changedBy: string;
+  };
+}
+
+export interface AttemptHistory {
+  enrollmentId: string;
+  employee: { id: string; fullName: string };
+  course: { id: string; title: string };
+  status: string;
+  attemptsUsed: number;
+  allowedAttempts: number | null;
+  entries: AttemptHistoryEntry[];
+}
