@@ -5,14 +5,16 @@ import { BundleEditorPage } from './bundles/BundleEditorPage';
 import { BundlesPage } from './bundles/BundlesPage';
 import { CourseEditorPage } from './courses/CourseEditorPage';
 import { CoursesPage } from './courses/CoursesPage';
+import { QuestionBankPage } from './questions/QuestionBankPage';
 
 const TABS = [
   { path: 'courses', label: 'Courses' },
+  { path: 'questions', label: 'Questions' },
   { path: 'assets', label: 'Asset Library' },
   { path: 'bundles', label: 'Bundles' },
 ] as const;
 
-/** Content Studio (spec section 8): Courses, Asset Library and Bundles. Questions arrive with Part 2. */
+/** Content Studio (spec section 8): Courses, Questions, Asset Library and Bundles. */
 export function ContentStudioPage() {
   return (
     <div className="space-y-4">
@@ -37,6 +39,7 @@ export function ContentStudioPage() {
       </nav>
       <Routes>
         <Route index element={<Navigate to="courses" replace />} />
+        <Route path="questions" element={<QuestionBankPage />} />
         <Route path="assets" element={<AssetLibraryPage />} />
         <Route path="courses" element={<CoursesPage />} />
         <Route path="courses/:courseId" element={<CourseEditorPage />} />
