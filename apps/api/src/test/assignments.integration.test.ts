@@ -94,6 +94,16 @@ describe('assignments and resource sync', () => {
     // The block links to its enrollment so the matrix can open the course details (Q10).
     const enrollment = await db.selectFrom('enrollments').select('id').where('assignment_id', '=', assignmentId!).executeTakeFirstOrThrow();
     expect(kiran.days[1]!.blocks[0]!.enrollmentId).toBe(enrollment.id);
+    // Each enrollment starts with its version's attempt limit (Responsible AI quiz: 3).
+    const limits = await db
+      .selectFrom('enrollments as e')
+      .innerJoin('course_versions as v', 'v.id', 'e.course_version_id')
+      .select(['e.allowed_attempts', 'v.max_attempts'])
+      .where('e.assignment_id', '=', assignmentId!)
+      .execute();
+    expect(limits.length).toBeGreaterThan(0);
+    expect(limits.every((l) => l.allowed_attempts === l.max_attempts)).toBe(true);
+    expect(limits.some((l) => l.allowed_attempts === 3)).toBe(true);
     const saved = await db.selectFrom('assignments').select(['end_date', 'due_date']).where('id', '=', assignmentId!).executeTakeFirstOrThrow();
     expect(saved).toEqual({ end_date: '2026-12-15', due_date: '2026-12-16' });
 

@@ -43,6 +43,8 @@ interface BundleCourse {
   moduleType: ModuleType;
   hours: number | null;
   isRequired: boolean;
+  /** The version's attempt limit; each enrollment starts with it (null = unlimited). */
+  maxAttempts: number | null;
 }
 
 const fmt = (h: number) => `${roundHours(h)}h`;
@@ -138,7 +140,15 @@ export class AssignmentService {
           .execute();
         await ctx.tx
           .insertInto('enrollments')
-          .values(courses.map((c) => ({ id: newId(), assignment_id: assignmentId, course_id: c.courseId, course_version_id: c.versionId })))
+          .values(
+            courses.map((c) => ({
+              id: newId(),
+              assignment_id: assignmentId,
+              course_id: c.courseId,
+              course_version_id: c.versionId,
+              allowed_attempts: c.maxAttempts,
+            })),
+          )
           .execute();
         if (blocks.length > 0) {
           const typeOf = new Map(courses.map((c) => [c.courseId, blockTypeFor(c.moduleType)]));
@@ -210,7 +220,7 @@ export class AssignmentService {
       .selectFrom('bundle_items as bi')
       .innerJoin('courses as c', 'c.id', 'bi.course_id')
       .leftJoin('course_versions as v', 'v.id', 'c.current_version_id')
-      .select(['c.id as courseId', 'c.title', 'v.id as versionId', 'v.module_type', 'v.published_at', 'v.estimated_hours', 'bi.is_required'])
+      .select(['c.id as courseId', 'c.title', 'v.id as versionId', 'v.module_type', 'v.published_at', 'v.estimated_hours', 'v.max_attempts', 'bi.is_required'])
       .where('bi.bundle_id', '=', bundle.id)
       .where('c.deleted_at', 'is', null)
       .orderBy('bi.sequence_order')
@@ -226,6 +236,7 @@ export class AssignmentService {
       // Versions published before Content Studio may carry 0 hours: treat that as "not set".
       hours: r.estimated_hours ? Number(r.estimated_hours) : null,
       isRequired: !!r.is_required,
+      maxAttempts: r.max_attempts,
     }));
     const missing = courses.filter((c) => c.isRequired && c.hours == null);
     if (missing.length > 0) {

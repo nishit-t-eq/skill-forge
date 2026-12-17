@@ -285,7 +285,7 @@ export async function seedDemo(db: DB, opts: SeedOptions = {}): Promise<{ tenant
       crm: { contentItems: [], test: crmTest(crmQuestionIds) },
     };
 
-    const courseInfo: Record<string, { id: string; versionId: string; moduleType: ModuleType; title: string }> = {};
+    const courseInfo: Record<string, { id: string; versionId: string; moduleType: ModuleType; title: string; maxAttempts: number | null }> = {};
     for (const c of COURSES) {
       const id = newId();
       const versionId = newId();
@@ -348,7 +348,7 @@ export async function seedDemo(db: DB, opts: SeedOptions = {}): Promise<{ tenant
         await tx.insertInto('course_version_assets').values({ course_version_id: versionId, asset_id: item.assetId }).execute();
       }
       await tx.updateTable('courses').set({ current_version_id: versionId }).where('id', '=', id).execute();
-      courseInfo[c.key] = { id, versionId, moduleType: c.moduleType, title: c.title };
+      courseInfo[c.key] = { id, versionId, moduleType: c.moduleType, title: c.title, maxAttempts: snapshot.maxAttempts };
     }
 
     const bundleIds: Record<string, string> = {};
@@ -400,6 +400,7 @@ export async function seedDemo(db: DB, opts: SeedOptions = {}): Promise<{ tenant
             assignment_id: assignmentId,
             course_id: c.id,
             course_version_id: c.versionId,
+            allowed_attempts: c.maxAttempts,
             status: i === 0 && opts.progress ? 'IN_PROGRESS' : 'NOT_STARTED',
             progress_pct: i === 0 ? (opts.progress ?? 0) : 0,
             started_at: i === 0 && opts.progress ? new Date(`${opts.start}T09:00:00Z`) : null,

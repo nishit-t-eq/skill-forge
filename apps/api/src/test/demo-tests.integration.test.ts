@@ -42,6 +42,8 @@ describe('demo quiz and practice test (seed)', () => {
     const enrollmentId = await enrollmentFor('omar', 'Security Awareness');
     const attempt = (await http().post(`/api/v1/my/enrollments/${enrollmentId}/attempts`).set(as('omar')).expect(201)).body as LearnerAttempt;
     expect(attempt.questions).toHaveLength(5);
+    const view = (await http().get(`/api/v1/my/enrollments/${enrollmentId}`).set(as('omar')).expect(200)).body;
+    expect(view.test).toMatchObject({ allowedAttempts: 3, attemptsUsed: 1 });
     expect(attempt.questions.every((q) => q.hint === undefined)).toBe(true);
   });
 
