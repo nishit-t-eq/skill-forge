@@ -102,7 +102,7 @@ export class MatrixService {
         .leftJoin('enrollments as e', (j) =>
           j.onRef('e.assignment_id', '=', 'b.assignment_id').onRef('e.course_id', '=', 'b.course_id'),
         )
-        .select(['b.user_id', 'b.schedule_date', 'b.planned_hours', 'b.block_type', 'b.status', 'c.title', 'e.progress_pct'])
+        .select(['b.user_id', 'b.schedule_date', 'b.planned_hours', 'b.block_type', 'b.status', 'c.title', 'e.progress_pct', 'e.id as enrollment_id'])
         .where('b.tenant_id', '=', actor.tenantId)
         .where('b.user_id', 'in', userIds)
         .where('b.schedule_date', '>=', firstDay)
@@ -141,6 +141,7 @@ export class MatrixService {
         status: b.status,
         blockType: b.block_type,
         progressPct: b.progress_pct === null ? undefined : Number(b.progress_pct),
+        ...(b.enrollment_id ? { enrollmentId: b.enrollment_id } : {}),
       });
     }
 

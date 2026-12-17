@@ -17,6 +17,8 @@ export interface MatrixBlock {
   status?: 'PLANNED' | 'IN_PROGRESS' | 'COMPLETED' | 'SKIPPED';
   blockType?: 'LEARNING' | 'PRACTICE' | 'EXAM' | 'REVIEW';
   progressPct?: number;
+  /** Learning blocks: the enrollment, to open its course details and attempt history. */
+  enrollmentId?: string;
 }
 
 export interface MatrixDay {

@@ -1,0 +1,137 @@
+import type { AttemptHistory, MatrixBlock } from '@skillforge/shared';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useState } from 'react';
+import { Toaster } from '@/components/ui/Toast';
+import { useAuthStore } from '@/lib/authStore';
+import { makeUser } from '@/test/session';
+import { CourseDetailsDrawer, statusText } from './CourseDetailsDrawer';
+import { DayCellBlock } from './DayCellBlock';
+import { OpenCourseContext } from './openCourse';
+
+const ENROLLMENT = '11111111-1111-4111-8111-111111111111';
+
+const history: AttemptHistory = {
+  enrollmentId: ENROLLMENT,
+  employee: { id: 'u1', fullName: 'Ravi Kumar' },
+  course: { id: 'c1', title: 'Security Awareness' },
+  status: 'FAILED',
+  attemptsUsed: 2,
+  allowedAttempts: 2,
+  entries: [
+    {
+      kind: 'ATTEMPT',
+      at: '2026-12-14T10:00:00.000Z',
+      attempt: { id: 'a1', attemptNumber: 1, status: 'FAILED', startedAt: '2026-12-14T09:30:00.000Z', submittedAt: '2026-12-14T10:00:00.000Z', autoSubmitted: false, score: 40, passed: false },
+    },
+    {
+      kind: 'LIMIT_CHANGE',
+      at: '2026-12-14T11:00:00.000Z',
+      limitChange: { oldLimit: 3, newLimit: 2, attemptsUsed: 1, reason: 'Policy for this course', changedBy: 'Helena Brooks' },
+    },
+    {
+      kind: 'ATTEMPT',
+      at: '2026-12-15T10:00:00.000Z',
+      attempt: { id: 'a2', attemptNumber: 2, status: 'FAILED', startedAt: '2026-12-15T09:30:00.000Z', submittedAt: '2026-12-15T10:00:00.000Z', autoSubmitted: true, score: 55, passed: false },
+    },
+  ],
+};
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+}
+
+function Harness({ block }: { block: MatrixBlock }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+  return (
+    <QueryClientProvider client={client}>
+      <OpenCourseContext.Provider value={setOpen}>
+        <DayCellBlock blocks={[block]} />
+      </OpenCourseContext.Provider>
+      <CourseDetailsDrawer enrollmentId={open} onClose={() => setOpen(null)} />
+      <Toaster />
+    </QueryClientProvider>
+  );
+}
+
+const learningBlock: MatrixBlock = { kind: 'LEARNING', title: 'Security Awareness', hours: 2, enrollmentId: ENROLLMENT };
+
+describe('CourseDetailsDrawer', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('turns "IN_PROGRESS" into "In progress"', () => {
+    expect(statusText('IN_PROGRESS')).toBe('In progress');
+  });
+
+  it('opens from a learning block and shows attempts and limit changes', async () => {
+    useAuthStore.getState().setSession('tok', makeUser('MANAGER'));
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => json(history)));
+    render(<Harness block={learningBlock} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Course details: Security Awareness' }));
+    expect(await screen.findByText('2 of 2 attempts used')).toBeInTheDocument();
+    expect(screen.getByText('Failed')).toBeInTheDocument();
+    expect(screen.getByText('Attempt 1')).toBeInTheDocument();
+    expect(screen.getByText('40% · Not passed')).toBeInTheDocument();
+    expect(screen.getByText('55% · Not passed · submitted when time ran out')).toBeInTheDocument();
+    expect(screen.getByText('Limit changed from 3 to 2')).toBeInTheDocument();
+    expect(screen.getByText(/By Helena Brooks, with 1 attempt used/)).toBeInTheDocument();
+    expect(String(vi.mocked(fetch).mock.calls[0]?.[0])).toContain(`/enrollments/${ENROLLMENT}/attempts`);
+  });
+
+  it('checks the form, then saves a new limit with a reason', async () => {
+    useAuthStore.getState().setSession('tok', makeUser('MANAGER'));
+    const raised: AttemptHistory = { ...history, status: 'IN_PROGRESS', allowedAttempts: 3 };
+    const fetchMock = vi.fn<typeof fetch>(async (_input, init) => (init?.method === 'PUT' ? json(raised) : json(history)));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<Harness block={learningBlock} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Course details: Security Awareness' }));
+
+    const count = await screen.findByLabelText('Allowed attempts');
+    fireEvent.change(count, { target: { value: '1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save limit' }));
+    expect(await screen.findByText('Give a reason of at least 5 characters.')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'Retake after the workshop' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save limit' }));
+    expect(await screen.findByText('The limit cannot be below the 2 attempts already used.')).toBeInTheDocument();
+
+    fireEvent.change(count, { target: { value: '3' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save limit' }));
+    expect(await screen.findByText('2 of 3 attempts used')).toBeInTheDocument();
+    const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT');
+    expect(String(put?.[0])).toContain(`/enrollments/${ENROLLMENT}/attempt-limit`);
+    expect(JSON.parse(String(put?.[1]?.body))).toEqual({ allowedAttempts: 3, reason: 'Retake after the workshop' });
+    expect((await screen.findAllByText('Attempt limit saved.')).length).toBeGreaterThan(0);
+  });
+
+  it('shows the server message when the change is refused', async () => {
+    useAuthStore.getState().setSession('tok', makeUser('MANAGER'));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async (_input, init) =>
+        init?.method === 'PUT' ? json({ error: { code: 'LIMIT_UNCHANGED', message: 'The attempt limit is already 2.' } }, 409) : json(history),
+      ),
+    );
+    render(<Harness block={learningBlock} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Course details: Security Awareness' }));
+    await screen.findByLabelText('Reason');
+    fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'Keep it the same' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save limit' }));
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('The attempt limit is already 2.'));
+  });
+
+  it('hides the limit form without the permission, and project blocks are not buttons', async () => {
+    useAuthStore.getState().setSession('tok', makeUser('MANAGER', { permissions: ['assignment:read'] }));
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => json(history)));
+    const { unmount } = render(<Harness block={learningBlock} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Course details: Security Awareness' }));
+    await screen.findByText('2 of 2 attempts used');
+    expect(screen.queryByRole('form', { name: 'Change attempt limit' })).not.toBeInTheDocument();
+    unmount();
+
+    render(<Harness block={{ kind: 'PROJECT', title: 'Client portal', hours: 4 }} />);
+    expect(screen.getByText('Client portal').closest('li')?.querySelector('button')).toBeNull();
+  });
+});

@@ -2,6 +2,7 @@ import type { MatrixBlock } from '@skillforge/shared';
 import { formatHours } from '@skillforge/shared';
 import { AlertTriangle, BookOpen, Briefcase, CalendarOff, CheckCircle2, ClipboardCheck } from 'lucide-react';
 import { cx } from '@/components/ui/cx';
+import { useOpenCourse } from './openCourse';
 
 export type BlockVariant = 'project' | 'learning' | 'exam' | 'completed' | 'overdue';
 
@@ -75,6 +76,7 @@ export function DayCellBlock({
   overbookedHours = 0,
   capacityHours,
 }: DayCellBlockProps) {
+  const openCourse = useOpenCourse();
   const holidayTag = holiday && (
     <span data-variant="holiday" className="flex items-start gap-1 px-1 py-1 text-xs font-medium text-fg-muted" title={`Public holiday: ${holiday}`}>
       <CalendarOff size={12} aria-hidden="true" className="mt-0.5 shrink-0" />
@@ -109,12 +111,30 @@ export function DayCellBlock({
                 variantAccent[variant],
               )}
             >
-              <span className="sr-only">{variantLabel[variant]}: </span>
-              <span className="flex items-start gap-1 text-xs font-semibold leading-4">
-                <Icon size={11} aria-hidden="true" className="mt-0.5 shrink-0 opacity-90" />
-                <span className="line-clamp-2 min-w-0 break-words">{block.title}</span>
-              </span>
-              <span className="block text-xs leading-4 opacity-90">{hoursText}</span>
+              {(() => {
+                const body = (
+                  <>
+                    <span className="sr-only">{variantLabel[variant]}: </span>
+                    <span className="flex items-start gap-1 text-xs font-semibold leading-4">
+                      <Icon size={11} aria-hidden="true" className="mt-0.5 shrink-0 opacity-90" />
+                      <span className="line-clamp-2 min-w-0 break-words">{block.title}</span>
+                    </span>
+                    <span className="block text-xs leading-4 opacity-90">{hoursText}</span>
+                  </>
+                );
+                const enrollmentId = block.enrollmentId;
+                if (!openCourse || !enrollmentId) return body;
+                return (
+                  <button
+                    type="button"
+                    onClick={() => openCourse(enrollmentId)}
+                    aria-label={`Course details: ${block.title}`}
+                    className="block w-full text-left after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-white"
+                  >
+                    {body}
+                  </button>
+                );
+              })()}
               {block.progressPct !== undefined && (
                 <span
                   aria-hidden="true"

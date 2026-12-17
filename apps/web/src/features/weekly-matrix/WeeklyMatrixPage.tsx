@@ -8,17 +8,21 @@ import { StateMessage } from '@/components/ui/StateMessage';
 import { todayIso } from '@/lib/formatters';
 import { useCan } from '@/lib/permissions';
 import { AssignBundleDrawer } from './AssignBundleDrawer';
+import { CourseDetailsDrawer } from './CourseDetailsDrawer';
 import { fetchWeeklyMatrix, matrixKeys } from './matrixApi';
 import { MatrixGrid, MatrixGridSkeleton } from './MatrixGrid';
 import { MatrixToolbar } from './MatrixToolbar';
+import { OpenCourseContext } from './openCourse';
 import { useMatrixFilters } from './useMatrixFilters';
 import { useMatrixShortcuts } from './useMatrixShortcuts';
 
 export function WeeklyMatrixPage() {
   const { filters, isCurrentWeek, update, prevWeek, nextWeek, thisWeek } = useMatrixFilters();
   const canAssign = useCan('assignment:create');
+  const canSeeAttempts = useCan('assignment:read');
   const searchRef = useRef<HTMLInputElement>(null);
   const [drawer, setDrawer] = useState<{ open: boolean; ids: string[]; key: number }>({ open: false, ids: [], key: 0 });
+  const [courseEnrollmentId, setCourseEnrollmentId] = useState<string | null>(null);
   const today = todayIso();
 
   const query = useQuery({
@@ -32,7 +36,7 @@ export function WeeklyMatrixPage() {
 
   useMatrixShortcuts(
     { onPrevWeek: prevWeek, onNextWeek: nextWeek, onToday: thisWeek, onFocusSearch: () => searchRef.current?.focus() },
-    !drawer.open,
+    !drawer.open && !courseEnrollmentId,
   );
 
   const data = query.data;
@@ -77,7 +81,9 @@ export function WeeklyMatrixPage() {
             }
           />
         ) : data ? (
-          <MatrixGrid days={days} holidays={data.holidays} rows={data.rows} today={today} canAssign={canAssign} onAssign={(id) => openDrawer([id])} />
+          <OpenCourseContext.Provider value={canSeeAttempts ? setCourseEnrollmentId : null}>
+            <MatrixGrid days={days} holidays={data.holidays} rows={data.rows} today={today} canAssign={canAssign} onAssign={(id) => openDrawer([id])} />
+          </OpenCourseContext.Provider>
         ) : null}
       </div>
       {canAssign && drawer.open && (
@@ -92,6 +98,7 @@ export function WeeklyMatrixPage() {
           preselectedIds={drawer.ids}
         />
       )}
+      <CourseDetailsDrawer enrollmentId={courseEnrollmentId} onClose={() => setCourseEnrollmentId(null)} />
       <p className="sr-only">Keyboard shortcuts: left and right arrows change week, T returns to the current week, slash focuses search.</p>
     </Card>
   );

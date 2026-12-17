@@ -91,6 +91,9 @@ describe('assignments and resource sync', () => {
     const kiran = matrix.rows.find((r) => r.user.id === users.kiran)!;
     expect(kiran.summary).toMatchObject({ deployedHours: 3, trainingHours: 1.5, benchHours: 35.5 });
     expect(kiran.days[1]!.blocks[0]).toMatchObject({ kind: 'LEARNING', title: 'Responsible AI Tool Usage', hours: 1.5, blockType: 'LEARNING' });
+    // The block links to its enrollment so the matrix can open the course details (Q10).
+    const enrollment = await db.selectFrom('enrollments').select('id').where('assignment_id', '=', assignmentId!).executeTakeFirstOrThrow();
+    expect(kiran.days[1]!.blocks[0]!.enrollmentId).toBe(enrollment.id);
     const saved = await db.selectFrom('assignments').select(['end_date', 'due_date']).where('id', '=', assignmentId!).executeTakeFirstOrThrow();
     expect(saved).toEqual({ end_date: '2026-12-15', due_date: '2026-12-16' });
 
