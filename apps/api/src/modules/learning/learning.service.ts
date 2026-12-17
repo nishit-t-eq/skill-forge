@@ -22,6 +22,8 @@ import { allowanceSeconds, applyReport, contentDone, enrollmentPercent, markdown
 /** An enrollment as the learning screens need it, always one of the signed-in employee's own. */
 export interface EnrollmentRow {
   id: string;
+  tenantId: string;
+  userId: string;
   assignmentId: string;
   status: EnrollmentStatus;
   progressPct: number;
@@ -63,8 +65,11 @@ export class LearningService {
     private readonly uow: UnitOfWork,
   ) {}
 
-  /** Loads one of the actor's own enrollments; anyone else's is reported as not found. */
-  async enrollment(actor: Actor, id: string, db: Kysely<Database> = this.db, lock = false): Promise<EnrollmentRow> {
+  /**
+   * Loads one of the actor's own enrollments; anyone else's is reported as not found. With no actor
+   * (the worker's auto-submit) the enrollment is loaded whoever owns it.
+   */
+  async enrollment(actor: Actor | null, id: string, db: Kysely<Database> = this.db, lock = false): Promise<EnrollmentRow> {
     let qb = db
       .selectFrom('enrollments as e')
       .innerJoin('assignments as a', 'a.id', 'e.assignment_id')
@@ -72,6 +77,8 @@ export class LearningService {
       .innerJoin('course_versions as v', 'v.id', 'e.course_version_id')
       .select([
         'e.id',
+        'a.tenant_id',
+        'a.assignee_id',
         'e.assignment_id',
         'e.status',
         'e.progress_pct',
@@ -88,17 +95,22 @@ export class LearningService {
         'v.time_limit_minutes',
         'v.config',
       ])
-      .where('e.id', '=', id)
-      .where('a.assignee_id', '=', actor.userId)
-      .where('a.tenant_id', '=', actor.tenantId)
-      .where('a.deleted_at', 'is', null)
-      .where('a.status', 'in', [...OPEN_ASSIGNMENT]);
+      .where('e.id', '=', id);
+    if (actor) {
+      qb = qb
+        .where('a.assignee_id', '=', actor.userId)
+        .where('a.tenant_id', '=', actor.tenantId)
+        .where('a.deleted_at', 'is', null)
+        .where('a.status', 'in', [...OPEN_ASSIGNMENT]);
+    }
     if (lock) qb = qb.forUpdate('e');
     const r = await qb.executeTakeFirst();
     if (!r) throw AppError.notFound('Course');
     const config = (r.config ?? {}) as { contentItems?: ContentItem[]; test?: FrozenTest | null };
     return {
       id: r.id,
+      tenantId: r.tenant_id,
+      userId: r.assignee_id,
       assignmentId: r.assignment_id,
       status: r.status,
       progressPct: Number(r.progress_pct),

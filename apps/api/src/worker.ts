@@ -3,12 +3,17 @@ import pino from 'pino';
 import { loadConfig } from './config/config';
 import { createDatabase } from './db/database';
 import { LocalDiskStorage } from './modules/content/storage/local-disk.storage';
+import { autoSubmitter } from './modules/learning/attempt.service';
 import { relayBatch, type EventHandler } from './worker/outbox-relay';
 
 const TEMP_SWEEP_EVERY_MS = 60 * 60 * 1000;
 const TEMP_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const AUTO_SUBMIT_EVERY_MS = 60 * 1000;
 
-/** Background worker process: outbox relay and the hourly sweep of abandoned upload files (ADR-011). */
+/**
+ * Background worker process: outbox relay, the hourly sweep of abandoned upload files (ADR-011) and,
+ * every minute, submitting test attempts whose time is up (ADR-013).
+ */
 async function main() {
   const config = loadConfig();
   const log = pino({ level: config.LOG_LEVEL, base: { process: 'worker' } });
@@ -34,6 +39,17 @@ async function main() {
   void sweepTemp();
   const sweepTimer = setInterval(() => void sweepTemp(), TEMP_SWEEP_EVERY_MS);
   sweepTimer.unref();
+  const attempts = autoSubmitter(db);
+  const submitExpired = async () => {
+    try {
+      const n = await attempts.submitExpired();
+      if (n > 0) log.info({ submitted: n }, 'submitted attempts whose time was up');
+    } catch (err) {
+      log.error({ err }, 'auto-submit failed');
+    }
+  };
+  const submitTimer = setInterval(() => void submitExpired(), AUTO_SUBMIT_EVERY_MS);
+  submitTimer.unref();
   log.info('worker started');
   while (!stopping) {
     try {
@@ -45,6 +61,7 @@ async function main() {
     }
   }
   clearInterval(sweepTimer);
+  clearInterval(submitTimer);
   await db.destroy();
   log.info('worker stopped');
 }

@@ -7,6 +7,7 @@ import {
   type ModuleTypeCode,
 } from '@skillforge/shared';
 import { createHash } from 'node:crypto';
+import { canonicalJson } from '../../common/canonical-json';
 
 /** Everything a published version freezes (ADR-012). `config.test` holds the frozen questions (ADR-013). */
 export interface CourseSnapshot {
@@ -19,17 +20,7 @@ export interface CourseSnapshot {
   config: Record<string, unknown>;
 }
 
-/** JSON with object keys sorted at every level, so equal content always gives the same text. */
-export function canonicalJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
-  if (value && typeof value === 'object') {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .filter(([, v]) => v !== undefined)
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(',')}}`;
-  }
-  return JSON.stringify(value ?? null);
-}
+export { canonicalJson };
 
 export function snapshotHash(s: CourseSnapshot): string {
   return createHash('sha256').update(canonicalJson(s)).digest('hex');
