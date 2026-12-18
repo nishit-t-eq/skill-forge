@@ -1,6 +1,7 @@
 import { summarizeWeek, weekDays, type WeeklyMatrixResponse } from '@skillforge/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { useAuthStore } from '@/lib/authStore';
 import { makeUser } from '@/test/session';
@@ -65,5 +66,48 @@ describe('WeeklyMatrixPage', () => {
 
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('exports the current week and filters from the toolbar menu, by keyboard', async () => {
+    const createObjectURL = vi.fn(() => 'blob:x');
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL, revokeObjectURL: vi.fn() }));
+    vi.mocked(fetch).mockImplementation(async (input) =>
+      String(input).includes('/export')
+        ? new Response('x', { status: 200, headers: { 'Content-Disposition': 'attachment; filename="weekly-matrix-2026-12-14-to-2026-12-18.xlsx"' } })
+        : json(matrix),
+    );
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter initialEntries={['/matrix?week=2026-12-16&stack=Engineering']}>
+          <WeeklyMatrixPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await screen.findByRole('table', { name: 'Weekly schedule per employee' });
+    const button = screen.getByRole('button', { name: 'Export' });
+    button.focus();
+    await userEvent.keyboard('{ArrowDown}');
+    const menu = screen.getByRole('menu', { name: 'Export' });
+    expect(within(menu).getByRole('menuitem', { name: 'CSV file' })).toHaveFocus();
+    await userEvent.keyboard('{ArrowDown}{Enter}');
+    await vi.waitFor(() => expect(createObjectURL).toHaveBeenCalled());
+    const call = vi.mocked(fetch).mock.calls.find(([u]) => String(u).includes('/export'));
+    expect(String(call?.[0])).toBe('/api/v1/reports/weekly-matrix/export?weekStart=2026-12-14&stack=Engineering&status=ALL&format=xlsx');
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(button).toHaveFocus();
+  });
+
+  it('has no Export button without the export permission', async () => {
+    const manager = makeUser('MANAGER');
+    useAuthStore.getState().setSession('tok', { ...manager, permissions: manager.permissions.filter((p) => p !== 'report:export') });
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter initialEntries={['/matrix']}>
+          <WeeklyMatrixPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await screen.findByRole('table', { name: 'Weekly schedule per employee' });
+    expect(screen.queryByRole('button', { name: 'Export' })).not.toBeInTheDocument();
   });
 });

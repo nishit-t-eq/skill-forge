@@ -11,6 +11,7 @@ import { AssignBundleDrawer } from './AssignBundleDrawer';
 import { CourseDetailsDrawer } from './CourseDetailsDrawer';
 import { fetchWeeklyMatrix, matrixKeys } from './matrixApi';
 import { MatrixGrid, MatrixGridSkeleton } from './MatrixGrid';
+import { useReportDownload } from '@/features/reports/useReportDownload';
 import { MatrixToolbar } from './MatrixToolbar';
 import { OpenCourseContext } from './openCourse';
 import { useMatrixFilters } from './useMatrixFilters';
@@ -20,6 +21,8 @@ export function WeeklyMatrixPage() {
   const { filters, isCurrentWeek, update, prevWeek, nextWeek, thisWeek } = useMatrixFilters();
   const canAssign = useCan('assignment:create');
   const canSeeAttempts = useCan('assignment:read');
+  const canExport = useCan('report:export');
+  const { busy: exporting, download } = useReportDownload();
   const searchRef = useRef<HTMLInputElement>(null);
   const [drawer, setDrawer] = useState<{ open: boolean; ids: string[]; key: number }>({ open: false, ids: [], key: 0 });
   const [courseEnrollmentId, setCourseEnrollmentId] = useState<string | null>(null);
@@ -52,6 +55,11 @@ export function WeeklyMatrixPage() {
         stacks={data?.filters.stacks ?? []}
         managers={data?.filters.managers ?? []}
         canAssign={canAssign}
+        canExport={canExport}
+        exporting={!!exporting}
+        onExport={(format) =>
+          void download('weekly-matrix', { weekStart: filters.weekStart, stack: filters.stack, managerId: filters.managerId, status: filters.status, q: filters.q }, format)
+        }
         onPrevWeek={prevWeek}
         onNextWeek={nextWeek}
         onThisWeek={thisWeek}

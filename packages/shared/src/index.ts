@@ -10,3 +10,4 @@ export * from './passwords';
 export * from './flashcards';
 export * from './guided';
 export * from './certificates';
+export * from './reports';

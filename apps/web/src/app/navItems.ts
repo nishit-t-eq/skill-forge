@@ -72,7 +72,7 @@ export const NAV_ITEMS: NavItem[] = [
     key: 'reports',
     path: '/reports',
     label: 'Reports & Exports',
-    subtitle: 'Dashboards and scheduled exports',
+    subtitle: 'Progress, bench use, course results, certificates and the audit log, with CSV and Excel downloads',
     icon: ChartBar,
     permission: 'report:read',
   },

@@ -13,6 +13,7 @@ import { AuthGuard, PolicyGuard, RateLimitGuard } from './modules/iam/guards';
 import { IamModule } from './modules/iam/iam.module';
 import { LearningModule } from './modules/learning/learning.module';
 import { MatrixModule } from './modules/matrix/matrix.module';
+import { ReportsModule } from './modules/reports/reports.module';
 import { OrgController } from './modules/org/org.controller';
 
 @Module({})
@@ -20,7 +21,7 @@ export class AppModule {
   static forConfig(config: AppConfig): DynamicModule {
     return {
       module: AppModule,
-      imports: [CoreModule.forConfig(config), IamModule, CalendarModule, MatrixModule, DeliveryModule, ContentModule, LearningModule, CertificatesModule],
+      imports: [CoreModule.forConfig(config), IamModule, CalendarModule, MatrixModule, DeliveryModule, ContentModule, LearningModule, CertificatesModule, ReportsModule],
       controllers: [HealthController, OrgController, AuditController],
       providers: [
         { provide: APP_FILTER, useClass: AllExceptionsFilter },

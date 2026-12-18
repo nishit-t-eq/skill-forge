@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
   certificateStatus,
+  type CertificateStatus,
   type CertificateItem,
   type CertificateListQuery,
   type CertificateListResponse,
@@ -68,20 +69,70 @@ export class CertificateService {
 
   /** Everyone's certificates in the viewer's scope: all for tenant-wide roles, the team for managers. */
   async list(actor: Actor, query: CertificateListQuery): Promise<CertificateListResponse> {
-    const visibility = await this.scope.visibility(actor);
-    if (!visibility.all && visibility.userIds.length === 0) return { items: [], total: 0, courses: [] };
     const now = new Date();
+    const scoped = await this.registerQuery(actor, query, now);
+    if (!scoped) return { items: [], total: 0, courses: [] };
+    const [courses, count, rows] = await Promise.all([
+      scoped.courses(),
+      scoped.filtered.select((eb) => eb.fn.countAll<number>().as('n')).executeTakeFirst(),
+      scoped.filtered
+        .select([...COLUMNS])
+        .orderBy('cert.issued_at', 'desc')
+        .orderBy('cert.id', 'desc')
+        .limit(query.limit)
+        .offset(query.offset)
+        .execute(),
+    ]);
+    return { items: rows.map((r) => this.toItem(r as Row, now)), total: Number(count?.n ?? 0), courses };
+  }
+
+  /**
+   * The register as the Certificate register report reads it (ADR-019): the same people, filters and
+   * statuses as the Certificates page, plus "expiring within N days". Newest first; `limit` for a preview.
+   */
+  async registerReport(
+    actor: Actor,
+    query: { status?: CertificateStatus | 'EXPIRING'; expiringWithinDays?: number; courseId?: string; q?: string },
+    limit?: number,
+  ): Promise<{ total: number; courses: { id: string; title: string }[]; items: (CertificateItem & { employeeCode: string | null; verifyUrl: string })[] }> {
+    const now = new Date();
+    const scoped = await this.registerQuery(actor, query, now);
+    if (!scoped) return { total: 0, courses: [], items: [] };
+    let rowsQ = scoped.filtered
+      .select([...COLUMNS, 'u.employee_code'])
+      .orderBy('cert.issued_at', 'desc')
+      .orderBy('cert.id', 'desc');
+    if (limit !== undefined) rowsQ = rowsQ.limit(limit);
+    const [courses, count, rows] = await Promise.all([
+      scoped.courses(),
+      scoped.filtered.select((eb) => eb.fn.countAll<number>().as('n')).executeTakeFirst(),
+      rowsQ.execute(),
+    ]);
+    return {
+      total: Number(count?.n ?? 0),
+      courses,
+      items: rows.map((r) => {
+        const item = this.toItem(r as unknown as Row, now);
+        return { ...item, employeeCode: r.employee_code, verifyUrl: `${this.config.APP_BASE_URL}${item.verifyPath}` };
+      }),
+    };
+  }
+
+  private async registerQuery(
+    actor: Actor,
+    query: { status?: CertificateStatus | 'EXPIRING'; expiringWithinDays?: number; courseId?: string; q?: string },
+    now: Date,
+  ) {
+    const visibility = await this.scope.visibility(actor);
+    if (!visibility.all && visibility.userIds.length === 0) return null;
     let base = this.db
       .selectFrom('certificates as cert')
       .innerJoin('users as u', 'u.id', 'cert.user_id')
       .where('cert.tenant_id', '=', actor.tenantId);
     if (!visibility.all) base = base.where('cert.user_id', 'in', visibility.userIds);
-    const courses = await base
-      .innerJoin('courses as c', 'c.id', 'cert.course_id')
-      .select(['c.id', 'c.title'])
-      .distinct()
-      .orderBy('c.title')
-      .execute();
+    const scopedBase = base;
+    const courses = () =>
+      scopedBase.innerJoin('courses as c', 'c.id', 'cert.course_id').select(['c.id', 'c.title']).distinct().orderBy('c.title').execute();
 
     let filtered = base;
     if (query.courseId) filtered = filtered.where('cert.course_id', '=', query.courseId);
@@ -94,18 +145,11 @@ export class CertificateService {
     else if (status === 'EXPIRED') filtered = filtered.where('cert.revoked_at', 'is', null).where('cert.expires_at', '<=', now);
     else if (status === 'VALID')
       filtered = filtered.where('cert.revoked_at', 'is', null).where((eb) => eb.or([eb('cert.expires_at', 'is', null), eb('cert.expires_at', '>', now)]));
-
-    const [count, rows] = await Promise.all([
-      filtered.select((eb) => eb.fn.countAll<number>().as('n')).executeTakeFirst(),
-      filtered
-        .select([...COLUMNS])
-        .orderBy('cert.issued_at', 'desc')
-        .orderBy('cert.id', 'desc')
-        .limit(query.limit)
-        .offset(query.offset)
-        .execute(),
-    ]);
-    return { items: rows.map((r) => this.toItem(r as Row, now)), total: Number(count?.n ?? 0), courses };
+    else if (status === 'EXPIRING') {
+      const until = new Date(now.getTime() + (query.expiringWithinDays ?? 30) * 86_400_000);
+      filtered = filtered.where('cert.revoked_at', 'is', null).where('cert.expires_at', '>', now).where('cert.expires_at', '<=', until);
+    }
+    return { filtered, courses };
   }
 
   /** The signed-in person's own certificates, newest first. */

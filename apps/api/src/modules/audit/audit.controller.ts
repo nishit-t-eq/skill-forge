@@ -6,6 +6,7 @@ import { AppError } from '../../common/errors';
 import { parse } from '../../common/zod';
 import { DB } from '../../db/database';
 import { ScopeService } from '../iam/scope.service';
+import { AUDIT_LOG_COLUMNS, auditLogQuery } from './audit-log.service';
 
 @Controller('audit-logs')
 export class AuditController {
@@ -21,31 +22,10 @@ export class AuditController {
     // The audit log is tenant-wide (IPs, all actors): department-scoped roles may not read it.
     if (!this.scope.hasTenantScope(actor)) throw AppError.forbidden('Reading the audit log needs tenant-wide access.');
     const q = parse(auditQuerySchema, raw);
-    let qb = this.db
-      .selectFrom('audit_logs as a')
-      .leftJoin('users as u', 'u.id', 'a.actor_id')
-      .select([
-        'a.id',
-        'a.created_at',
-        'a.actor_id',
-        'a.actor_email',
-        'u.full_name',
-        'a.action',
-        'a.resource_type',
-        'a.resource_id',
-        'a.ip_address',
-        'a.user_agent',
-        'a.details',
-      ])
-      .where('a.tenant_id', '=', actor.tenantId)
+    let qb = auditLogQuery(this.db, actor.tenantId, q)
+      .select([...AUDIT_LOG_COLUMNS])
       .orderBy('a.id', 'desc')
       .limit(q.limit + 1);
-    if (q.actorId) qb = qb.where('a.actor_id', '=', q.actorId);
-    if (q.action) qb = qb.where('a.action', 'like', `${q.action.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
-    if (q.resourceType) qb = qb.where('a.resource_type', '=', q.resourceType);
-    if (q.resourceId) qb = qb.where('a.resource_id', '=', q.resourceId);
-    if (q.from) qb = qb.where('a.created_at', '>=', new Date(`${q.from}T00:00:00Z`));
-    if (q.to) qb = qb.where('a.created_at', '<', new Date(new Date(`${q.to}T00:00:00Z`).getTime() + 86_400_000));
     if (q.before) qb = qb.where('a.id', '<', q.before);
     const rows = await qb.execute();
     const page = rows.slice(0, q.limit);

@@ -9,6 +9,7 @@ import { HomeRedirect, NoAccess, RequireAuth, RequirePermission, SessionBootstra
 import { LoginPage } from '@/features/auth/LoginPage';
 import { HolidaysPage } from '@/features/holidays/HolidaysPage';
 import { MyLearningRoutes } from '@/features/my-learning/MyLearningRoutes';
+import { ReportsPage } from '@/features/reports/ReportsPage';
 import { UsersPage } from '@/features/users/UsersPage';
 import { ComingSoonPage } from '@/features/placeholder/ComingSoonPage';
 import { WeeklyMatrixPage } from '@/features/weekly-matrix/WeeklyMatrixPage';
@@ -23,6 +24,7 @@ const BUILT: Record<string, JSX.Element> = {
   audit: <AuditLogPage />,
   certificates: <CertificatesPage />,
   content: <ContentStudioPage />,
+  reports: <ReportsPage />,
 };
 
 function guarded(permission: Permission, element: JSX.Element): JSX.Element {

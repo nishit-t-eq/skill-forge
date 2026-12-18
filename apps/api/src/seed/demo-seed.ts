@@ -457,7 +457,7 @@ export async function seedDemo(db: DB, opts: SeedOptions = {}): Promise<{ tenant
       appBaseUrl: opts.appBaseUrl ?? 'http://localhost:5173',
     });
     const seedCtx: UowContext = { tx, audit: async () => {}, emit: async () => {} };
-    const passed = async (p: { user: string; by: string; bundle: string; reason: 'SKILL_GAP' | 'MANDATORY'; start: string; due: string; passedAt: string; passedCourses: string[] }) => {
+    const passed = async (p: { user: string; by: string; bundle: string; reason: 'SKILL_GAP' | 'MANDATORY'; start: string; due: string; passedAt: string; passedCourses: string[]; scores?: number[] }) => {
       const b = BUNDLES.find((x) => x.key === p.bundle)!;
       const assignmentId = newId();
       const allPassed = b.courses.every((k) => p.passedCourses.includes(k));
@@ -477,6 +477,27 @@ export async function seedDemo(db: DB, opts: SeedOptions = {}): Promise<{ tenant
           .execute();
         if (!done) continue;
         const course = COURSES.find((x) => x.key === key)!;
+        // Quiz attempts behind the pass, one hour apart, the last one passing (for the reports, ADR-019).
+        const scores = p.scores ?? [];
+        for (const [i, score] of scores.entries()) {
+          const ok = i === scores.length - 1;
+          const started = new Date(at.getTime() - (scores.length - i) * 3_600_000);
+          await tx
+            .insertInto('attempts')
+            .values({
+              id: newId(),
+              enrollment_id: enrollmentId,
+              course_version_id: c.versionId,
+              attempt_number: i + 1,
+              status: ok ? 'PASSED' : 'FAILED',
+              started_at: started,
+              submitted_at: new Date(started.getTime() + 20 * 60_000),
+              score,
+              passed: ok,
+              randomization_seed: `demo-${i + 1}`,
+            })
+            .execute();
+        }
         const issued = await issuer.issue(seedCtx, {
           enrollmentId,
           tenantId,
@@ -490,9 +511,9 @@ export async function seedDemo(db: DB, opts: SeedOptions = {}): Promise<{ tenant
       }
       return certificates;
     };
-    await passed({ user: 'kiran', by: 'mgrEng', bundle: 'AI-TOOL-USAGE', reason: 'SKILL_GAP', start: '2026-12-02', due: '2026-12-04', passedAt: '2026-12-03T14:20:00Z', passedCourses: ['aiTools'] });
-    await passed({ user: 'liam', by: 'mgrSales', bundle: 'SECURITY-MANDATORY', reason: 'MANDATORY', start: '2026-12-02', due: '2026-12-31', passedAt: '2026-12-04T10:05:00Z', passedCourses: ['security'] });
-    const [revoked] = await passed({ user: 'priya', by: 'mgrEng', bundle: 'AI-TOOL-USAGE', reason: 'SKILL_GAP', start: '2026-12-02', due: '2026-12-04', passedAt: '2026-12-02T16:45:00Z', passedCourses: ['aiTools'] });
+    await passed({ user: 'kiran', by: 'mgrEng', bundle: 'AI-TOOL-USAGE', reason: 'SKILL_GAP', start: '2026-12-02', due: '2026-12-04', passedAt: '2026-12-03T14:20:00Z', passedCourses: ['aiTools'], scores: [90] });
+    await passed({ user: 'liam', by: 'mgrSales', bundle: 'SECURITY-MANDATORY', reason: 'MANDATORY', start: '2026-12-02', due: '2026-12-31', passedAt: '2026-12-04T10:05:00Z', passedCourses: ['security'], scores: [60, 85] });
+    const [revoked] = await passed({ user: 'priya', by: 'mgrEng', bundle: 'AI-TOOL-USAGE', reason: 'SKILL_GAP', start: '2026-12-02', due: '2026-12-04', passedAt: '2026-12-02T16:45:00Z', passedCourses: ['aiTools'], scores: [80] });
     if (revoked) {
       await tx
         .updateTable('certificates')

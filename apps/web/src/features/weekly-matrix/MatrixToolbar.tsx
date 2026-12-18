@@ -1,6 +1,8 @@
 import { CalendarDays, ChevronLeft, ChevronRight, Plus, Search } from 'lucide-react';
 import { forwardRef, useEffect, useId, useState } from 'react';
+import type { ExportFormat } from '@skillforge/shared';
 import { Button } from '@/components/ui/Button';
+import { ExportMenu } from '@/features/reports/ExportMenu';
 import { formatWeekRange } from '@/lib/formatters';
 import { MATRIX_STATUSES, type MatrixFilters, type MatrixStatus } from './matrixApi';
 
@@ -10,6 +12,10 @@ export interface MatrixToolbarProps {
   stacks: string[];
   managers: { id: string; fullName: string }[];
   canAssign: boolean;
+  /** Shows the Export menu (current week and filters, as CSV or Excel). */
+  canExport?: boolean;
+  exporting?: boolean;
+  onExport?: (format: ExportFormat) => void;
   onPrevWeek: () => void;
   onNextWeek: () => void;
   onThisWeek: () => void;
@@ -21,7 +27,7 @@ const selectClass =
   'h-9 rounded-md border border-border-strong bg-surface px-2 text-sm text-fg hover:bg-surface-hover max-w-[220px]';
 
 export const MatrixToolbar = forwardRef<HTMLInputElement, MatrixToolbarProps>(function MatrixToolbar(
-  { filters, isCurrentWeek, stacks, managers, canAssign, onPrevWeek, onNextWeek, onThisWeek, onChange, onAssign },
+  { filters, isCurrentWeek, stacks, managers, canAssign, canExport, exporting, onExport, onPrevWeek, onNextWeek, onThisWeek, onChange, onAssign },
   searchRef,
 ) {
   const ids = { stack: useId(), manager: useId(), status: useId(), search: useId() };
@@ -117,6 +123,8 @@ export const MatrixToolbar = forwardRef<HTMLInputElement, MatrixToolbarProps>(fu
             className="h-9 w-52 rounded-md border border-border-strong bg-surface pl-8 pr-2 text-sm text-fg placeholder:text-fg-muted"
           />
         </div>
+
+        {canExport && onExport && <ExportMenu onExport={onExport} busy={exporting} />}
 
         {canAssign && (
           <Button variant="primary" onClick={onAssign}>

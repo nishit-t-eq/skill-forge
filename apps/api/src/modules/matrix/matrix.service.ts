@@ -16,6 +16,9 @@ import { HolidayService } from '../calendar/holiday.service';
 import { WorkPatternService } from '../calendar/work-pattern.service';
 import { ScopeService } from '../iam/scope.service';
 
+/** A matrix block plus whether its training is done (for reports). */
+export type DayBlock = MatrixBlock & { completed: boolean };
+
 export function todayUtc(): string {
   return new Date().toISOString().slice(0, 10);
 }
@@ -85,31 +88,9 @@ export class MatrixService {
     const userIds = users.map((u) => u.id);
     if (userIds.length === 0) return { weekStart, days, holidays, rows: [], filters: { stacks, managers } };
 
-    const [capacity, allocations, blocks, overdue] = await Promise.all([
+    const [capacity, byUserDay, overdue] = await Promise.all([
       this.patterns.capacityMap(actor.tenantId, userIds, days),
-      this.db
-        .selectFrom('resource_allocations')
-        .select(['user_id', 'allocation_date', 'project_name', 'hours'])
-        .where('tenant_id', '=', actor.tenantId)
-        .where('user_id', 'in', userIds)
-        .where('allocation_date', '>=', firstDay)
-        .where('allocation_date', '<=', lastDay)
-        .orderBy('project_name')
-        .execute(),
-      this.db
-        .selectFrom('learning_schedule_blocks as b')
-        .innerJoin('courses as c', 'c.id', 'b.course_id')
-        .leftJoin('enrollments as e', (j) =>
-          j.onRef('e.assignment_id', '=', 'b.assignment_id').onRef('e.course_id', '=', 'b.course_id'),
-        )
-        .select(['b.user_id', 'b.schedule_date', 'b.planned_hours', 'b.block_type', 'b.status', 'c.title', 'e.progress_pct', 'e.id as enrollment_id'])
-        .where('b.tenant_id', '=', actor.tenantId)
-        .where('b.user_id', 'in', userIds)
-        .where('b.schedule_date', '>=', firstDay)
-        .where('b.schedule_date', '<=', lastDay)
-        .where('b.status', '<>', 'SKIPPED')
-        .orderBy('c.title')
-        .execute(),
+      this.dayBlocks(actor.tenantId, userIds, firstDay, lastDay),
       this.db
         .selectFrom('assignments as a')
         .innerJoin('enrollments as e', 'e.assignment_id', 'a.id')
@@ -125,29 +106,9 @@ export class MatrixService {
     ]);
     const overdueSet = new Set(overdue.map((o) => o.assignee_id));
 
-    const byUserDay = new Map<string, MatrixBlock[]>();
-    const push = (userId: string, date: string, block: MatrixBlock) => {
-      const key = `${userId}|${date}`;
-      const list = byUserDay.get(key) ?? [];
-      list.push(block);
-      byUserDay.set(key, list);
-    };
-    for (const a of allocations) push(a.user_id, a.allocation_date, { kind: 'PROJECT', title: a.project_name, hours: Number(a.hours) });
-    for (const b of blocks) {
-      push(b.user_id, b.schedule_date, {
-        kind: 'LEARNING',
-        title: b.title,
-        hours: Number(b.planned_hours),
-        status: b.status,
-        blockType: b.block_type,
-        progressPct: b.progress_pct === null ? undefined : Number(b.progress_pct),
-        ...(b.enrollment_id ? { enrollmentId: b.enrollment_id } : {}),
-      });
-    }
-
     let rows: MatrixRow[] = users.map((u) => {
       const rowDays = days.map((date) => {
-        const dayBlocks = byUserDay.get(`${u.id}|${date}`) ?? [];
+        const dayBlocks = (byUserDay.get(`${u.id}|${date}`) ?? []).map(({ completed: _completed, ...b }) => b);
         const holiday = holidayName.get(date) ?? null;
         const capacityHours = capacity.get(u.id)?.get(date) ?? 0;
         return {
@@ -176,5 +137,60 @@ export class MatrixService {
     if (query.status === 'OVERDUE') rows = rows.filter((r) => r.hasOverdue);
 
     return { weekStart, days, holidays, rows, filters: { stacks, managers } };
+  }
+
+  /**
+   * Project and learning blocks per `userId|date` between two dates, as the matrix shows them. A learning
+   * block is `completed` when it is marked done or its course has been passed. Shared with the Bench
+   * utilization report (ADR-019), so both use the same hours.
+   */
+  async dayBlocks(tenantId: string, userIds: readonly string[], firstDay: string, lastDay: string): Promise<Map<string, DayBlock[]>> {
+    const byUserDay = new Map<string, DayBlock[]>();
+    if (userIds.length === 0) return byUserDay;
+    const [allocations, blocks] = await Promise.all([
+      this.db
+        .selectFrom('resource_allocations')
+        .select(['user_id', 'allocation_date', 'project_name', 'hours'])
+        .where('tenant_id', '=', tenantId)
+        .where('user_id', 'in', [...userIds])
+        .where('allocation_date', '>=', firstDay)
+        .where('allocation_date', '<=', lastDay)
+        .orderBy('project_name')
+        .execute(),
+      this.db
+        .selectFrom('learning_schedule_blocks as b')
+        .innerJoin('courses as c', 'c.id', 'b.course_id')
+        .leftJoin('enrollments as e', (j) =>
+          j.onRef('e.assignment_id', '=', 'b.assignment_id').onRef('e.course_id', '=', 'b.course_id'),
+        )
+        .select(['b.user_id', 'b.schedule_date', 'b.planned_hours', 'b.block_type', 'b.status', 'c.title', 'e.progress_pct', 'e.id as enrollment_id', 'e.status as enrollment_status'])
+        .where('b.tenant_id', '=', tenantId)
+        .where('b.user_id', 'in', [...userIds])
+        .where('b.schedule_date', '>=', firstDay)
+        .where('b.schedule_date', '<=', lastDay)
+        .where('b.status', '<>', 'SKIPPED')
+        .orderBy('c.title')
+        .execute(),
+    ]);
+    const push = (userId: string, date: string, block: DayBlock) => {
+      const key = `${userId}|${date}`;
+      const list = byUserDay.get(key) ?? [];
+      list.push(block);
+      byUserDay.set(key, list);
+    };
+    for (const a of allocations) push(a.user_id, a.allocation_date, { kind: 'PROJECT', title: a.project_name, hours: Number(a.hours), completed: false });
+    for (const b of blocks) {
+      push(b.user_id, b.schedule_date, {
+        kind: 'LEARNING',
+        title: b.title,
+        hours: Number(b.planned_hours),
+        status: b.status,
+        blockType: b.block_type,
+        progressPct: b.progress_pct === null ? undefined : Number(b.progress_pct),
+        ...(b.enrollment_id ? { enrollmentId: b.enrollment_id } : {}),
+        completed: b.status === 'COMPLETED' || b.enrollment_status === 'PASSED',
+      });
+    }
+    return byUserDay;
   }
 }
