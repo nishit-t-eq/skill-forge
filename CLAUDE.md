@@ -36,3 +36,9 @@ The connector cannot overwrite file contents, so each sync replaces files:
    `contentMimeType: text/markdown`, `disableConversionToGoogleType: true`.
 2. Only after every upload succeeds, `trash_file` the previous Drive copies of those files.
 3. Tell the user which files were synced.
+
+## Documentation as we go
+Every change ships with its documentation in the same commit or the next one, before moving to new work:
+- User-facing behaviour: README (features, sign-in, settings) and, for admins, `docs/admin-deployment-guide.md`.
+- Operations (new settings, commands, failure modes): `docs/operations-runbook.md`.
+- Decisions: an ADR in `.10x/adrs/`, plus the role notes, `status.md` and `handoff.md` under `.10x/`, synced to Drive.
