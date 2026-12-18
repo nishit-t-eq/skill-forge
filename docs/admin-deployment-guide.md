@@ -202,6 +202,30 @@ sign-in refused, relay does not accept the server's IP address).
 
 To turn email off again, empty `SMTP_HOST` and restart. Waiting emails are then marked skipped, not sent later.
 
+### Let webhooks reach other company systems
+A Super Admin can make SkillForge send messages (webhooks) to other company systems, and give those systems API keys
+to send project allocations to SkillForge (ADR-023). There is nothing to install. Two things may need you:
+
+**1. Outgoing HTTPS from the server.** The worker connects to each receiving system's `https://` address on port 443
+(or the port in the address). If the server's outgoing traffic is filtered, ask the network team to allow outgoing
+HTTPS from the SkillForge server to those systems (the Super Admin knows the addresses). Check from the server:
+`curl -sS -o /dev/null -w '%{http_code}\n' https://<receiver host>/` (any number means the connection works;
+`Connection timed out` means a firewall). Incoming calls from the other systems come in through nginx on the normal
+`https://<SERVER_NAME>/api/v1/integrations/...` address, so nothing changes there; if the server's incoming HTTPS is
+limited to office networks, allow the other systems' addresses too.
+
+**2. Receivers inside the company network.** For safety, SkillForge refuses to send webhooks to private addresses
+(`10.x`, `172.16-31.x`, `192.168.x`, `127.0.0.1` and similar). If a receiving system is inside the network, list it in
+`/etc/skillforge/skillforge.env` (Docker: `deploy/.env.prod`), comma-separated host names, IP addresses or ranges:
+```
+WEBHOOK_ALLOW_PRIVATE_HOSTS=hr.internal.example,10.20.0.0/16
+```
+then `systemctl restart skillforge-api skillforge-worker` (Docker: `docker compose ... up -d`). List only the systems
+that need it. Cloud metadata and link-local addresses stay blocked whatever is listed. If the receiver uses a
+certificate from a company certificate authority (setup without Docker), also add
+`NODE_EXTRA_CA_CERTS=/etc/skillforge/company-ca.pem` (the CA file, readable by the `skillforge` user) and restart; with
+Docker, ask the developers. More: [runbook section 19](operations-runbook.md#19-integration-api-and-webhooks).
+
 ## Later: move to Docker
 Plan it once the setup without Docker has run well for a while. Uploaded files stay in the same folder.
 

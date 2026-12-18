@@ -16,7 +16,7 @@ API and worker containers). A server can move from the setup without Docker to D
 |---|---|---|---|---|
 | web | `skillforge-web` image | `nginx` package, `/etc/nginx/conf.d/skillforge.conf` | TLS, static app, proxies `/api` | `https://<host>/health` |
 | api | `skillforge-api` image | `skillforge-api` systemd service | REST API, file uploads and downloads | `GET /health` → `{status, checks:{mysql,redis,files}, details:{filesDiskSpace}}` (503 when degraded) |
-| worker | `skillforge-api` image (`node dist/worker.js`) | `skillforge-worker` systemd service | Outbox relay; removes unfinished uploads older than 24 hours; every 6 hours removes files deleted more than 30 days ago (section 13); email notifications (section 17); every 30 seconds runs a data purge a Super Admin confirmed (section 18); later exports and webhooks | logs `worker started` |
+| worker | `skillforge-api` image (`node dist/worker.js`) | `skillforge-worker` systemd service | Outbox relay; removes unfinished uploads older than 24 hours; every 6 hours removes files deleted more than 30 days ago (section 13); email notifications (section 17); every 30 seconds runs a data purge a Super Admin confirmed (section 18); every 5 seconds sends webhooks (section 19); later exports | logs `worker started` |
 | mysql | `mysql:8.4` image | `mysql` service | Primary database, binary logs on (14 days) | `mysqladmin ping` |
 | redis | `redis:7-alpine` image | `redis-server` service | Sessions (refresh tokens), rate limits, sign-in state | `redis-cli ping` |
 
@@ -108,6 +108,8 @@ still works with the newer schema. Never edit an applied migration (the runner r
 | Uploads fail with "Wait for your other uploads to finish" (`TOO_MANY_UPLOADS`) | Nothing to fix | The person has 3 uploads running; the app queues the rest. See section 13 |
 | A data purge stays "Waiting to start" | Worker running? Worker logs | Start or restart the worker. See section 18 |
 | A data purge "Stopped with an error" | Error on the Purges list; worker logs `retention purge finished` | See section 18, "When a purge fails" |
+| A company system says it gets no webhooks | Webhooks card: endpoint On? Deliveries list | See section 19, "Delivery troubleshooting" |
+| The resource system gets `401 INVALID_API_KEY` or `429` | API keys card: status, last used | See section 19, "API keys" |
 
 ## 8. Yearly maintenance
 - Before 2028: split the `pmax` partition of `attempt_events` into yearly partitions (`ALTER TABLE attempt_events REORGANIZE PARTITION pmax INTO (...)`).
@@ -523,7 +525,7 @@ is limited to 5 a minute), `GET` and `PUT /api/v1/my/notification-settings` (any
 
 ## 18. Data retention and purge
 SkillForge keeps every record forever (ADR-022). There is no automatic clean-up. A Super Admin can permanently remove
-old records of six kinds from **Integrations & Retention → Data retention**. Deleted courses and bundles can be
+old records of seven kinds from **Integrations & Retention → Data retention**. Deleted courses and bundles can be
 restored from **Content Studio → Archived / Deleted**.
 
 **When to use it**
@@ -542,6 +544,7 @@ from today in UTC dates; rows older than 00:00 UTC on the cutoff date go)
 | Email history | `email_notifications` | SENT, FAILED and SKIPPED | PENDING |
 | Flashcard sessions | `flashcard_sessions` | sessions started before the cutoff | `flashcard_progress` (cards learned) |
 | Guided Learning checkpoint tries | `guided_checkpoint_tries` | tries before the cutoff | `guided_step_progress` (steps done, best scores, reflections) |
+| Webhook delivery history | `webhook_deliveries` | DELIVERED and FAILED | PENDING and RETRYING (still being tried) |
 
 **Why the rest cannot be purged**: people are never hard-deleted (offboarded people keep their history); courses,
 versions, enrollments, results and certificates are the training record and are checked by verification links;
@@ -630,3 +633,108 @@ progress do not exist in the app yet.
 `POST /api/v1/retention/purge`, `GET /api/v1/retention/jobs/:id/receipt`, `GET /api/v1/retention/jobs/:id/archive`.
 Restore: `GET /api/v1/courses/deleted`, `POST /api/v1/courses/:id/restore` (`content:manage`),
 `GET /api/v1/bundles/deleted`, `POST /api/v1/bundles/:id/restore` (`bundle:manage`).
+
+## 19. Integration API and webhooks
+Other company systems talk to SkillForge with API keys, and SkillForge tells them about training with signed webhooks
+(ADR-023). The guide for the teams that build those connections, with examples: [Integration API guide](integration-api-guide.md).
+
+**Setting** (optional; restart the API and the worker after a change)
+| Setting | Default | Notes |
+|---|---|---|
+| `WEBHOOK_ALLOW_PRIVATE_HOSTS` | empty | Company systems with private addresses that may receive webhooks: comma-separated host names (exact), IP addresses or ranges, e.g. `hr.internal.example,10.20.0.0/16`. Empty: webhooks go to public addresses only. A wrong entry stops the API and worker from starting with a clear message. Link-local and cloud metadata addresses (`169.254.0.0/16`, `fe80::/10`, `fd00:ec2::254`) are never allowed |
+
+Webhook signing secrets are stored encrypted with a key derived from `CERT_SIGNING_SECRET`. If that value is ever
+changed (only when it leaked, section 14), every webhook endpoint needs **New secret** and the receivers need the new
+secrets; until then deliveries fail with "The signing secret cannot be read".
+
+**API keys**
+- Created and revoked by a Super Admin on **Integrations & Retention → API keys**. The full key is shown once; the
+  database has only `api_keys.secret_sha256`. A lost key cannot be recovered: create a new one.
+- **Rotation** (yearly, when someone who knew the key leaves, or if it may have leaked): create a new key with the same
+  permissions, give it to the other system's team, check **Last used** changes for the new key, then **Revoke** the old
+  one. A leaked key: revoke first, then create the new one.
+- `401 INVALID_API_KEY`: wrong, revoked or expired key (expiry is the end of the chosen day, UTC). `403`: the key
+  lacks the permission, or was used on a route other than the integration routes. `429 RATE_LIMITED`: more than 120
+  requests a minute for that key (Redis counter `rl:apikey:<key id>:<minute>`).
+- Keys act for one company. Writes are audited with `actor_id` empty and `actor_email` `api-key:sfk_<id>_ (<name>)`.
+
+**Inbound allocation sync** (`POST /api/v1/integrations/resource-sync`): updates `users.resource_model` and replaces the
+person's `resource_allocations` rows with `source = 'RESOURCE_SYNC'` for the week sent; manual rows stay. The Weekly
+Matrix and the bench report read the same rows. Each call is one `integration.resource_sync` audit entry with the
+counts. A record reported `invalid` or `unknown_employee` changed nothing.
+To see what a system sent for a person:
+`SELECT allocation_date, project_name, hours, updated_at FROM resource_allocations WHERE user_id = '<id>' AND source = 'RESOURCE_SYNC' ORDER BY allocation_date DESC LIMIT 20;`
+
+**How webhooks are sent**
+- The worker turns `assignment.created`, `assignment.completed` and `certificate.issued` events from the outbox into
+  rows in `webhook_deliveries`, one per event per endpoint that is on and wants that event (a replayed event never
+  makes a second row). The exact body is stored, so every retry sends the same bytes.
+- Every 5 seconds the worker sends due deliveries, 5 at a time, 10 seconds each at most, signed with the endpoint's
+  secret (`X-SkillForge-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, t.body)>`), with `X-SkillForge-Event` and
+  `X-SkillForge-Delivery`. Any `2xx` is delivered. Redirects are not followed. The first 500 characters of the answer
+  are kept.
+- A failure waits 1 minute, 5 minutes, 30 minutes, 2 hours and 6 hours; the 6th failure is final (`FAILED`). A delivery
+  being sent is held for 2 minutes, so a worker stopped mid-send tries it again (the receiver may get it twice).
+- Before connecting, the host name is looked up and every address checked (also when the endpoint is saved). Private,
+  loopback, carrier-grade NAT, link-local, metadata, multicast and reserved addresses are refused unless allowed above.
+
+**Statuses** (`webhook_deliveries.status`)
+| Status | Meaning |
+|---|---|
+| `PENDING` (Waiting) | Not tried yet |
+| `RETRYING` (Will try again) | Failed; `next_retry_at` is the next try |
+| `DELIVERED` | The receiver answered 2xx |
+| `FAILED` | Six tries failed, the endpoint was turned off or deleted, or the secret could not be read. Not tried again |
+
+**Endpoints turned off after failures**: 50 failed tries in a row (test events do not count; any delivered message
+resets the count) turn the endpoint off (`is_active = 0`, `disabled_reason = 'TOO_MANY_FAILURES'`), audited
+`webhook.auto_disabled` by the system. The card shows a red notice. Events while it is off are not kept for later;
+deliveries already waiting become FAILED when their turn comes. To recover: fix the receiver, **Send test event**
+until it shows delivered, then **Turn on** (this clears the count). To list them:
+`SELECT name, target_url, disabled_at FROM webhook_subscriptions WHERE disabled_reason = 'TOO_MANY_FAILURES' AND deleted_at IS NULL;`
+
+**Delivery troubleshooting** (the error is on **Deliveries** and in `webhook_deliveries.last_error`)
+| Error | Cause | Fix |
+|---|---|---|
+| `... points to 10.x.x.x, a private or internal address` | The receiver's name resolves inside the network | If it is a company system, add its host name or range to `WEBHOOK_ALLOW_PRIVATE_HOSTS` and restart; otherwise the address is wrong |
+| `... a link-local, metadata or reserved address` | Address in `169.254.x.x` and similar | Never allowed; use the receiver's real address |
+| `The host name ... could not be found` / `getaddrinfo ENOTFOUND` | DNS | Check the address; from the server `getent hosts <host>` |
+| `connect ETIMEDOUT` / `No answer within 10 seconds` | Firewall blocks outgoing HTTPS, or the receiver is slow | Allow outgoing 443 to the receiver (admin guide); the receiver should answer first and work afterwards |
+| `connect ECONNREFUSED` | Nothing listening at that address | The receiver is down |
+| Certificate errors (`unable to verify the first certificate`, `CERT_HAS_EXPIRED`) | The receiver's TLS certificate is not trusted or expired | The receiver must use a valid certificate; for a company CA (without Docker), add it with `NODE_EXTRA_CA_CERTS` in the settings file (admin guide) |
+| `The receiver answered 401` / `403` | The receiver rejects the signature | It must check the raw body and use the current secret; after **New secret** it needs the new one |
+| `The receiver answered 3xx (redirects are not followed)` | Old address | Update the endpoint address |
+| `The signing secret cannot be read` | `CERT_SIGNING_SECRET` changed | **New secret** on the endpoint |
+
+Useful queries:
+`SELECT status, COUNT(*) FROM webhook_deliveries WHERE created_at > NOW() - INTERVAL 1 DAY GROUP BY status;`
+`SELECT id, event_type, attempts, last_status_code, last_error, next_retry_at FROM webhook_deliveries WHERE status IN ('RETRYING', 'FAILED') ORDER BY id DESC LIMIT 20;`
+To send FAILED deliveries again after fixing the cause (they keep their delivery number):
+`UPDATE webhook_deliveries SET status = 'RETRYING', attempts = 0, next_retry_at = NOW() WHERE status = 'FAILED' AND is_test = 0 AND created_at > NOW() - INTERVAL 2 DAY;`
+Worker logs: `tried to send webhooks` with the count, or `sending webhooks failed`.
+
+`webhook_deliveries` keeps every delivery; old delivered and failed rows can be removed with the retention console
+(section 18, **Webhook delivery history**).
+
+**Audit**
+| What | Audit action | By | Details |
+|---|---|---|---|
+| API key created | `api_key.create` | the Super Admin | name, permissions, expiry, key prefix (never the key) |
+| API key revoked | `api_key.revoke` | the Super Admin | name, key prefix |
+| Allocations synced | `integration.resource_sync` | the API key (or the signed-in admin) | records, updated, unknown_employee, invalid, key id and name |
+| Endpoint added | `webhook.create` | the Super Admin | name, address, events (never the secret) |
+| Endpoint changed, turned off or on | `webhook.update` | the Super Admin | before and after of what changed |
+| New secret | `webhook.rotate_secret` | the Super Admin | name |
+| Endpoint deleted | `webhook.delete` | the Super Admin | name, address |
+| Test event | `webhook.test` | the Super Admin | delivered or not, answer code, error |
+| Endpoint turned off after 50 failures | `webhook.auto_disabled` | the system | name, failures |
+
+Reading the training status is not audited (it changes nothing); the key's **Last used** shows it is being used.
+Webhook sends are not audited; `webhook_deliveries` is the record.
+
+**Routes**: with an API key: `POST /api/v1/integrations/resource-sync` (`resource-sync:write`; also a signed-in user
+with `integration:resource-sync`), `GET /api/v1/integrations/users/:email/training-status` (`training-status:read`).
+Super Admin (`integration:manage`): `GET`/`POST /api/v1/admin/api-keys`, `POST /api/v1/admin/api-keys/:id/revoke`,
+`GET`/`POST /api/v1/admin/webhooks`, `PATCH`/`DELETE /api/v1/admin/webhooks/:id`,
+`POST /api/v1/admin/webhooks/:id/rotate-secret`, `POST /api/v1/admin/webhooks/:id/test` (10 a minute),
+`GET /api/v1/admin/webhooks/:id/deliveries`.

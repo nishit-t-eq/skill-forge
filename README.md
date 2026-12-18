@@ -252,9 +252,40 @@ that is only deleted does not block it, and publishing then asks for it to be re
 | Email history | sent, failed and skipped emails | emails still waiting |
 | Flashcard sessions | one row per session started | cards learned and progress |
 | Guided Learning checkpoint tries | each try with its answers | step progress and best scores |
+| Webhook delivery history | delivered and failed webhook messages | messages still being tried |
 
 People, courses, versions, enrollments, results, certificates and files are never removed here. Details:
 [runbook section 18](docs/operations-runbook.md#18-data-retention-and-purge).
+
+## Features: Integration API and webhooks
+Other company systems can talk to SkillForge (ADR-023, master spec section 13). Full details, examples and a
+signature check in Node.js: [Integration API guide](docs/integration-api-guide.md).
+
+- **API keys** (Super Admin, **Integrations & Retention → API keys**): a name, what the key may do (send allocations
+  and bench time, read training status) and an optional last day. The full key (`sfk_...`) is shown once; only a hash
+  is stored. Keys work only on the integration routes, for one company, at most 120 requests a minute. **Revoke**
+  stops a key at once. The page shows when each key was last used. Audited: `api_key.create`, `api_key.revoke`.
+- **Allocation sync** (`POST /api/v1/integrations/resource-sync`): the resource system sends up to 500 person-weeks
+  per call (resource model and project hours per day). The Weekly Matrix shows them straight away; bench time is
+  worked out from working hours minus allocations. Sending a week again replaces it. Each record gets its own result:
+  `updated`, `unknown_employee` or `invalid` with the reasons.
+- **Training status** (`GET /api/v1/integrations/users/{email}/training-status`): a person's active assignments with
+  progress, training hours planned today and certificates with their verification links. Flagged exams come with the
+  exam integrity engine later.
+- **Webhooks** (Super Admin, **Integrations & Retention → Webhooks**): SkillForge sends `assignment.created`,
+  `assignment.completed` and `certificate.issued` to `https://` addresses, signed with a secret per endpoint
+  (`X-SkillForge-Signature`). Failed messages are tried again after 1 minute, 5 minutes, 30 minutes, 2 hours and 6
+  hours. After 50 failed tries in a row the endpoint is turned off and the page says so. **Send test event**,
+  **Deliveries** (the last 50), **Turn off/on**, **New secret** and **Delete** are on each endpoint. Exam submitted,
+  exam flagged and person offboarded events come later.
+- Webhooks are never sent to private, loopback, link-local or cloud metadata addresses, unless the server
+  administrator lists a company system in `WEBHOOK_ALLOW_PRIVATE_HOSTS`. Old delivery records can be removed with the
+  retention console (**Webhook delivery history**).
+
+New setting (optional): `WEBHOOK_ALLOW_PRIVATE_HOSTS`, empty by default: comma-separated host names, IP addresses or
+ranges of company systems with private addresses that may receive webhooks, for example
+`hr.internal.example,10.20.0.0/16`. Details: [runbook section 19](docs/operations-runbook.md#19-integration-api-and-webhooks)
+and the [admin guide](docs/admin-deployment-guide.md#let-webhooks-reach-other-company-systems).
 
 ## Tests
 ```bash
