@@ -150,6 +150,37 @@ The **Weekly Matrix** toolbar has an **Export** button: the week and filters on 
 - Not built yet: the integrity report and activity over time. They need the exam integrity engine and activity
   tracking. Numbers come straight from the live data; see [runbook section 15](docs/operations-runbook.md#15-reports-and-exports).
 
+## Features: People import from a CSV file
+On **Users & Roles**, **Import from CSV** adds new people and updates people already in SkillForge from a CSV
+file (ADR-020). It is for Super Admins and L&D Admins with company-wide access. It is the fallback until the
+Google directory sync is built, and works on its own.
+
+- **The file.** Download the template from the import screen. The first row names the columns, in any order and
+  any letter case: `email,full_name,employee_code,job_title,tech_stack,department,manager_email,weekly_capacity_hours`.
+  `email` is always needed and `full_name` for new people; the rest are optional. A blank cell keeps what is there
+  now, so the import never clears a value. Unknown columns are ignored with a note. Save from Excel as
+  **CSV UTF-8**. Up to 2,000 people and 1 MB per file. A sample is in
+  [docs/samples/people-import-sample.csv](docs/samples/people-import-sample.csv).
+- **Matching.** People are matched by email only, ignoring letter case. Emails must be on the company's own domain.
+  Employee codes must stay unique.
+- **Departments and tech stacks** must already exist, so spelling mistakes show up as errors. Tick **Create
+  missing departments and stacks** to create the new ones instead (new departments are top-level).
+- **Managers** must be in the same file or already in SkillForge, not offboarded, and the chain of managers must
+  not loop back.
+- **Weekly hours** are spread evenly over Monday to Friday from today: 40 becomes 8 hours a day, 30 becomes 6.
+  A total that does not split into quarter hours (for example 39) keeps the current hours, with a warning. If the
+  weekly total matches the current one, a flexible week such as "Friday off" is kept.
+- **Preview first.** Nothing is saved until you press **Apply**. Each row shows New, Update (with the changed
+  fields), No change, or Error with the reason. Filter by All, New, Updates, Errors or No change. **Apply** stays
+  off while any row has an error: fix the file and upload it again.
+- **Apply** saves every row in one go, or nothing. If someone changed a person, a department or a manager since the
+  preview, the screen shows a fresh preview to check before applying again.
+- **What it never does**: delete or offboard anyone, change roles, passwords or Google accounts. New people get the
+  Employee role and can sign in with Google using their work email; for password sign-in, set a temporary password
+  on their row.
+- The audit log gets one `user.import` entry with the file name and counts, plus the usual `work_pattern.set` entry
+  for each person whose hours changed. Details: [runbook section 16](docs/operations-runbook.md#16-people-import-from-a-csv-file).
+
 ## Tests
 ```bash
 pnpm lint && pnpm typecheck && pnpm test

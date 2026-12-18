@@ -375,3 +375,65 @@ a second. Plan the rollup table and background exports when any of these happens
 - normal downloads pass 5,000 rows, or people hit the 50,000-row limit;
 - downloads make other pages slow while they run.
 
+
+## 16. People import from a CSV file
+**Import from CSV** on Users & Roles (ADR-020). No new setting, job, command or database change. It is the fallback
+for the Google directory sync (spec 9.2), which is not built yet.
+
+**How to import**
+1. Sign in as a Super Admin or an L&D Admin (company-wide). Open **Users & Roles**, then **Import from CSV**.
+2. Download the template, fill it in (or export from the HR spreadsheet with the same column names) and save it as
+   **CSV UTF-8**. At most 2,000 people and 1 MB per file; split larger lists.
+3. Choose the file. Tick **Create missing departments and stacks** only when the file is meant to add new ones.
+4. Press **Preview**. Nothing is saved. Check the **Errors** filter first, then **Updates**.
+5. With no errors, press **Apply**. Every row is saved in one transaction, or none.
+
+**Routes** (both take `multipart/form-data`: the file in a field named `file`, and `createMissing` = `true` or `false`)
+- `POST /api/v1/users/import/preview`: the result for every row, the counts and a `previewToken`. Not audited.
+- `POST /api/v1/users/import/apply`: the same file and option plus `previewToken`. Answers the counts.
+- Both need `user:manage` and the Super Admin or L&D Admin role with company-wide scope; anyone else gets 403.
+
+**Rules** (all in `packages/shared/src/people-import.ts`)
+- Matched by email only, ignoring letter case. A blank cell keeps the current value; the import never clears one.
+- Never deletes, offboards, reactivates, or changes roles, passwords or Google accounts. New people: role Employee
+  (own scope), status Active, resource model Bench, no password, no Google account until their first Google sign-in.
+- Weekly hours: the total ÷ 5 for each weekday, from today (UTC), through the work-pattern rules (ADR-009). The same
+  weekly total as today keeps the current pattern. A total that does not split into quarter hours keeps the current
+  pattern with a warning.
+- A department or tech stack is known when a department has that name, or someone or a bundle already has that
+  stack. Names match ignoring letter case and keep the stored spelling.
+
+**Errors and fixes**
+| Message | Fix |
+|---|---|
+| The file is not saved as UTF-8 text | In Excel, **Save as** → **CSV UTF-8 (Comma delimited)**. |
+| The first row must name the columns, and one of them must be "email" | Start from the template. Excel files (.xlsx) and files separated by semicolons are not read. |
+| A quote opened on line N is never closed | Fix the quotes on that line (a value with a comma must be in double quotes). |
+| The file is larger than 1 MB / has more than 2,000 people | Split it into smaller files and import them one after the other. |
+| This row has more values than the first row has column names | A stray comma: put the value in double quotes. |
+| The email must end in @<domain> | Only the company's own domain (`tenants.primary_domain`). |
+| This email is in the file more than once | Keep one row per person. |
+| This email belongs to a deleted account | The account was deleted earlier. It cannot be re-created by import. |
+| Full name is needed for a new person | Add `full_name` for people who are not in SkillForge yet. |
+| Employee code X already belongs to … / is also used on line N | Codes must be unique. Two people can swap codes in the same file. |
+| There is no department called "X" / No one is in the tech stack "X" yet | Fix the spelling, or tick **Create missing departments and stacks**. |
+| More than one department is called "X" | Rename one of the departments first (there is no screen for this yet: ask the developers). |
+| The manager … is not in the file or in SkillForge / has left the company | Add the manager to the file, or correct their email. |
+| The manager chain loops back to this person | Two people would manage each other (directly or through others). |
+| Weekly hours must be more than 0 and at most 60 / is not a number | Use a number like 40 or 37.5. |
+| Something changed since the preview (409 `IMPORT_CHANGED`) | Someone changed a person, department or manager, or the day changed, after the preview. The screen shows a fresh preview; check it and apply again. |
+| The file has N row(s) with errors (422 `IMPORT_HAS_ERRORS`) | Only when calling the route directly: the screen does not allow it. |
+
+**Audit**
+| What | Audit action | Details |
+|---|---|---|
+| An import applied | `user.import` (record type `user`) | file name, rows, created, updated, unchanged, departments created, stacks created. Never names or emails. |
+| A person's hours changed by the import | `work_pattern.set` (one per person) | as when set by hand: date, hours, previous hours |
+
+A preview writes nothing to the audit log. Field changes of each person are not listed one by one; keep the
+imported file if you need to know exactly what changed. To see imports:
+`SELECT created_at, actor_email, details FROM audit_logs WHERE action = 'user.import' ORDER BY id DESC LIMIT 20;`
+
+**Locking**: while an apply runs, the company's user rows are locked (`SELECT … FOR UPDATE`), so sign-ins that
+update `last_login_at` and other edits to people wait. With 2,000 rows this takes a few seconds at most. Avoid
+running a large import at the start of the working day.
