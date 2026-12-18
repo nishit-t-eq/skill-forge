@@ -1,7 +1,7 @@
 # SkillForge Integration API guide
 
 For the teams that connect other company systems to SkillForge: the resource or allocation system, the attendance
-system, HR tools. It covers API keys, the three integration endpoints and webhooks (ADR-023, master spec section 13).
+system, HR tools. It covers API keys, the two integration endpoints (resource sync and training status) and webhooks (ADR-023, master spec section 13).
 All examples use made-up people and the `skillforge.test` domain; replace `https://skillforge.example.test` with your
 SkillForge address.
 
