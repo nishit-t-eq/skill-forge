@@ -185,3 +185,35 @@ Only a Super Admin can set one for another Super Admin, and nobody can set one f
 **Before Google is unavailable**: give the Super Admins and L&D Admins their own passwords ahead of time, so at least one admin can sign in and issue passwords to everyone else.
 
 **Turn it off**: set `AUTH_PASSWORD_LOGIN=false` and restart the API (Docker: `docker compose up -d`; without Docker: `systemctl restart skillforge-api`). Stored passwords are kept, so turning it back on needs no new passwords.
+
+## 12. Flashcards and guided learning
+Added by migration `0009_flashcards_guided_learning.sql` (ADR-017). It runs with every other migration during an
+update (`activate-release.sh`, or the `migrate` service with Docker); nothing else changes for the server.
+
+**Where the data lives**
+- Cards and steps are part of the course itself: the draft in `course_drafts.config`, each published version in
+  `course_versions.config`. Checkpoint questions are copied into the version when it is published, so later edits
+  in the question bank do not change a published course.
+- Learner progress, one row per enrollment and card or step:
+  - `flashcard_progress`: box (1–5), streak, answers and last answer time per card.
+  - `flashcard_sessions`: one row each time a learner starts a session.
+  - `guided_step_progress`: step status, completion time, checkpoint tries and best score, and the reflection text.
+  - `guided_checkpoint_tries`: every checkpoint try with its answers, score and the questions that were not right.
+- Card pictures and step files are stored like any other course file and listed in `course_version_assets`.
+
+**Audit log actions**: `guided.step_done`, `guided.checkpoint_try` (score only, never the answers) and
+`guided.reflection_submit` (length only, never the text). Flashcard answers are not audited one by one; the
+course result (`enrollment.completed`) is, as for every course.
+
+**Support questions**
+
+| Question | Check | Answer |
+|---|---|---|
+| "A step is locked" | The step list in the course | Steps open in order. The learner finishes the step before it; a file step needs its required viewing percent |
+| "I passed the checkpoint but the course is not done" | Manager's course details drawer, Steps | Every step must be done, including the reflection |
+| "My reflection is wrong, can I change it?" | `guided_step_progress.reflection_text` | Not in the app. Answers are kept as written, for the record |
+| "Flashcards say: finish the main content first" | The course's files in the course view | The learner views the course files first; then sessions start |
+| "The course shows 99%" | Drawer | Progress stops at 99% until the course passes (mastery share reached, or every step done) |
+
+**Known limit**: the file of a step that is still locked can be downloaded if the learner knows its link. Only the
+step's progress is guarded; the file is part of a course the learner is assigned anyway.

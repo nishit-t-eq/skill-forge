@@ -46,6 +46,8 @@ Prerequisites: Node 22, pnpm 10, MySQL 8.0+ and Redis 7 running locally.
    The demo data includes a Security Awareness quiz (a three-page handbook PDF and five questions drawn
    from eight) and a CRM Scenarios practice test (ten questions with hints, no attempt limit). The seed
    writes the handbook to `FILE_STORAGE_DIR` from `.env`, the same folder the API reads files from.
+   It also adds Sales Objection Terms (flashcards, 20 cards) and Product Pitch Mastery (guided learning:
+   a reading, the pitch guide PDF, a checkpoint and a reflection), assigned to `sofia@`.
 4. Run the API and the web app (two terminals):
    ```bash
    pnpm dev:api
@@ -54,6 +56,35 @@ Prerequisites: Node 22, pnpm 10, MySQL 8.0+ and Redis 7 running locally.
    pnpm dev:web
    ```
    Open http://localhost:5173 and use **Development login**. Demo accounts (domain `skillforge.test`): `admin@`, `lnd@`, `auditor@`, `manager.eng@`, `manager.sales@`, `ravi@`, `omar@`. The demo week is Dec 14–18, 2026: open `/matrix?week=2026-12-14`.
+
+## Features: Content Studio module types
+L&D Admins build courses in **Content Studio**, publish them as frozen versions and put them in bundles that
+managers assign on the Weekly Matrix. Each course has one module type:
+
+| Type | Learner does | Course passes when |
+|---|---|---|
+| Quiz | Views the files and takes the test | A test score reaches the passing score; 3 attempts by default, and a manager or admin can change one person's limit |
+| Practice Test | Takes the test, with hints if L&D turns them on | A test score reaches the passing score; no attempt limit by default |
+| Flashcards | Views any main files, then runs flashcard sessions | The mastery share of cards is learned |
+| Guided Learning | Works through the steps in order | Every step is done |
+
+**Flashcards** (ADR-017). On the **Cards** tab, add cards one by one (front, back, an optional hint and an
+optional picture) or choose **Paste many** and paste one card per line: front, a tab, back, and optionally a
+tab and a hint. Set the cards per session (5–50) and the mastery share (50–100%). The learner flips each card
+(Space or Enter) and answers **Knew it** (key 1) or **Not yet** (key 2). Two "Knew it" answers in a row mark
+a card as learned; a "Not yet" sends it back to the start. Sessions show cards not yet learned first. If the
+course also has files, the learner views them first; files then count for 20% of the progress and cards for 80%.
+
+**Guided learning** (ADR-017). On the **Steps** tab, add steps of three kinds, each with a title:
+- **Reading or file**: Markdown text, or one file (video, PDF, Word or Markdown) with a required viewing percent.
+- **Checkpoint questions**: questions chosen from the question bank and a pass mark. Learners can try again as
+  often as they need; they see their score and which questions were not right, never the right answers.
+- **Reflection**: a prompt and a minimum length. The answer is saved once and cannot be changed.
+
+Steps open one at a time: a step opens only when the one before it is done.
+
+**Manager view**: on the Weekly Matrix, the course details drawer shows the flashcard record (cards learned,
+sessions, answers, last activity) or each guided step with its checkpoint tries and the reflection text.
 
 ## Tests
 ```bash
