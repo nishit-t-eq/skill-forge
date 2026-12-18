@@ -99,6 +99,8 @@ Can be done on the same day or later; people use passwords until then.
 
 ### 8. Backups and monitoring
 - Backups: [README, Backups](../README.md#deploy-without-docker) (nightly cron line, database and uploaded files).
+  Archives of data purges are written to the same files folder (`retention-archives/`) and are copied by the same
+  backup; there is nothing extra to set up ([runbook section 18](operations-runbook.md#18-data-retention-and-purge)).
 - Monitoring and alerts: [runbook section 3](operations-runbook.md#3-monitoring-and-alerts).
 - Yearly tasks are in [runbook section 8](operations-runbook.md#8-yearly-maintenance). Each December an L&D Admin adds next year's public holidays in the app; remind them.
 

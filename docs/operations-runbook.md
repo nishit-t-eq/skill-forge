@@ -16,7 +16,7 @@ API and worker containers). A server can move from the setup without Docker to D
 |---|---|---|---|---|
 | web | `skillforge-web` image | `nginx` package, `/etc/nginx/conf.d/skillforge.conf` | TLS, static app, proxies `/api` | `https://<host>/health` |
 | api | `skillforge-api` image | `skillforge-api` systemd service | REST API, file uploads and downloads | `GET /health` → `{status, checks:{mysql,redis,files}, details:{filesDiskSpace}}` (503 when degraded) |
-| worker | `skillforge-api` image (`node dist/worker.js`) | `skillforge-worker` systemd service | Outbox relay; removes unfinished uploads older than 24 hours; every 6 hours removes files deleted more than 30 days ago (section 13); email notifications (section 17); later exports and webhooks | logs `worker started` |
+| worker | `skillforge-api` image (`node dist/worker.js`) | `skillforge-worker` systemd service | Outbox relay; removes unfinished uploads older than 24 hours; every 6 hours removes files deleted more than 30 days ago (section 13); email notifications (section 17); every 30 seconds runs a data purge a Super Admin confirmed (section 18); later exports and webhooks | logs `worker started` |
 | mysql | `mysql:8.4` image | `mysql` service | Primary database, binary logs on (14 days) | `mysqladmin ping` |
 | redis | `redis:7-alpine` image | `redis-server` service | Sessions (refresh tokens), rate limits, sign-in state | `redis-cli ping` |
 
@@ -80,8 +80,9 @@ still works with the newer schema. Never edit an applied migration (the runner r
 
 ## 6. Backups and restore
 - Nightly: `deploy/backup.sh` from root's cron (`15 1 * * *`); without Docker, run it as `BACKUP_MODE=host /opt/skillforge/current/deploy/backup.sh`, which reads MySQL credentials from `/etc/skillforge/mysql-backup.cnf` (mode 600). It writes a compressed dump with a SHA-256 file and keeps 30 days, then copies the uploaded files to `/var/backups/skillforge/files/`
-  (files deleted in the app stay in that copy, so an older dump never points at a missing file). **Copy backups off the server**,
-  files folder included (rsync line at the end of the script).
+  (files deleted in the app stay in that copy, so an older dump never points at a missing file). The copy includes the
+  purge archives in `retention-archives/` (section 18). **Copy backups off the server**, files folder included (rsync
+  line at the end of the script).
 - Every 5 minutes: copy new MySQL binary logs off the server (for point-in-time recovery).
 - Restore drill (quarterly): start a scratch MySQL, load the latest dump, replay binary logs up to a chosen time with `mysqlbinlog --stop-datetime`, run `migrate`, copy `files/` from the backup into the files folder (owned by the service user), start the API against it,
   sign in, open the matrix and one course file. Record time taken.
@@ -105,6 +106,8 @@ still works with the newer schema. Never edit an applied migration (the runner r
 | Uploads fail with "The server is short of disk space" (`STORAGE_FULL`) | `df -h /var/lib/skillforge/files`; `/health` `details.filesDiskSpace` | See section 13, "Disk full" |
 | Uploads fail with "Your company has used its … GB of file space" (`QUOTA_EXCEEDED`) | Asset library line "x GB of y GB used" | See section 13, "Quota reached" |
 | Uploads fail with "Wait for your other uploads to finish" (`TOO_MANY_UPLOADS`) | Nothing to fix | The person has 3 uploads running; the app queues the rest. See section 13 |
+| A data purge stays "Waiting to start" | Worker running? Worker logs | Start or restart the worker. See section 18 |
+| A data purge "Stopped with an error" | Error on the Purges list; worker logs `retention purge finished` | See section 18, "When a purge fails" |
 
 ## 8. Yearly maintenance
 - Before 2028: split the `pmax` partition of `attempt_events` into yearly partitions (`ALTER TABLE attempt_events REORGANIZE PARTITION pmax INTO (...)`).
@@ -512,7 +515,118 @@ To send a FAILED email again after fixing the cause (the dedupe key keeps it fro
 | A Super Admin sends a test email | `email.test` | `status` (SENT or FAILED) and the short error |
 
 Sending an email is a system action and is not audited; `email_notifications` is the record. The table grows by a
-few rows per assignment; no clean-up is needed at this size (later: the retention console).
+few rows per assignment; no clean-up is needed at this size. Old sent, failed and skipped emails can be removed with the
+retention console (section 18).
 
 **Routes**: `GET /api/v1/admin/email` and `POST /api/v1/admin/email/test` (Super Admin, `integration:manage`; the test
 is limited to 5 a minute), `GET` and `PUT /api/v1/my/notification-settings` (anyone signed in, own setting only).
+
+## 18. Data retention and purge
+SkillForge keeps every record forever (ADR-022). There is no automatic clean-up. A Super Admin can permanently remove
+old records of six kinds from **Integrations & Retention → Data retention**. Deleted courses and bundles can be
+restored from **Content Studio → Archived / Deleted**.
+
+**When to use it**
+- A table has grown large enough to slow backups or queries (check sizes with
+  `SELECT table_name, ROUND((data_length + index_length) / 1048576) AS mb FROM information_schema.tables WHERE table_schema = 'skillforge' ORDER BY mb DESC;`).
+- A company rule says records of a kind must not be kept longer than a set time.
+- Not for "tidying up": at about 200 people the tables stay small for many years. When in doubt, do not purge.
+
+**What can be purged** (one kind per purge; age: older than 5 years, 3 years, 1 year, 6 months or 3 months, counted
+from today in UTC dates; rows older than 00:00 UTC on the cutoff date go)
+| Records (screen name) | Table | In scope | Never touched |
+|---|---|---|---|
+| Test attempt history | `attempt_events` | every event of an attempt that is PASSED, FAILED or VOIDED, ended before the cutoff (`reviewed_at`, else `submitted_at`, else `started_at`) and has no event on or after it. All events of an attempt go together, so a hash chain is never left half there (ADR-013) | the `attempts` row, its answers and score; attempts in progress, submitted, being graded or waiting for review |
+| Audit log | `audit_logs` | entries older than the cutoff | **the last year**: the screen does not offer less than a year, the API refuses it, and the worker applies the one-year floor again on every batch. The purge's own entries are always new, so they stay |
+| System event log | `domain_events` | events already published (`published_at` set) | events the worker has not handled yet |
+| Email history | `email_notifications` | SENT, FAILED and SKIPPED | PENDING |
+| Flashcard sessions | `flashcard_sessions` | sessions started before the cutoff | `flashcard_progress` (cards learned) |
+| Guided Learning checkpoint tries | `guided_checkpoint_tries` | tries before the cutoff | `guided_step_progress` (steps done, best scores, reflections) |
+
+**Why the rest cannot be purged**: people are never hard-deleted (offboarded people keep their history); courses,
+versions, enrollments, results and certificates are the training record and are checked by verification links;
+files are removed only by the storage purge (section 13). Daily roll-ups, export files and voided-attempt clean-up
+from the master spec are not offered: they do not exist yet.
+
+**How a purge runs**
+1. **Preview** (nothing deleted, audited `retention.preview`): exact rows, oldest and newest, people and courses, a rough
+   size (MySQL's average row size times the rows).
+2. **Confirm**: the typed phrase `PURGE <TABLE> BEFORE <YYYY-MM-DD>` (for example `PURGE AUDIT_LOGS BEFORE 2021-12-18`),
+   the tick box, and the Super Admin's own password. A wrong password counts toward the lock (5 in a row = 15 minutes,
+   section 11). If the preview was made yesterday, the API asks for a new preview. The job is saved with the cutoff
+   fixed (`purge_jobs`, status QUEUED) and audited `retention.purge_start` (rows expected, archive yes or no).
+3. **Run** (worker, within 30 seconds): rows are taken 2,000 at a time (attempt history: whole attempts, so a batch can
+   be a little bigger for one very long attempt), each batch in its own transaction, with a 0.25-second pause between
+   batches so the app stays responsive. With the archive on, each batch is written to the archive and synced to disk
+   **before** its rows are deleted. Progress is saved after each batch (`deleted_row_count`, `heartbeat_at`). At the
+   end the job is COMPLETED or FAILED and audited `retention.purge_finish` by the system (no person), with the counts
+   and the archive checksum.
+4. **One at a time**: a company can have only one purge waiting or running (also enforced by the database:
+   `uq_purge_one_active`).
+
+**Archives**
+- Where: `<FILE_STORAGE_DIR>/retention-archives/<company id>/<UTC date-time>-<table>-before-<cutoff>-<job>.jsonl.gz`
+  (default `/var/lib/skillforge/files/retention-archives/...`), with `<same name>.manifest.json` next to it. They are
+  not in the asset library and do not count toward the company's file space.
+- Format: gzip of one JSON object per line, each a deleted row exactly as stored. Read one with
+  `zcat <file> | head` or `zcat <file> | jq .`.
+- Check: `sha256sum <file>` must equal `sha256` in the manifest, in the receipt and in the audit entry.
+- Backup: the nightly backup copies the whole files folder, so archives are in `/var/backups/skillforge/files/` too
+  (section 6). Copy them off the server with the rest. To get rid of an archive for good, delete it from the files
+  folder **and** from every backup copy.
+- The purged rows also stay in the database dumps until those age out (30 days by default, `KEEP_DAYS`) and in
+  copies made off the server. A purge is complete only when those have gone too.
+- Free space: before it starts, the worker checks there is at least the rough size free; otherwise the purge fails
+  with "Not enough free disk space for the archive" and nothing is deleted.
+
+**Read a receipt** (Purges list → **Receipt**, JSON)
+| Field | Meaning |
+|---|---|
+| `jobId`, `company` | the purge and the company |
+| `requestedBy`, `requestedAt` | the Super Admin who confirmed it, and when |
+| `dataClass`, `cutoffDate`, `rule` | what was purged: rows of that table older than 00:00 UTC on the cutoff date |
+| `status`, `startedAt`, `finishedAt` | COMPLETED, FAILED (see `error`), RUNNING or QUEUED |
+| `counts.previewed`, `counts.deleted` | rows counted at confirmation, rows actually deleted (deleted can be lower if rows changed meanwhile, for example an email still waiting) |
+| `approxBytes` | the rough size at confirmation |
+| `archive.fileName`, `archive.sha256`, `archive.bytes` | the archive and its checksum; `archive.requested: false` means none was kept |
+
+**When a purge fails**
+- The error is on the Purges list and in the receipt; the worker logs `retention purge finished` with `status: FAILED`.
+- Rows deleted before the error stay deleted; they are in the archive, which is finished with `"complete": false` in
+  its manifest. Start a new purge (new preview) for the rest.
+- If the worker stops in the middle (crash, restart), the job stays RUNNING until 10 minutes without progress, then
+  it is marked FAILED ("The worker stopped during the purge") and audited. Its archive is left as `<name>.jsonl.gz.part`
+  without a manifest: `zcat` reads every batch that was deleted and then reports "unexpected end of file".
+- "A purge is already waiting or running" (`PURGE_RUNNING`): wait for it, or, if the worker is gone for good, wait the
+  10 minutes above.
+- Download says the archive file is no longer there (`ARCHIVE_MISSING`): it was moved or deleted on the server; take
+  it from the backup copy.
+
+**Restore of deleted items**
+- **Content Studio → Archived / Deleted** lists deleted courses (needs `content:manage`) and bundles (`bundle:manage`)
+  with **Restore** (a normal confirmation). Restoring sets `deleted_at` back to empty and is audited `course.restore` or
+  `bundle.restore`.
+- A course is **not** put back into the bundles it was taken out of when it was deleted (the audit entry
+  `course.delete` lists them in `removedFromBundles`); add it again in the bundle editor.
+- A course whose draft uses a file removed for good by the storage purge (`content_assets.purged_at` set) cannot be
+  restored; the message names the files. The fix is to create the course again with new files. A file only deleted
+  (not purged) does not block the restore; publishing will ask for it to be replaced.
+
+**Confirmations elsewhere** (shared danger dialog, master spec 11.3): revoking a certificate and changing a
+learner's attempt limit show who and what is affected before anything is saved. Offboarding a person and resetting
+progress do not exist in the app yet.
+
+**Audit**
+| What | Audit action | By | Details |
+|---|---|---|---|
+| Preview | `retention.preview` | the Super Admin | records, age, cutoff, rows, oldest, newest |
+| Purge confirmed | `retention.purge_start` | the Super Admin | records, age, cutoff, rows expected, archive yes or no (never the password) |
+| Purge finished or failed | `retention.purge_finish` | the system | status, rows deleted, archive name, checksum and size, error |
+| Archive downloaded | `retention.archive_download` | the Super Admin | file name and checksum |
+| Wrong password at confirmation | `auth.sign_in_failed` (`wrong_password`), `auth.account_locked` on the 5th | the person | as for sign-in |
+| Course or bundle restored | `course.restore`, `bundle.restore` | the admin | title, when it was deleted |
+
+**Routes** (Super Admin, `retention:purge`): `GET /api/v1/retention`, `POST /api/v1/retention/preview`,
+`POST /api/v1/retention/purge`, `GET /api/v1/retention/jobs/:id/receipt`, `GET /api/v1/retention/jobs/:id/archive`.
+Restore: `GET /api/v1/courses/deleted`, `POST /api/v1/courses/:id/restore` (`content:manage`),
+`GET /api/v1/bundles/deleted`, `POST /api/v1/bundles/:id/restore` (`bundle:manage`).

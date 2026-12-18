@@ -206,7 +206,7 @@ usual, and each email is recorded as **Skipped (email is off)**.
 - **Delivery**: the worker sends the emails, at most `MAIL_MAX_PER_MINUTE` a minute (20 by default). A failed email
   is tried again after 1, 5, 15 and 40 minutes, then marked Failed. Each email is queued once, even if the worker
   restarts. Sending an email is not written to the audit log; the email list is the record.
-- Not built yet: emails for exam review, finished exports and data purges (those features do not exist yet).
+- Not built yet: emails for exam review, finished exports and finished data purges.
 
 Settings (all optional; empty `SMTP_HOST` = email off):
 
@@ -221,6 +221,40 @@ Settings (all optional; empty `SMTP_HOST` = email off):
 
 Details: [runbook section 17](docs/operations-runbook.md#17-email-notifications) and the
 [admin guide](docs/admin-deployment-guide.md#turn-email-on).
+
+## Features: Data retention and restore
+SkillForge **keeps everything forever**. Nothing is removed on a schedule (ADR-022).
+
+**Archived / Deleted** (Content Studio tab, L&D Admin and Super Admin): deleted courses and bundles with **Restore**.
+A restored course comes back as it was, but not into the bundles it was taken out of when it was deleted. A course
+whose draft uses a file that was removed for good (the storage purge, runbook section 13) cannot be restored; a file
+that is only deleted does not block it, and publishing then asks for it to be replaced. Restores are in the audit log
+(`course.restore`, `bundle.restore`).
+
+**Data retention** (Super Admin only, on **Integrations & Retention**): permanently remove old records of one kind.
+1. Choose the records and an age (older than 5 years, 3 years, 1 year, 6 months or 3 months) and press **Preview**.
+   Nothing is deleted: the preview shows the exact number of rows, the oldest and newest, the people and courses
+   they belong to and a rough size, with a red warning.
+2. **Purge these rows…** opens the confirmation: type `PURGE <RECORDS> BEFORE <YYYY-MM-DD>` exactly, tick
+   "I have kept an archive or no archive is needed", and enter **your own password**. A wrong password counts toward
+   the usual lock. If you have never had a password, set one first (ask another Super Admin for a temporary password,
+   then **Change password**); confirming with Google comes later.
+3. The purge runs in the background, one at a time per company. By default it first keeps an **archive** (a
+   compressed file of every deleted row with its SHA-256 checksum) in the files folder. The **Purges** list shows each
+   one with its status, a **Receipt** (who, when, what, the cutoff, the counts and the archive checksum) and the
+   **Archive** to download.
+
+| Records | What goes | What always stays |
+|---|---|---|
+| Test attempt history | the step-by-step history of finished attempts, all of an attempt at once | the attempt, its score and result |
+| Audit log | entries older than the age chosen | the last year, whatever is chosen, and the record of every purge |
+| System event log | internal messages already handled | messages not yet handled |
+| Email history | sent, failed and skipped emails | emails still waiting |
+| Flashcard sessions | one row per session started | cards learned and progress |
+| Guided Learning checkpoint tries | each try with its answers | step progress and best scores |
+
+People, courses, versions, enrollments, results, certificates and files are never removed here. Details:
+[runbook section 18](docs/operations-runbook.md#18-data-retention-and-purge).
 
 ## Tests
 ```bash
