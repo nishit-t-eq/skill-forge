@@ -317,3 +317,61 @@ course again in a new enrollment.
 
 **Demo data**: `seed:demo` adds three certificates (Liam, Kiran and Priya; Priya's is revoked), signed with the
 secret of the environment it runs in.
+
+## 15. Reports and exports
+The **Reports & Exports** page and the Weekly Matrix **Export** button (ADR-019). No new setting, job or command.
+
+**Routes**
+- `GET /api/v1/reports/<report>`: the first 50 rows, the total and the filter choices. Needs `report:read`. Not audited.
+- `GET /api/v1/reports/<report>/export?format=csv|xlsx&<filters>`: the whole report as a file. Needs `report:export`.
+- `<report>` is `employee-progress`, `bench-utilization`, `course-effectiveness`, `certificate-register`,
+  `audit-log`, or `weekly-matrix` (export only). The audit log also needs `audit:read` with company-wide access,
+  and the certificate register `certificate:register`; without them the report answers 404.
+- Who sees whom: Super Admin, L&D Admin and Auditor (company-wide) see everyone; anyone else sees the people in
+  their scope except themselves, as on the Weekly Matrix. The certificate register uses the Certificates page's rule.
+
+**Audit**
+| What | Audit action | Details |
+|---|---|---|
+| A report or the Weekly Matrix downloaded | `report.export` (record type `report`, record ID = report name) | report, title, format, filters, row count. Never row data. |
+
+The entry is written when the download starts, after the row limit check. A download that is refused (too many rows,
+bad filters, no access) writes no `report.export` entry. To see who downloaded what:
+`SELECT created_at, actor_email, resource_id, JSON_EXTRACT(details, '$.rowCount') FROM audit_logs WHERE action = 'report.export' ORDER BY id DESC LIMIT 50;`
+
+**Row limit**: one download holds at most **50,000 rows** (`EXPORT_ROW_LIMIT` in `packages/shared/src/reports.ts`).
+Above it the API answers 422 `EXPORT_TOO_LARGE` ("This export has N rows. One file can hold at most 50,000. Narrow
+the dates or filters and try again."), and the page shows the same message. The preview still works.
+
+**How files are made**
+- Files are streamed to the browser as rows are read: the CSV writer waits whenever the connection is full, and the
+  employee progress and audit log reports read the database as a stream. A download does not hold the whole file
+  in the API's memory. The browser builds the file before saving it.
+- CSV: RFC 4180, UTF-8 with a byte order mark, CRLF line ends. Excel: a Summary sheet and a data sheet (exceljs
+  streaming writer).
+- Text cells starting with `=`, `+`, `-`, `@`, a tab or a carriage return get a leading `'` (formula injection guard).
+- If a download fails after it started (for example the database connection drops), the API logs
+  `Export <report> (<format>) failed after it started` and cuts the connection, so the browser reports a failed
+  download instead of saving half a file. Ask the person to try again.
+
+**How the numbers are worked out** (also shown under each report and on the Excel Summary sheet)
+- *Employee progress*: one row per enrollment of a non-cancelled assignment. Best score = highest score of the
+  attempts that count; attempts used = attempts started except voided ones; days overdue = calendar days after
+  the due date for courses not passed. Flashcards and Guided Learning have no attempts.
+- *Bench utilization*: uses the Weekly Matrix rules (ADR-008, ADR-009) and the same code: working hours per day from
+  the employee's work pattern (8 by default), 0 on public holidays. Bench available = working hours minus project
+  hours per day, never below 0. Training scheduled = learning blocks in the range. Training completed = blocks of
+  courses the employee has passed, or blocks marked done (the app does not mark single days done yet).
+  Utilization = scheduled ÷ available, at most 100%. People on the matrix only (active, with a resource model).
+- *Course effectiveness*: enrollments of assignments starting in the range. Completed = passed. Average attempts
+  counts enrollments with at least one attempt; first-attempt pass rate counts first attempts that are finished.
+- *Certificate register*: the Certificates page's list and status rules. Expiring soon = valid and expiring within
+  the chosen days (default 30).
+
+**Performance and when to add rollups.** Reports query the live tables on every view (no `daily_rollups` table and
+no background export jobs yet; spec 10.1 and 10.3 are deferred). At about 200 employees a report takes well under
+a second. Plan the rollup table and background exports when any of these happens:
+- a report preview regularly takes more than 2 seconds (check the API request log for `/api/v1/reports/`);
+- normal downloads pass 5,000 rows, or people hit the 50,000-row limit;
+- downloads make other pages slow while they run.
+

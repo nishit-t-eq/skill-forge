@@ -49,8 +49,9 @@ Prerequisites: Node 22, pnpm 10, MySQL 8.0+ and Redis 7 running locally.
    It also adds Sales Objection Terms (flashcards, 20 cards) and Product Pitch Mastery (guided learning:
    a reading, the pitch guide PDF, a checkpoint and a reflection), assigned to `sofia@`.
    Three courses were already passed before the demo week, with certificates: `liam@` (Security Awareness,
-   valid for a year), `kiran@` (Responsible AI Tool Usage, does not expire) and `priya@` (the same course,
-   revoked by L&D).
+   valid for a year, passed on the second attempt), `kiran@` (Responsible AI Tool Usage, does not expire) and
+   `priya@` (the same course, revoked by L&D). Their quiz attempts are in the demo data, so the reports show
+   scores and pass rates; on **Reports & Exports**, pick Dec 14–18, 2026 for the demo week's bench utilization.
 4. Run the API and the web app (two terminals):
    ```bash
    pnpm dev:api
@@ -120,6 +121,34 @@ Passing a course can give the employee a certificate (ADR-018).
 New setting: `CERT_SIGNING_SECRET` (at least 32 characters, `openssl rand -base64 48`). The API and worker do not
 start in production without it. Do not change it later: certificates signed with the old value then show "The
 signature cannot be checked". Details: [runbook section 14](docs/operations-runbook.md#14-certificates).
+
+## Features: Reports and exports
+The **Reports & Exports** page (ADR-019) is for L&D Admins, Super Admins, Auditors and managers. Managers see their
+own team only, as on the Weekly Matrix; people outside their team do not appear. Employees have no Reports page.
+
+Each report is a tab with filters, a preview of the first 50 rows, **How the numbers are worked out**, and
+**Download CSV** / **Download Excel**. Downloads hold every matching row, up to 50,000; above that the page asks
+you to narrow the dates or filters.
+
+| Report | One row per | Filters |
+|---|---|---|
+| Employee progress | employee and course: bundle, status, progress, best score, attempts used and allowed, due date, days overdue | due date range, tech stack, department, manager, status (including Overdue) |
+| Bench utilization | employee: working hours, project hours, bench hours available, training hours scheduled and completed, unused bench hours, utilization %; plus the list of people with bench time and nothing assigned | date range (this week by default), tech stack, department, manager, only people with nothing assigned |
+| Course effectiveness | course: enrollments, started, completed, completion rate, average attempts, first-attempt pass rate, average best score | assignment start range, tech stack, department, manager, course |
+| Certificate register | certificate: person, course, issue and expiry dates, status, revoke date and reason, verification link (same list as the Certificates page) | person, course, status (Valid, Expiring soon within N days, Expired, Revoked) |
+| Audit log | audit entry (L&D Admins, Super Admins and Auditors only) | dates, action, record type |
+
+The **Weekly Matrix** toolbar has an **Export** button: the week and filters on screen, as a CSV or Excel file.
+
+- **CSV** files are UTF-8 with a byte order mark, so Excel opens names correctly. **Excel** files have a
+  **Summary** sheet (report, time, who made it, filters, row count, how the numbers are worked out) and a data sheet.
+- File names say what is inside, for example `employee-progress-2026-12-14-to-2026-12-18.csv`.
+- Text that starts with `=`, `+`, `-` or `@` gets a leading `'` in downloads, so a spreadsheet never runs it as a
+  formula.
+- Every download is recorded in the audit log (`report.export`) with the report, format, filters and row count.
+  Looking at a preview is not recorded.
+- Not built yet: the integrity report and activity over time. They need the exam integrity engine and activity
+  tracking. Numbers come straight from the live data; see [runbook section 15](docs/operations-runbook.md#15-reports-and-exports).
 
 ## Tests
 ```bash
