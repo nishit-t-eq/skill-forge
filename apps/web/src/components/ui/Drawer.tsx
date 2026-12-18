@@ -10,10 +10,12 @@ export interface DrawerProps {
   description?: string;
   children: ReactNode;
   footer?: ReactNode;
+  /** `wide` fits a table (for example an import preview). */
+  size?: 'default' | 'wide';
 }
 
 /** Right-hand slide-over dialog: Escape and backdrop close it; focus is trapped and restored. */
-export function Drawer({ open, onClose, title, description, children, footer }: DrawerProps) {
+export function Drawer({ open, onClose, title, description, children, footer, size = 'default' }: DrawerProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const descId = useId();
@@ -70,7 +72,7 @@ export function Drawer({ open, onClose, title, description, children, footer }: 
         aria-labelledby={titleId}
         aria-describedby={description ? descId : undefined}
         tabIndex={-1}
-        className="relative flex h-full w-full max-w-xl flex-col bg-surface shadow-popover outline-none"
+        className={`relative flex h-full w-full ${size === 'wide' ? 'max-w-5xl' : 'max-w-xl'} flex-col bg-surface shadow-popover outline-none`}
       >
         <header className="flex items-start justify-between gap-4 border-b border-border-subtle px-6 py-4">
           <div>

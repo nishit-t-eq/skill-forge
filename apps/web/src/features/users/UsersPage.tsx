@@ -1,6 +1,6 @@
 import { describeWeek, isStandardWeek, type UserListItem } from '@skillforge/shared';
 import { useQuery } from '@tanstack/react-query';
-import { Clock, Search, TriangleAlert, Users } from 'lucide-react';
+import { Clock, Search, TriangleAlert, Upload, Users } from 'lucide-react';
 import { useDeferredValue, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
@@ -8,7 +8,9 @@ import { Pill } from '@/components/ui/Pill';
 import { StateMessage } from '@/components/ui/StateMessage';
 import { api } from '@/lib/apiClient';
 import { humanize } from '@/lib/formatters';
+import { useCan } from '@/lib/permissions';
 import { PasswordActions, PasswordStatusCell } from './PasswordActions';
+import { PeopleImportDrawer } from './PeopleImportDrawer';
 import { WorkHoursDrawer } from './WorkHoursDrawer';
 
 const fetchUsers = (q: string, signal?: AbortSignal) => api.get<UserListItem[]>('/users', { q: q.trim(), limit: '500' }, signal);
@@ -20,23 +22,32 @@ export function UsersPage() {
   const [q, setQ] = useState('');
   const query = useDeferredValue(q);
   const [editing, setEditing] = useState<UserListItem | null>(null);
+  const [importing, setImporting] = useState(false);
+  const canManage = useCan('user:manage');
   const users = useQuery({ queryKey: ['users', query], queryFn: ({ signal }) => fetchUsers(query, signal) });
 
   return (
     <Card>
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle px-4 py-3">
         <h2 className="text-lg font-semibold text-fg">People</h2>
-        <label className="relative">
-          <span className="sr-only">Search people</span>
-          <Search size={16} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-fg-muted" />
-          <input
-            type="search"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="Search name or email…"
-            className="h-9 w-64 rounded-md border border-border-strong bg-surface pl-9 pr-3 text-base text-fg"
-          />
-        </label>
+        <div className="flex flex-wrap items-center gap-2">
+          {canManage && (
+            <Button onClick={() => setImporting(true)}>
+              <Upload size={16} aria-hidden="true" /> Import from CSV
+            </Button>
+          )}
+          <label className="relative">
+            <span className="sr-only">Search people</span>
+            <Search size={16} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-fg-muted" />
+            <input
+              type="search"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="Search name or email…"
+              className="h-9 w-64 rounded-md border border-border-strong bg-surface pl-9 pr-3 text-base text-fg"
+            />
+          </label>
+        </div>
       </header>
       {users.isPending ? (
         <div role="status" aria-label="Loading people" className="space-y-2 p-4">
@@ -100,6 +111,7 @@ export function UsersPage() {
         </div>
       )}
       {editing && <WorkHoursDrawer key={editing.id} user={editing} onClose={() => setEditing(null)} />}
+      {importing && <PeopleImportDrawer onClose={() => setImporting(false)} />}
     </Card>
   );
 }

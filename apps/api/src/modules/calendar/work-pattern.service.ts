@@ -10,7 +10,7 @@ import {
 import type { Kysely } from 'kysely';
 import type { Actor, RequestMeta } from '../../common/actor';
 import { AppError } from '../../common/errors';
-import { toUowActor, UnitOfWork } from '../../common/unit-of-work';
+import { toUowActor, UnitOfWork, type UowContext } from '../../common/unit-of-work';
 import { DB } from '../../db/database';
 import { newId } from '../../db/ids';
 import type { Database } from '../../db/types';
@@ -78,11 +78,11 @@ export class WorkPatternService {
     return out;
   }
 
-  /** Hours in force on `date` for each user (default week when none). */
-  async weeksOn(tenantId: string, userIds: readonly string[], date: string): Promise<Map<string, number[]>> {
+  /** Hours in force on `date` for each user (default week when none). Pass a transaction to read inside it. */
+  async weeksOn(tenantId: string, userIds: readonly string[], date: string, db: Kysely<Database> = this.db): Promise<Map<string, number[]>> {
     const out = new Map<string, number[]>();
     if (userIds.length === 0) return out;
-    const rows = await this.db
+    const rows = await db
       .selectFrom('work_patterns')
       .select(['user_id', 'effective_from', 'mon_hours', 'tue_hours', 'wed_hours', 'thu_hours', 'fri_hours'])
       .where('tenant_id', '=', tenantId)
@@ -117,7 +117,6 @@ export class WorkPatternService {
   /** Sets an employee's hours from `effectiveFrom` on. The same date replaces that day's pattern. */
   async set(actor: Actor, userId: string, input: WorkPatternInput, meta: RequestMeta): Promise<WorkPattern> {
     await this.scope.assertCanActOnUser(actor, userId);
-    const hours = input.hours.map(roundHours);
     return this.uow.run(toUowActor(actor), meta, async (ctx) => {
       const user = await ctx.tx
         .selectFrom('users')
@@ -128,41 +127,49 @@ export class WorkPatternService {
         .forUpdate()
         .executeTakeFirst();
       if (!user) throw AppError.notFound('Employee');
-
-      const previous = await ctx.tx
-        .selectFrom('work_patterns')
-        .select(['mon_hours', 'tue_hours', 'wed_hours', 'thu_hours', 'fri_hours'])
-        .where('user_id', '=', userId)
-        .where('effective_from', '<=', input.effectiveFrom)
-        .orderBy('effective_from', 'desc')
-        .executeTakeFirst();
-      await ctx.tx.deleteFrom('work_patterns').where('user_id', '=', userId).where('effective_from', '=', input.effectiveFrom).execute();
-
-      const id = newId();
-      const [mon, tue, wed, thu, fri] = hours as [number, number, number, number, number];
-      await ctx.tx
-        .insertInto('work_patterns')
-        .values({
-          id,
-          tenant_id: actor.tenantId,
-          user_id: userId,
-          effective_from: input.effectiveFrom,
-          mon_hours: mon,
-          tue_hours: tue,
-          wed_hours: wed,
-          thu_hours: thu,
-          fri_hours: fri,
-          created_by: actor.userId,
-        })
-        .execute();
-      await ctx.audit({
-        action: 'work_pattern.set',
-        resourceType: 'user',
-        resourceId: userId,
-        details: { effectiveFrom: input.effectiveFrom, hours, previousHours: previous ? toHours(previous) : [...DEFAULT_WORK_WEEK] },
-      });
-      return { id, effectiveFrom: input.effectiveFrom, hours, createdAt: new Date().toISOString() };
+      return this.setInTransaction(ctx, actor, userId, input);
     });
+  }
+
+  /**
+   * Saves a pattern inside the caller's transaction, with its audit entry. The caller has checked
+   * the employee exists and that the actor may act on them (used by the people import, ADR-020).
+   */
+  async setInTransaction(ctx: UowContext, actor: Pick<Actor, 'tenantId' | 'userId'>, userId: string, input: WorkPatternInput): Promise<WorkPattern> {
+    const hours = input.hours.map(roundHours);
+    const previous = await ctx.tx
+      .selectFrom('work_patterns')
+      .select(['mon_hours', 'tue_hours', 'wed_hours', 'thu_hours', 'fri_hours'])
+      .where('user_id', '=', userId)
+      .where('effective_from', '<=', input.effectiveFrom)
+      .orderBy('effective_from', 'desc')
+      .executeTakeFirst();
+    await ctx.tx.deleteFrom('work_patterns').where('user_id', '=', userId).where('effective_from', '=', input.effectiveFrom).execute();
+
+    const id = newId();
+    const [mon, tue, wed, thu, fri] = hours as [number, number, number, number, number];
+    await ctx.tx
+      .insertInto('work_patterns')
+      .values({
+        id,
+        tenant_id: actor.tenantId,
+        user_id: userId,
+        effective_from: input.effectiveFrom,
+        mon_hours: mon,
+        tue_hours: tue,
+        wed_hours: wed,
+        thu_hours: thu,
+        fri_hours: fri,
+        created_by: actor.userId,
+      })
+      .execute();
+    await ctx.audit({
+      action: 'work_pattern.set',
+      resourceType: 'user',
+      resourceId: userId,
+      details: { effectiveFrom: input.effectiveFrom, hours, previousHours: previous ? toHours(previous) : [...DEFAULT_WORK_WEEK] },
+    });
+    return { id, effectiveFrom: input.effectiveFrom, hours, createdAt: new Date().toISOString() };
   }
 
   private async assertVisible(actor: Actor, userId: string): Promise<void> {

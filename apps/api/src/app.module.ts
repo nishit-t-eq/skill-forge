@@ -15,6 +15,8 @@ import { LearningModule } from './modules/learning/learning.module';
 import { MatrixModule } from './modules/matrix/matrix.module';
 import { ReportsModule } from './modules/reports/reports.module';
 import { OrgController } from './modules/org/org.controller';
+import { PeopleImportController } from './modules/org/people-import.controller';
+import { PeopleImportService } from './modules/org/people-import.service';
 
 @Module({})
 export class AppModule {
@@ -22,8 +24,9 @@ export class AppModule {
     return {
       module: AppModule,
       imports: [CoreModule.forConfig(config), IamModule, CalendarModule, MatrixModule, DeliveryModule, ContentModule, LearningModule, CertificatesModule, ReportsModule],
-      controllers: [HealthController, OrgController, AuditController],
+      controllers: [HealthController, OrgController, PeopleImportController, AuditController],
       providers: [
+        PeopleImportService,
         { provide: APP_FILTER, useClass: AllExceptionsFilter },
         // Order matters: rate limit, then authenticate, then authorise.
         { provide: APP_GUARD, useExisting: RateLimitGuard },

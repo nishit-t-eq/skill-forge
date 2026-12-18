@@ -11,3 +11,4 @@ export * from './flashcards';
 export * from './guided';
 export * from './certificates';
 export * from './reports';
+export * from './people-import';
