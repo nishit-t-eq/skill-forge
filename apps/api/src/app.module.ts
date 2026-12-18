@@ -20,6 +20,7 @@ import { RetentionModule } from './modules/retention/retention.module';
 import { OrgController } from './modules/org/org.controller';
 import { PeopleImportController } from './modules/org/people-import.controller';
 import { PeopleImportService } from './modules/org/people-import.service';
+import { OpenApiController } from './openapi/openapi.controller';
 
 @Module({})
 export class AppModule {
@@ -27,7 +28,7 @@ export class AppModule {
     return {
       module: AppModule,
       imports: [CoreModule.forConfig(config), IamModule, CalendarModule, MatrixModule, DeliveryModule, ContentModule, LearningModule, CertificatesModule, ReportsModule, NotificationsModule, RetentionModule, IntegrationsModule],
-      controllers: [HealthController, OrgController, PeopleImportController, AuditController],
+      controllers: [HealthController, OrgController, PeopleImportController, AuditController, OpenApiController],
       providers: [
         PeopleImportService,
         { provide: APP_FILTER, useClass: AllExceptionsFilter },

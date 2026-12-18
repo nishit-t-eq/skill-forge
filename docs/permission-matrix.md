@@ -1,0 +1,289 @@
+# Permission matrix
+
+Who may do what in SkillForge. The tables under "Generated from the code" come straight from the code:
+the role defaults in `packages/shared/src/permissions.ts`, the menu in `apps/web/src/app/navItems.ts` and the
+access rule on every API route. Run `pnpm openapi` after changing any of them; a test fails while this file is
+out of date.
+
+## The five roles in plain words
+
+- **Super Admin**: everything. The only role that manages API keys, webhooks and email settings, and the only
+  role that can purge old data.
+- **L&D Admin** (learning and development): builds and publishes courses, bundles and questions in Content
+  Studio, assigns training to anyone, manages people and public holidays, reads every report and the audit log,
+  and revokes certificates. Cannot purge data or manage integrations.
+- **Manager**: sees the Weekly Matrix for their team, assigns bundles to their team, looks at each person's
+  attempts and learning records, changes a person's attempt limit, reads reports and downloads them, and sees
+  the team's certificates. Managers also take their own training in My Learning.
+- **Employee**: takes their own assigned training in My Learning and downloads their own certificates.
+- **Auditor**: reads everything (Weekly Matrix, people, bundles, reports, the audit log, the certificate
+  register) and changes nothing.
+
+Everyone who is signed in can also read the public holiday calendar, change their own password and choose
+whether they get training emails.
+
+## Scope: whose records a role can see
+
+A permission says *what* someone may do. The scope says *for whom*.
+
+- **Company-wide roles**: Super Admin, L&D Admin and Auditor granted for the whole company see everyone in the
+  company.
+- **Managers see their direct reports and themselves.** People who report to one of their reports are not
+  included. The team is the people whose manager is set to this manager on Users & Roles.
+- **A role granted for one department** covers that department and every department under it.
+- **Everyone sees themselves.**
+
+Outside their scope, a person does not exist for the user: reading or changing their record answers
+"not found" (HTTP 404), so a manager cannot even learn whether someone outside the team is in SkillForge.
+Assigning a bundle to someone outside the team is refused with "You can only act on members of your own team"
+(HTTP 403). Lists and reports simply leave people outside the scope out.
+
+Some routes add a second check: the audit log report and the people import need a company-wide role, not just
+the permission.
+
+## Roles are stored per company
+
+When a company is created, each role gets the default permissions below. They are stored with the company, so
+a later release that adds a permission adds it to the stored roles with a database migration. There is no
+screen to change a role's permissions yet (`role:manage` is reserved for it).
+
+API keys are not people and have no role. A key carries scopes (`resource-sync:write`, `training-status:read`)
+and works only on the integration routes. See the [integration API guide](integration-api-guide.md).
+
+## Generated from the code
+
+<!-- generated:start (pnpm openapi) -->
+<!-- Do not edit between these markers: run `pnpm openapi` after changing roles, permissions or routes. -->
+
+### Roles and permissions
+
+| Permission | What it allows | Super Admin | L&D Admin | Manager | Employee | Auditor |
+|---|---|:-:|:-:|:-:|:-:|:-:|
+| `user:read` | See people and their working hours | yes | yes | yes |  | yes |
+| `user:manage` | Add and change people, import them from a CSV file, set working hours and temporary passwords, read the API description | yes | yes |  |  |  |
+| `department:read` | See departments | yes | yes | yes |  | yes |
+| `role:manage` | Change role grants (reserved; no screen uses it yet) | yes |  |  |  |  |
+| `audit:read` | Read the audit log | yes | yes |  |  | yes |
+| `matrix:read` | See the Weekly Matrix | yes | yes | yes |  | yes |
+| `allocation:manage` | Change project allocations (reserved; allocations come from the resource system) | yes | yes | yes |  |  |
+| `bundle:read` | See bundles | yes | yes | yes |  | yes |
+| `bundle:manage` | Create, change, delete and restore bundles | yes | yes |  |  |  |
+| `course:read` | See published courses (reserved) | yes | yes | yes | yes | yes |
+| `course:publish` | Publish a course draft as a new version | yes | yes |  |  |  |
+| `assignment:create` | Assign bundles to people | yes | yes | yes |  |  |
+| `assignment:read` | See a person’s attempts and learning record on a course | yes | yes | yes |  | yes |
+| `learning:self` | Take one’s own assigned courses in My Learning | yes | yes | yes | yes |  |
+| `attempt:review` | Review flagged test attempts (reserved for the exam integrity engine) | yes | yes | yes |  |  |
+| `attempt:grade` | Grade answers by hand (reserved for the exam integrity engine) | yes | yes | yes |  |  |
+| `report:read` | Open the Reports page and preview reports | yes | yes | yes |  | yes |
+| `report:export` | Download reports and the Weekly Matrix as CSV or Excel | yes | yes | yes |  | yes |
+| `certificate:read` | See and download one’s own certificates | yes | yes | yes | yes | yes |
+| `certificate:register` | See the certificate register (everyone’s certificates in scope) | yes | yes | yes |  | yes |
+| `certificate:revoke` | Revoke a certificate | yes | yes |  |  |  |
+| `retention:purge` | Preview and run data purges | yes |  |  |  |  |
+| `integration:manage` | Manage API keys, webhooks and email settings | yes |  |  |  |  |
+| `integration:resource-sync` | Send project allocations and bench time | yes | yes |  |  |  |
+| `holiday:manage` | Add and remove public holidays | yes | yes |  |  |  |
+| `content:manage` | Use Content Studio: files, courses, drafts, the question bank | yes | yes |  |  |  |
+| `attempt:limit` | Change one person’s attempt limit on a course | yes | yes | yes |  |  |
+
+Roles that see the whole company when granted company-wide: Super Admin, L&D Admin, Auditor.
+
+### Pages in the menu
+
+| Page | Address | Permission |
+|---|---|---|
+| Weekly Matrix Grid | `/matrix` | `matrix:read` |
+| My Learning | `/my-learning` | `learning:self` |
+| Assignments & Bundles | `/bundles` | `bundle:read` |
+| Review & Grading Queue | `/review` | `attempt:review` |
+| Content Studio | `/content` | `content:manage` |
+| Reports & Exports | `/reports` | `report:read` |
+| Certificates | `/certificates` | `certificate:register` |
+| Public Holidays | `/holidays` | `holiday:manage` |
+| Users & Roles | `/users` | `user:manage` |
+| Audit Log | `/audit` | `audit:read` |
+| Integrations & Retention | `/integrations` | `integration:manage` |
+
+### API routes by access rule
+
+Every route of the API, grouped by what it needs. Paths start with `/api/v1` except `/health`. Details are in [openapi.yaml](openapi.yaml).
+
+**Public (no sign-in)**
+
+- `GET /api/v1/auth/config`
+- `POST /api/v1/auth/dev-login`
+- `GET /api/v1/auth/google`
+- `GET /api/v1/auth/google/callback`
+- `POST /api/v1/auth/logout`
+- `POST /api/v1/auth/password-login`
+- `POST /api/v1/auth/password/first`
+- `POST /api/v1/auth/refresh`
+- `GET /api/v1/public/certificates/{uuid}`
+- `GET /health`
+
+**Any signed-in user**
+
+- `POST /api/v1/assets/file-session`
+- `GET /api/v1/assets/{id}/file`
+- `GET /api/v1/auth/me`
+- `POST /api/v1/auth/password`
+- `GET /api/v1/holidays`
+- `GET /api/v1/my/notification-settings`
+- `PUT /api/v1/my/notification-settings`
+
+**`assignment:create`**
+
+- `POST /api/v1/assignments`
+- `POST /api/v1/assignments/preview`
+
+**`assignment:read`**
+
+- `GET /api/v1/enrollments/{id}/attempts`
+- `GET /api/v1/enrollments/{id}/learning-record`
+
+**`attempt:limit`**
+
+- `PUT /api/v1/enrollments/{id}/attempt-limit`
+
+**`audit:read`**
+
+- `GET /api/v1/audit-logs`
+
+**`bundle:manage`**
+
+- `POST /api/v1/bundles`
+- `GET /api/v1/bundles/deleted`
+- `PUT /api/v1/bundles/{id}`
+- `DELETE /api/v1/bundles/{id}`
+- `POST /api/v1/bundles/{id}/restore`
+
+**`bundle:read`**
+
+- `GET /api/v1/bundles`
+- `GET /api/v1/bundles/{id}`
+
+**`certificate:read`**
+
+- `GET /api/v1/certificates/{id}/pdf`
+- `GET /api/v1/my/certificates`
+
+**`certificate:register`**
+
+- `GET /api/v1/certificates`
+
+**`certificate:revoke`**
+
+- `POST /api/v1/certificates/{id}/revoke`
+
+**`content:manage`**
+
+- `GET /api/v1/assets`
+- `POST /api/v1/assets`
+- `GET /api/v1/assets/storage`
+- `GET /api/v1/assets/{id}`
+- `DELETE /api/v1/assets/{id}`
+- `GET /api/v1/courses`
+- `POST /api/v1/courses`
+- `GET /api/v1/courses/deleted`
+- `GET /api/v1/courses/{id}`
+- `PUT /api/v1/courses/{id}`
+- `DELETE /api/v1/courses/{id}`
+- `PUT /api/v1/courses/{id}/draft`
+- `POST /api/v1/courses/{id}/draft/discard`
+- `POST /api/v1/courses/{id}/restore`
+- `GET /api/v1/courses/{id}/versions`
+- `GET /api/v1/courses/{id}/versions/{n}`
+- `GET /api/v1/questions`
+- `POST /api/v1/questions`
+- `GET /api/v1/questions/{id}`
+- `PUT /api/v1/questions/{id}`
+- `DELETE /api/v1/questions/{id}`
+
+**`course:publish`**
+
+- `POST /api/v1/courses/{id}/publish`
+
+**`department:read`**
+
+- `GET /api/v1/departments`
+
+**`holiday:manage`**
+
+- `POST /api/v1/holidays`
+- `DELETE /api/v1/holidays/{id}`
+
+**`integration:manage`**
+
+- `GET /api/v1/admin/api-keys`
+- `POST /api/v1/admin/api-keys`
+- `POST /api/v1/admin/api-keys/{id}/revoke`
+- `GET /api/v1/admin/email`
+- `POST /api/v1/admin/email/test`
+- `GET /api/v1/admin/webhooks`
+- `POST /api/v1/admin/webhooks`
+- `PATCH /api/v1/admin/webhooks/{id}`
+- `DELETE /api/v1/admin/webhooks/{id}`
+- `GET /api/v1/admin/webhooks/{id}/deliveries`
+- `POST /api/v1/admin/webhooks/{id}/rotate-secret`
+- `POST /api/v1/admin/webhooks/{id}/test`
+
+**`learning:self`**
+
+- `GET /api/v1/me/assignments`
+- `GET /api/v1/my/attempts/{id}`
+- `PUT /api/v1/my/attempts/{id}/answers/{questionKey}`
+- `POST /api/v1/my/attempts/{id}/submit`
+- `GET /api/v1/my/enrollments/{id}`
+- `POST /api/v1/my/enrollments/{id}/attempts`
+- `POST /api/v1/my/enrollments/{id}/flashcards/answers`
+- `POST /api/v1/my/enrollments/{id}/flashcards/session`
+- `POST /api/v1/my/enrollments/{id}/progress`
+- `GET /api/v1/my/enrollments/{id}/steps/{key}`
+- `POST /api/v1/my/enrollments/{id}/steps/{key}/checkpoint`
+- `POST /api/v1/my/enrollments/{id}/steps/{key}/done`
+- `POST /api/v1/my/enrollments/{id}/steps/{key}/reflection`
+
+**`matrix:read`**
+
+- `GET /api/v1/matrix/weekly`
+
+**`report:export`**
+
+- `GET /api/v1/reports/{report}/export`
+
+**`report:read`**
+
+- `GET /api/v1/reports/{report}`
+
+**`retention:purge`**
+
+- `GET /api/v1/retention`
+- `GET /api/v1/retention/jobs/{id}/archive`
+- `GET /api/v1/retention/jobs/{id}/receipt`
+- `POST /api/v1/retention/preview`
+- `POST /api/v1/retention/purge`
+
+**`user:manage`**
+
+- `GET /api/v1/openapi.json`
+- `POST /api/v1/users/import/apply`
+- `POST /api/v1/users/import/preview`
+- `POST /api/v1/users/{id}/temporary-password`
+- `POST /api/v1/users/{id}/unlock`
+- `PUT /api/v1/users/{id}/work-pattern`
+
+**`user:read`**
+
+- `GET /api/v1/users`
+- `GET /api/v1/users/{id}/work-patterns`
+
+**API key scope `resource-sync:write` (or a signed-in user with `integration:resource-sync`)**
+
+- `POST /api/v1/integrations/resource-sync`
+
+**API key scope `training-status:read`**
+
+- `GET /api/v1/integrations/users/{email}/training-status`
+
+<!-- generated:end -->

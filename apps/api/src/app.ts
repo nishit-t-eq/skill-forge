@@ -10,6 +10,10 @@ import { AppModule } from './app.module';
 import { auditContextMiddleware } from './common/audit-context';
 import type { AppConfig } from './config/config';
 
+/** Every API route starts with this, except the health check (load balancers call `/health`). */
+export const GLOBAL_PREFIX = 'api/v1';
+export const GLOBAL_PREFIX_EXCLUDE = ['health'];
+
 export async function createApp(config: AppConfig): Promise<NestExpressApplication> {
   const app = await NestFactory.create<NestExpressApplication>(AppModule.forConfig(config), {
     logger: config.NODE_ENV === 'test' ? false : ['error', 'warn'],
@@ -44,7 +48,7 @@ export async function createApp(config: AppConfig): Promise<NestExpressApplicati
   app.use(helmet());
   app.use(cookieParser());
   app.useBodyParser('json', { limit: '1mb' });
-  app.setGlobalPrefix('api/v1', { exclude: ['health'] });
+  app.setGlobalPrefix(GLOBAL_PREFIX, { exclude: GLOBAL_PREFIX_EXCLUDE });
   app.enableShutdownHooks();
   return app;
 }

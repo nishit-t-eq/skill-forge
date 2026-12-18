@@ -1,5 +1,5 @@
 import { Controller, Get, Inject, Query } from '@nestjs/common';
-import { z } from 'zod';
+import { listUsersQuerySchema } from '@skillforge/shared';
 import type { Actor } from '../../common/actor';
 import { CurrentActor, RequirePermission } from '../../common/decorators';
 import { parse } from '../../common/zod';
@@ -8,11 +8,6 @@ import { WorkPatternService } from '../calendar/work-pattern.service';
 import { passwordStatusOf } from '../iam/password.service';
 import { ScopeService } from '../iam/scope.service';
 import { todayUtc } from '../matrix/matrix.service';
-
-const listUsersQuery = z.object({
-  q: z.string().max(100).optional(),
-  limit: z.coerce.number().int().min(1).max(500).default(200),
-});
 
 @Controller()
 export class OrgController {
@@ -25,7 +20,7 @@ export class OrgController {
   @RequirePermission('user:read')
   @Get('users')
   async listUsers(@CurrentActor() actor: Actor, @Query() query: unknown) {
-    const { q, limit } = parse(listUsersQuery, query);
+    const { q, limit } = parse(listUsersQuerySchema, query);
     const visibility = await this.scope.visibility(actor);
     if (!visibility.all && visibility.userIds.length === 0) return [];
     let qb = this.db

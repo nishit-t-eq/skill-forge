@@ -11,6 +11,7 @@
     "worker": "node dist/worker.js",
     "migrate": "node dist/db/migrate-cli.js",
     "seed:demo": "node dist/seed/seed-cli.js",
+    "openapi": "tsc -p tsconfig.build.json && node dist/openapi/docs-cli.js && tsc -p tsconfig.build.json",
     "test": "vitest run"
   },
   "dependencies": {
@@ -37,6 +38,7 @@
     "zod": "^3.25.76"
   },
   "devDependencies": {
+    "@asteasolutions/zod-to-openapi": "7.3.4",
     "@swc/core": "^1.16.31",
     "@types/busboy": "^1.5.5",
     "@types/cookie-parser": "^1.4.10",
@@ -49,7 +51,8 @@
     "supertest": "^7.3.2",
     "typescript": "~5.9.3",
     "unplugin-swc": "^2.0.0",
-    "vitest": "^3.2.7"
+    "vitest": "^3.2.7",
+    "yaml": "^2.9.1"
   },
   "files": [
     "dist",

@@ -738,3 +738,24 @@ Super Admin (`integration:manage`): `GET`/`POST /api/v1/admin/api-keys`, `POST /
 `GET`/`POST /api/v1/admin/webhooks`, `PATCH`/`DELETE /api/v1/admin/webhooks/:id`,
 `POST /api/v1/admin/webhooks/:id/rotate-secret`, `POST /api/v1/admin/webhooks/:id/test` (10 a minute),
 `GET /api/v1/admin/webhooks/:id/deliveries`.
+
+## 20. API description and generated documents
+SkillForge describes its own API in an OpenAPI 3.1 document. Three files are **generated from the code** and must
+not be edited by hand:
+
+| File | What it is |
+|---|---|
+| `docs/openapi.yaml` | the API description for people and tools |
+| `apps/api/src/openapi/openapi.generated.json` | the same document, built into the API and served at `GET /api/v1/openapi.json` |
+| the part of `docs/permission-matrix.md` between the `generated` markers | roles × permissions, menu pages and routes by access rule |
+
+- **Regenerate** after changing a route, a request schema, a role's permissions or the menu: `pnpm openapi` from the
+  repository root (builds the shared package and the API, writes the files, builds the API again). Commit the result.
+- **Tests that guard it**: `apps/api/src/openapi/openapi.test.ts` fails when a file is out of date, when a controller
+  route has no summary in `apps/api/src/openapi/route-docs.ts` (or an entry there has no route), when a route has no
+  access rule, or when a request schema cannot be found. `apps/api/src/openapi/doc-links.test.ts` fails when a
+  relative link or heading link in `README.md` or `docs/` is broken.
+- **Who can fetch it**: `GET /api/v1/openapi.json` needs `user:manage` (Super Admin, L&D Admin). It is not public and
+  there is no Swagger UI page; it lists routes, not data. API keys cannot fetch it.
+- Nothing to configure, and no new setting. A running server serves the document of the release it runs; a release
+  built without running `pnpm openapi` still serves the last committed copy, which the tests keep current.

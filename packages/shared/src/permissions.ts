@@ -44,6 +44,37 @@ export const PERMISSIONS = [
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
+/** What each permission allows, in plain words (docs/permission-matrix.md is generated from this). */
+export const PERMISSION_DESCRIPTIONS: Record<Permission, string> = {
+  'user:read': 'See people and their working hours',
+  'user:manage': 'Add and change people, import them from a CSV file, set working hours and temporary passwords, read the API description',
+  'department:read': 'See departments',
+  'role:manage': 'Change role grants (reserved; no screen uses it yet)',
+  'audit:read': 'Read the audit log',
+  'matrix:read': 'See the Weekly Matrix',
+  'allocation:manage': 'Change project allocations (reserved; allocations come from the resource system)',
+  'bundle:read': 'See bundles',
+  'bundle:manage': 'Create, change, delete and restore bundles',
+  'course:read': 'See published courses (reserved)',
+  'course:publish': 'Publish a course draft as a new version',
+  'assignment:create': 'Assign bundles to people',
+  'assignment:read': 'See a person’s attempts and learning record on a course',
+  'learning:self': 'Take one’s own assigned courses in My Learning',
+  'attempt:review': 'Review flagged test attempts (reserved for the exam integrity engine)',
+  'attempt:grade': 'Grade answers by hand (reserved for the exam integrity engine)',
+  'report:read': 'Open the Reports page and preview reports',
+  'report:export': 'Download reports and the Weekly Matrix as CSV or Excel',
+  'certificate:read': 'See and download one’s own certificates',
+  'certificate:register': 'See the certificate register (everyone’s certificates in scope)',
+  'certificate:revoke': 'Revoke a certificate',
+  'retention:purge': 'Preview and run data purges',
+  'integration:manage': 'Manage API keys, webhooks and email settings',
+  'integration:resource-sync': 'Send project allocations and bench time',
+  'holiday:manage': 'Add and remove public holidays',
+  'content:manage': 'Use Content Studio: files, courses, drafts, the question bank',
+  'attempt:limit': 'Change one person’s attempt limit on a course',
+};
+
 const ALL: Permission[] = [...PERMISSIONS];
 
 /** Default permission set seeded into `roles.permissions` for each system role. */

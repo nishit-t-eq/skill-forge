@@ -1,0 +1,419 @@
+/**
+ * The hand-written part of the OpenAPI document: a summary for every route and the few facts the
+ * code cannot show (file downloads, multipart uploads, untyped responses).
+ *
+ * Method, path, access rule, path parameters and the zod schemas a controller parses are read from
+ * the code (`routes.ts`, `source-scan.ts`). The tests fail when a route is missing here or an entry
+ * here no longer matches a route, so this list cannot drift from the controllers.
+ */
+
+/** A response the code does not type: a file, a redirect, or a JSON shape written inline. */
+export interface RawResponse {
+  status?: number;
+  /** Omit for a response without a body. */
+  contentType?: string;
+  description: string;
+}
+
+export interface RouteDoc {
+  summary: string;
+  description?: string;
+  /** `multipart`: one file in the form field `file`, plus the fields listed. */
+  multipart?: { fields: Record<string, string> };
+  /** Name of a zod schema exported by @skillforge/shared, when the controller passes the body to a service unparsed. */
+  body?: string;
+  /** Name of an exported zod schema for the query string, when the controller does not parse it. */
+  query?: string;
+  /** Response type name from @skillforge/shared (`Type` or `Type[]`), or a raw response. Overrides the code's return type. */
+  response?: string | RawResponse;
+}
+
+/** One tag per API module folder. */
+export const TAGS: Record<string, { name: string; description: string }> = {
+  health: { name: 'Health', description: 'Server health for load balancers and monitoring.' },
+  iam: {
+    name: 'Sign-in and passwords',
+    description: 'Google, password and development sign-in, sessions, temporary passwords.',
+  },
+  org: {
+    name: 'People and departments',
+    description: 'People, departments and the people import from a CSV file.',
+  },
+  calendar: {
+    name: 'Calendar and working hours',
+    description: 'Public holidays and each person’s working hours.',
+  },
+  matrix: {
+    name: 'Weekly Matrix',
+    description: 'The week grid of project, bench and training hours.',
+  },
+  delivery: {
+    name: 'Assignments',
+    description: 'Assigning bundles and the learner’s list of assignments.',
+  },
+  content: {
+    name: 'Content Studio',
+    description: 'Files, courses, versions, bundles and the question bank.',
+  },
+  learning: {
+    name: 'Learning',
+    description:
+      'My Learning (the learner’s own courses) and the manager’s view of one enrollment.',
+  },
+  certificates: {
+    name: 'Certificates',
+    description: 'Certificates, PDF downloads, revoking and the public check.',
+  },
+  reports: {
+    name: 'Reports and exports',
+    description: 'Report previews and CSV or Excel downloads.',
+  },
+  notifications: {
+    name: 'Email',
+    description: 'Email status, test email and each person’s email choices.',
+  },
+  retention: {
+    name: 'Data retention',
+    description: 'Previewing and purging old records, receipts and archives.',
+  },
+  integrations: {
+    name: 'Integrations',
+    description:
+      'API keys, webhooks, allocation sync and training status for other company systems.',
+  },
+  audit: { name: 'Audit log', description: 'The audit log.' },
+  openapi: { name: 'API description', description: 'This document.' },
+};
+
+const SESSION: RawResponse = {
+  contentType: 'application/json',
+  description:
+    'Signed in: `{ accessToken, user: SessionUser }`. Also sets the refresh cookie (`sf_rt`, path `/api/v1/auth`).',
+};
+
+export const ROUTE_DOCS: Record<string, RouteDoc> = {
+  // ---- Health ----
+  'GET /health': {
+    summary: 'Check the server',
+    description:
+      'Answers 200 with `status: ok` when MySQL, Redis and the files folder work, otherwise 503 with `status: degraded`.',
+    response: {
+      contentType: 'application/json',
+      description:
+        '`{ status, checks: { mysql, redis, files }, details: { filesDiskSpace }, time }`',
+    },
+  },
+
+  // ---- Sign-in ----
+  'GET /api/v1/auth/config': {
+    summary: 'Which sign-in methods are on',
+    response: {
+      contentType: 'application/json',
+      description: '`{ devLoginEnabled, googleEnabled, passwordLoginEnabled }`',
+    },
+  },
+  'GET /api/v1/auth/google': {
+    summary: 'Start Google sign-in',
+    response: { status: 302, description: 'Redirect to Google.' },
+  },
+  'GET /api/v1/auth/google/callback': {
+    summary: 'Finish Google sign-in',
+    description:
+      'Google sends the browser here. The browser is sent back to the web app’s `/auth/callback`, with `?error=` when sign-in failed.',
+    response: { status: 302, description: 'Redirect to the web app.' },
+  },
+  'POST /api/v1/auth/password-login': {
+    summary: 'Sign in with email and password',
+    description:
+      'With a temporary password the answer is `{ passwordChangeRequired: true, changeToken, email }` instead of a session.',
+    response: SESSION,
+  },
+  'POST /api/v1/auth/password/first': {
+    summary: 'Replace a temporary password and sign in',
+    response: SESSION,
+  },
+  'POST /api/v1/auth/password': {
+    summary: 'Change my password',
+    description: 'Ends my other sessions.',
+    response: SESSION,
+  },
+  'POST /api/v1/auth/dev-login': {
+    summary: 'Development sign-in (development and test only)',
+    response: SESSION,
+  },
+  'POST /api/v1/auth/refresh': {
+    summary: 'Get a new access token',
+    description:
+      'Uses the refresh cookie. Answers 409 when another browser tab is refreshing at the same moment.',
+    response: SESSION,
+  },
+  'POST /api/v1/auth/logout': {
+    summary: 'Sign out',
+    response: { status: 204, description: 'Signed out; the cookies are cleared.' },
+  },
+  'GET /api/v1/auth/me': { summary: 'Who I am: roles, permissions and team' },
+  'POST /api/v1/users/{id}/temporary-password': {
+    summary: 'Set a temporary password for a person',
+  },
+  'POST /api/v1/users/{id}/unlock': { summary: 'Unlock a person locked out after wrong passwords' },
+
+  // ---- People and departments ----
+  'GET /api/v1/users': {
+    summary: 'List people',
+    description: 'Managers see their own team only.',
+    response: 'UserListItem[]',
+  },
+  'GET /api/v1/departments': {
+    summary: 'List departments',
+    response: {
+      contentType: 'application/json',
+      description: 'Array of `{ id, name, parentId }`.',
+    },
+  },
+  'POST /api/v1/users/import/preview': {
+    summary: 'Check a people CSV file without saving',
+    multipart: {
+      fields: { createMissing: '"true" to create missing departments and tech stacks' },
+    },
+  },
+  'POST /api/v1/users/import/apply': {
+    summary: 'Save a checked people CSV file',
+    multipart: {
+      fields: {
+        createMissing: '"true" to create missing departments and tech stacks',
+        previewToken: 'from the preview answer',
+      },
+    },
+  },
+
+  // ---- Calendar ----
+  'GET /api/v1/holidays': { summary: 'List public holidays for a year' },
+  'POST /api/v1/holidays': {
+    summary: 'Add a public holiday',
+    response: {
+      status: 201,
+      contentType: 'application/json',
+      description:
+        '`PublicHoliday` plus `affectedTrainingBlocks`, the number of training blocks on that day.',
+    },
+  },
+  'DELETE /api/v1/holidays/{id}': { summary: 'Remove a public holiday' },
+  'GET /api/v1/users/{id}/work-patterns': {
+    summary: 'A person’s working hours, past and future',
+    response: 'WorkPatternsResponse',
+  },
+  'PUT /api/v1/users/{id}/work-pattern': {
+    summary: 'Set a person’s working hours from a date',
+    response: 'WorkPatternsResponse',
+  },
+
+  // ---- Weekly Matrix ----
+  'GET /api/v1/matrix/weekly': {
+    summary: 'The Weekly Matrix for one week',
+    description: 'Managers see their own team only.',
+    response: 'WeeklyMatrixResponse',
+  },
+
+  // ---- Assignments ----
+  'POST /api/v1/assignments/preview': { summary: 'Preview finish dates before assigning a bundle' },
+  'POST /api/v1/assignments': {
+    summary: 'Assign a bundle to people',
+    response: 'CreateAssignmentResponse',
+  },
+  'GET /api/v1/me/assignments': { summary: 'My assignments' },
+
+  // ---- Content Studio ----
+  'GET /api/v1/assets': { summary: 'List files in the asset library' },
+  'POST /api/v1/assets': {
+    summary: 'Upload a file',
+    description:
+      'Refused when the company’s storage quota is reached or the server disk is low (see the operations runbook, section 13).',
+    multipart: { fields: {} },
+  },
+  'GET /api/v1/assets/storage': { summary: 'Space used by the company’s files' },
+  'POST /api/v1/assets/file-session': {
+    summary: 'Get the file viewing cookie',
+    description:
+      'Sets `sf_fs` for an hour, so video, image and PDF viewers can load files without the Authorization header.',
+  },
+  'GET /api/v1/assets/{id}': { summary: 'One file’s details' },
+  'DELETE /api/v1/assets/{id}': {
+    summary: 'Delete a file',
+    response: {
+      status: 204,
+      description: 'Deleted. The file stays on disk until the storage purge.',
+    },
+  },
+  'GET /api/v1/assets/{id}/file': {
+    summary: 'Download or stream a file',
+    description: 'Supports byte ranges for video seeking.',
+    response: {
+      contentType: 'application/octet-stream',
+      description: 'The file, with the stored content type. 206 for a byte range.',
+    },
+  },
+  'GET /api/v1/courses': { summary: 'List courses' },
+  'POST /api/v1/courses': { summary: 'Create a course' },
+  'GET /api/v1/courses/deleted': { summary: 'List deleted courses' },
+  'GET /api/v1/courses/{id}': { summary: 'One course with its draft' },
+  'PUT /api/v1/courses/{id}': {
+    summary: 'Change a course’s title, description or certificate setting',
+  },
+  'DELETE /api/v1/courses/{id}': { summary: 'Delete a course' },
+  'POST /api/v1/courses/{id}/restore': { summary: 'Restore a deleted course' },
+  'PUT /api/v1/courses/{id}/draft': { summary: 'Save the course draft' },
+  'POST /api/v1/courses/{id}/draft/discard': { summary: 'Throw away the draft' },
+  'POST /api/v1/courses/{id}/publish': {
+    summary: 'Publish the draft as a new version',
+    description: 'Needs `content:manage` as well.',
+  },
+  'GET /api/v1/courses/{id}/versions': { summary: 'List a course’s published versions' },
+  'GET /api/v1/courses/{id}/versions/{n}': { summary: 'One published version' },
+  'GET /api/v1/bundles': { summary: 'List bundles' },
+  'POST /api/v1/bundles': { summary: 'Create a bundle' },
+  'GET /api/v1/bundles/deleted': { summary: 'List deleted bundles' },
+  'GET /api/v1/bundles/{id}': { summary: 'One bundle with its courses' },
+  'PUT /api/v1/bundles/{id}': { summary: 'Change a bundle' },
+  'DELETE /api/v1/bundles/{id}': { summary: 'Delete a bundle' },
+  'POST /api/v1/bundles/{id}/restore': { summary: 'Restore a deleted bundle' },
+  'GET /api/v1/questions': { summary: 'Search the question bank' },
+  'POST /api/v1/questions': { summary: 'Add a question' },
+  'GET /api/v1/questions/{id}': { summary: 'One question' },
+  'PUT /api/v1/questions/{id}': { summary: 'Change a question' },
+  'DELETE /api/v1/questions/{id}': { summary: 'Delete a question' },
+
+  // ---- Learning ----
+  'GET /api/v1/my/enrollments/{id}': { summary: 'One of my courses' },
+  'POST /api/v1/my/enrollments/{id}/progress': { summary: 'Report viewing progress on a file' },
+  'POST /api/v1/my/enrollments/{id}/attempts': {
+    summary: 'Start a test attempt, or get the open one',
+  },
+  'GET /api/v1/my/attempts/{id}': { summary: 'One of my test attempts' },
+  'PUT /api/v1/my/attempts/{id}/answers/{questionKey}': {
+    summary: 'Save an answer',
+    response: { contentType: 'application/json', description: '`{ savedAt }`' },
+  },
+  'POST /api/v1/my/attempts/{id}/submit': { summary: 'Submit a test attempt for marking' },
+  'POST /api/v1/my/enrollments/{id}/flashcards/session': { summary: 'Start a flashcard session' },
+  'POST /api/v1/my/enrollments/{id}/flashcards/answers': { summary: 'Answer a flashcard' },
+  'GET /api/v1/my/enrollments/{id}/steps/{key}': { summary: 'One guided learning step' },
+  'POST /api/v1/my/enrollments/{id}/steps/{key}/done': { summary: 'Mark a reading step done' },
+  'POST /api/v1/my/enrollments/{id}/steps/{key}/checkpoint': { summary: 'Try a checkpoint' },
+  'POST /api/v1/my/enrollments/{id}/steps/{key}/reflection': { summary: 'Save a reflection' },
+  'GET /api/v1/enrollments/{id}/attempts': {
+    summary: 'A person’s attempts on one course (manager view)',
+  },
+  'PUT /api/v1/enrollments/{id}/attempt-limit': { summary: 'Change one person’s attempt limit' },
+  'GET /api/v1/enrollments/{id}/learning-record': {
+    summary: 'A person’s flashcard or guided learning record (manager view)',
+  },
+
+  // ---- Certificates ----
+  'GET /api/v1/certificates': {
+    summary: 'The certificate register',
+    description: 'Managers see their own team only.',
+  },
+  'GET /api/v1/my/certificates': { summary: 'My certificates' },
+  'GET /api/v1/certificates/{id}/pdf': {
+    summary: 'Download a certificate as PDF',
+    response: {
+      contentType: 'application/pdf',
+      description: 'The certificate (A4, with a QR code).',
+    },
+  },
+  'POST /api/v1/certificates/{id}/revoke': { summary: 'Revoke a certificate' },
+  'GET /api/v1/public/certificates/{uuid}': {
+    summary: 'Check a certificate (no sign-in)',
+    description: 'Never shows the email, employee code or score.',
+  },
+
+  // ---- Reports ----
+  'GET /api/v1/reports/{report}': {
+    summary: 'Preview a report (first 50 rows)',
+    description:
+      '`report` is one of `employee-progress`, `bench-utilization`, `course-effectiveness`, `certificate-register`, `audit-log`. The filters depend on the report: see the `ReportQuery…` schemas. Managers see their own team only.',
+  },
+  'GET /api/v1/reports/{report}/export': {
+    summary: 'Download a report as CSV or Excel',
+    description:
+      '`report` is a report name, or `weekly-matrix` for the Weekly Matrix export. Add `format=csv` or `format=xlsx` to the report’s filters. At most 50,000 rows.',
+    response: {
+      contentType: 'text/csv',
+      description: 'The file: `text/csv` or the Excel content type, as an attachment.',
+    },
+  },
+
+  // ---- Email ----
+  'GET /api/v1/admin/email': { summary: 'Email status and the last 50 emails' },
+  'POST /api/v1/admin/email/test': { summary: 'Send a test email to me' },
+  'GET /api/v1/my/notification-settings': { summary: 'My email choices' },
+  'PUT /api/v1/my/notification-settings': { summary: 'Change my email choices' },
+
+  // ---- Data retention ----
+  'GET /api/v1/retention': { summary: 'Record kinds, ages and past purges' },
+  'POST /api/v1/retention/preview': { summary: 'Count the rows a purge would remove' },
+  'POST /api/v1/retention/purge': { summary: 'Start a purge (typed phrase and password needed)' },
+  'GET /api/v1/retention/jobs/{id}/receipt': {
+    summary: 'Download a purge receipt',
+    response: {
+      contentType: 'application/json',
+      description: 'The `PurgeReceipt`, as an attachment.',
+    },
+  },
+  'GET /api/v1/retention/jobs/{id}/archive': {
+    summary: 'Download a purge archive',
+    response: {
+      contentType: 'application/gzip',
+      description: 'The compressed archive of the removed rows.',
+    },
+  },
+
+  // ---- Integrations ----
+  'POST /api/v1/integrations/resource-sync': {
+    summary: 'Send project allocations and bench time',
+    description:
+      'Up to 500 person-weeks per call. Sending a week again replaces it. See the integration API guide.',
+  },
+  'GET /api/v1/integrations/users/{email}/training-status': {
+    summary: 'A person’s training status',
+  },
+  'GET /api/v1/admin/api-keys': { summary: 'List API keys' },
+  'POST /api/v1/admin/api-keys': {
+    summary: 'Create an API key',
+    description: 'The full key is in this answer only.',
+  },
+  'POST /api/v1/admin/api-keys/{id}/revoke': { summary: 'Revoke an API key' },
+  'GET /api/v1/admin/webhooks': { summary: 'List webhook endpoints' },
+  'POST /api/v1/admin/webhooks': {
+    summary: 'Add a webhook endpoint',
+    description: 'The signing secret is in this answer only.',
+  },
+  'PATCH /api/v1/admin/webhooks/{id}': {
+    summary: 'Change a webhook endpoint, or turn it off or on',
+  },
+  'DELETE /api/v1/admin/webhooks/{id}': { summary: 'Delete a webhook endpoint' },
+  'POST /api/v1/admin/webhooks/{id}/rotate-secret': {
+    summary: 'Give a webhook endpoint a new secret',
+  },
+  'POST /api/v1/admin/webhooks/{id}/test': {
+    summary: 'Send a test event',
+    response: {
+      contentType: 'application/json',
+      description:
+        'What happened: `{ ok, statusCode, error, responseExcerpt, durationMs, deliveryId }`.',
+    },
+  },
+  'GET /api/v1/admin/webhooks/{id}/deliveries': {
+    summary: 'The last 50 deliveries to an endpoint',
+  },
+
+  // ---- Audit and this document ----
+  'GET /api/v1/audit-logs': { summary: 'Search the audit log' },
+  'GET /api/v1/openapi.json': {
+    summary: 'This API description',
+    response: {
+      contentType: 'application/json',
+      description: 'The OpenAPI 3.1 document, the same as `docs/openapi.yaml`.',
+    },
+  },
+};

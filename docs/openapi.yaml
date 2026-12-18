@@ -1,0 +1,4743 @@
+# SkillForge API: OpenAPI 3.1 description.
+# Generated from the API code by `pnpm openapi`. Do not edit by hand: the tests fail when it is out of date.
+# Signed-in Super Admins and L&D Admins can also fetch it from GET /api/v1/openapi.json.
+openapi: 3.1.0
+info:
+  title: SkillForge API
+  version: "1"
+  description: |-
+    Generated from the code by `pnpm openapi`; do not edit by hand.
+
+    Every route needs the `Authorization: Bearer <token>` header unless it says it is public.
+
+    Each operation says who may call it: `x-access` is `public`, `signed-in`, `permission` or `api-key`; `x-permission` names the permission and `x-api-key-scope` the API key scope.
+
+    Managers are limited to their own team: a person outside the team answers 404, as if they did not exist.
+
+    Response types name a TypeScript type in `packages/shared/src`; request bodies and query strings are the exact zod schemas the API checks.
+
+    Guides: `docs/integration-api-guide.md` (API keys, webhooks), `docs/permission-matrix.md` (who may do what).
+servers:
+  - url: /
+    description: The SkillForge server you are signed in to
+tags:
+  - name: Health
+    description: Server health for load balancers and monitoring.
+  - name: Sign-in and passwords
+    description: Google, password and development sign-in, sessions, temporary passwords.
+  - name: People and departments
+    description: People, departments and the people import from a CSV file.
+  - name: Calendar and working hours
+    description: Public holidays and each person’s working hours.
+  - name: Weekly Matrix
+    description: The week grid of project, bench and training hours.
+  - name: Assignments
+    description: Assigning bundles and the learner’s list of assignments.
+  - name: Content Studio
+    description: Files, courses, versions, bundles and the question bank.
+  - name: Learning
+    description: My Learning (the learner’s own courses) and the manager’s view of one enrollment.
+  - name: Certificates
+    description: Certificates, PDF downloads, revoking and the public check.
+  - name: Reports and exports
+    description: Report previews and CSV or Excel downloads.
+  - name: Email
+    description: Email status, test email and each person’s email choices.
+  - name: Data retention
+    description: Previewing and purging old records, receipts and archives.
+  - name: Integrations
+    description: API keys, webhooks, allocation sync and training status for other company systems.
+  - name: Audit log
+    description: The audit log.
+  - name: API description
+    description: This document.
+components:
+  securitySchemes:
+    accessToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Access token from sign-in (`accessToken`), valid for a few minutes and renewed with `POST /api/v1/auth/refresh`. The listed values are the permission the route needs.
+    apiKey:
+      type: http
+      scheme: bearer
+      bearerFormat: sfk_<public id>_<secret>
+      description: API key created by a Super Admin on Integrations & Retention → API keys. Works only on the integration routes. The listed values are the scope the key needs.
+    fileCookie:
+      type: apiKey
+      in: cookie
+      name: sf_fs
+      description: File viewing cookie from `POST /api/v1/assets/file-session`, for video, image and PDF viewers.
+  schemas:
+    Error:
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          type: object
+          required:
+            - code
+            - message
+          properties:
+            code:
+              type: string
+              examples:
+                - VALIDATION_FAILED
+                - NOT_FOUND
+                - FORBIDDEN
+            message:
+              type: string
+              description: Plain-English message that can be shown to the user.
+            details:
+              description: "For VALIDATION_FAILED: a list of `{ path, message }`."
+            requestId:
+              type: string
+              description: Also in the `x-request-id` header; quote it when reporting a problem.
+    ApiKeyItem:
+      type: object
+      description: TypeScript type `ApiKeyItem` in `packages/shared/src/integrations.ts`. Its fields are listed there.
+      x-typescript-type: ApiKeyItem
+    ApiKeyListResponse:
+      type: object
+      description: TypeScript type `ApiKeyListResponse` in `packages/shared/src/integrations.ts`. Its fields are listed there.
+      x-typescript-type: ApiKeyListResponse
+    AssetItem:
+      type: object
+      description: TypeScript type `AssetItem` in `packages/shared/src/content.ts`. Its fields are listed there.
+      x-typescript-type: AssetItem
+    AssetStorageUsage:
+      type: object
+      description: TypeScript type `AssetStorageUsage` in `packages/shared/src/content.ts`. Its fields are listed there.
+      x-typescript-type: AssetStorageUsage
+    AssignmentPreviewResponse:
+      type: object
+      description: TypeScript type `AssignmentPreviewResponse` in `packages/shared/src/api-types.ts`. Its fields are listed there.
+      x-typescript-type: AssignmentPreviewResponse
+    AttemptHistory:
+      type: object
+      description: TypeScript type `AttemptHistory` in `packages/shared/src/tests.ts`. Its fields are listed there.
+      x-typescript-type: AttemptHistory
+    AuditLogPage:
+      type: object
+      description: TypeScript type `AuditLogPage` in `packages/shared/src/content.ts`. Its fields are listed there.
+      x-typescript-type: AuditLogPage
+    BundleDetail:
+      type: object
+      description: TypeScript type `BundleDetail` in `packages/shared/src/content.ts`. Its fields are listed there.
+      x-typescript-type: BundleDetail
+    BundleSummary:
+      type: object
+      description: TypeScript type `BundleSummary` in `packages/shared/src/api-types.ts`. Its fields are listed there.
+      x-typescript-type: BundleSummary
+    CertificateItem:
+      type: object
+      description: TypeScript type `CertificateItem` in `packages/shared/src/certificates.ts`. Its fields are listed there.
+      x-typescript-type: CertificateItem
+    CertificateListResponse:
+      type: object
+      description: TypeScript type `CertificateListResponse` in `packages/shared/src/certificates.ts`. Its fields are listed there.
+      x-typescript-type: CertificateListResponse
+    CourseDetail:
+      type: object
+      description: TypeScript type `CourseDetail` in `packages/shared/src/content.ts`. Its fields are listed there.
+      x-typescript-type: CourseDetail
+    CourseListItem:
+      type: object
+      description: TypeScript type `CourseListItem` in `packages/shared/src/content.ts`. Its fields are listed there.
+      x-typescript-type: CourseListItem
+    CourseVersionDetail:
+      type: object
+      description: TypeScript type `CourseVersionDetail` in `packages/shared/src/content.ts`. Its fields are listed there.
+      x-typescript-type: CourseVersionDetail
+    CourseVersionItem:
+      type: object
+      description: TypeScript type `CourseVersionItem` in `packages/shared/src/content.ts`. Its fields are listed there.
+      x-typescript-type: CourseVersionItem
+    CreateAssignmentResponse:
+      type: object
+      description: TypeScript type `CreateAssignmentResponse` in `packages/shared/src/api-types.ts`. Its fields are listed there.
+      x-typescript-type: CreateAssignmentResponse
+    CreatedApiKey:
+      type: object
+      description: TypeScript type `CreatedApiKey` in `packages/shared/src/integrations.ts`. Its fields are listed there.
+      x-typescript-type: CreatedApiKey
+    DeletedBundleItem:
+      type: object
+      description: TypeScript type `DeletedBundleItem` in `packages/shared/src/retention.ts`. Its fields are listed there.
+      x-typescript-type: DeletedBundleItem
+    DeletedCourseItem:
+      type: object
+      description: TypeScript type `DeletedCourseItem` in `packages/shared/src/retention.ts`. Its fields are listed there.
+      x-typescript-type: DeletedCourseItem
+    EmailStatusResponse:
+      type: object
+      description: TypeScript type `EmailStatusResponse` in `packages/shared/src/email.ts`. Its fields are listed there.
+      x-typescript-type: EmailStatusResponse
+    EmailTestResult:
+      type: object
+      description: TypeScript type `EmailTestResult` in `packages/shared/src/email.ts`. Its fields are listed there.
+      x-typescript-type: EmailTestResult
+    FlashcardAnswerResult:
+      type: object
+      description: TypeScript type `FlashcardAnswerResult` in `packages/shared/src/flashcards.ts`. Its fields are listed there.
+      x-typescript-type: FlashcardAnswerResult
+    FlashcardSessionResponse:
+      type: object
+      description: TypeScript type `FlashcardSessionResponse` in `packages/shared/src/flashcards.ts`. Its fields are listed there.
+      x-typescript-type: FlashcardSessionResponse
+    LearnerAttempt:
+      type: object
+      description: TypeScript type `LearnerAttempt` in `packages/shared/src/tests.ts`. Its fields are listed there.
+      x-typescript-type: LearnerAttempt
+    LearnerEnrollment:
+      type: object
+      description: TypeScript type `LearnerEnrollment` in `packages/shared/src/tests.ts`. Its fields are listed there.
+      x-typescript-type: LearnerEnrollment
+    LearnerStepDetail:
+      type: object
+      description: TypeScript type `LearnerStepDetail` in `packages/shared/src/guided.ts`. Its fields are listed there.
+      x-typescript-type: LearnerStepDetail
+    LearningRecord:
+      type: object
+      description: TypeScript type `LearningRecord` in `packages/shared/src/guided.ts`. Its fields are listed there.
+      x-typescript-type: LearningRecord
+    MyAssignment:
+      type: object
+      description: TypeScript type `MyAssignment` in `packages/shared/src/api-types.ts`. Its fields are listed there.
+      x-typescript-type: MyAssignment
+    NotificationSettings:
+      type: object
+      properties:
+        emailTraining:
+          type: boolean
+      required:
+        - emailTraining
+      additionalProperties: false
+    PeopleImportApplyResult:
+      type: object
+      description: TypeScript type `PeopleImportApplyResult` in `packages/shared/src/people-import.ts`. Its fields are listed there.
+      x-typescript-type: PeopleImportApplyResult
+    PeopleImportPreview:
+      type: object
+      description: TypeScript type `PeopleImportPreview` in `packages/shared/src/people-import.ts`. Its fields are listed there.
+      x-typescript-type: PeopleImportPreview
+    ProgressResult:
+      type: object
+      description: TypeScript type `ProgressResult` in `packages/shared/src/tests.ts`. Its fields are listed there.
+      x-typescript-type: ProgressResult
+    PublicCertificate:
+      type: object
+      description: TypeScript type `PublicCertificate` in `packages/shared/src/certificates.ts`. Its fields are listed there.
+      x-typescript-type: PublicCertificate
+    PublicHoliday:
+      type: object
+      description: TypeScript type `PublicHoliday` in `packages/shared/src/api-types.ts`. Its fields are listed there.
+      x-typescript-type: PublicHoliday
+    PurgeJobItem:
+      type: object
+      description: TypeScript type `PurgeJobItem` in `packages/shared/src/retention.ts`. Its fields are listed there.
+      x-typescript-type: PurgeJobItem
+    QuestionItem:
+      type: object
+      description: TypeScript type `QuestionItem` in `packages/shared/src/tests.ts`. Its fields are listed there.
+      x-typescript-type: QuestionItem
+    ReportPreview:
+      type: object
+      description: TypeScript type `ReportPreview` in `packages/shared/src/reports.ts`. Its fields are listed there.
+      x-typescript-type: ReportPreview
+    ResourceSyncResponse:
+      type: object
+      description: TypeScript type `ResourceSyncResponse` in `packages/shared/src/integrations.ts`. Its fields are listed there.
+      x-typescript-type: ResourceSyncResponse
+    RetentionOverview:
+      type: object
+      description: TypeScript type `RetentionOverview` in `packages/shared/src/retention.ts`. Its fields are listed there.
+      x-typescript-type: RetentionOverview
+    RetentionPreview:
+      type: object
+      properties:
+        dataClass:
+          type: string
+          enum:
+            - attempt_events
+            - audit_logs
+            - domain_events
+            - email_notifications
+            - flashcard_sessions
+            - guided_checkpoint_tries
+            - webhook_deliveries
+        window:
+          type: string
+          enum:
+            - 5y
+            - 3y
+            - 1y
+            - 6m
+            - 3m
+      required:
+        - dataClass
+        - window
+      additionalProperties: false
+    SessionUser:
+      type: object
+      description: TypeScript type `SessionUser` in `packages/shared/src/api-types.ts`. Its fields are listed there.
+      x-typescript-type: SessionUser
+    StepResult:
+      type: object
+      description: TypeScript type `StepResult` in `packages/shared/src/guided.ts`. Its fields are listed there.
+      x-typescript-type: StepResult
+    TemporaryPasswordResult:
+      type: object
+      description: TypeScript type `TemporaryPasswordResult` in `packages/shared/src/passwords.ts`. Its fields are listed there.
+      x-typescript-type: TemporaryPasswordResult
+    TrainingStatusResponse:
+      type: object
+      description: TypeScript type `TrainingStatusResponse` in `packages/shared/src/integrations.ts`. Its fields are listed there.
+      x-typescript-type: TrainingStatusResponse
+    UploadAssetResponse:
+      type: object
+      description: TypeScript type `UploadAssetResponse` in `packages/shared/src/content.ts`. Its fields are listed there.
+      x-typescript-type: UploadAssetResponse
+    UserListItem:
+      type: object
+      description: TypeScript type `UserListItem` in `packages/shared/src/api-types.ts`. Its fields are listed there.
+      x-typescript-type: UserListItem
+    WebhookDeliveriesResponse:
+      type: object
+      description: TypeScript type `WebhookDeliveriesResponse` in `packages/shared/src/integrations.ts`. Its fields are listed there.
+      x-typescript-type: WebhookDeliveriesResponse
+    WebhookEndpointItem:
+      type: object
+      description: TypeScript type `WebhookEndpointItem` in `packages/shared/src/integrations.ts`. Its fields are listed there.
+      x-typescript-type: WebhookEndpointItem
+    WebhookListResponse:
+      type: object
+      description: TypeScript type `WebhookListResponse` in `packages/shared/src/integrations.ts`. Its fields are listed there.
+      x-typescript-type: WebhookListResponse
+    WebhookWithSecret:
+      type: object
+      description: TypeScript type `WebhookWithSecret` in `packages/shared/src/integrations.ts`. Its fields are listed there.
+      x-typescript-type: WebhookWithSecret
+    WeeklyMatrixResponse:
+      type: object
+      description: TypeScript type `WeeklyMatrixResponse` in `packages/shared/src/api-types.ts`. Its fields are listed there.
+      x-typescript-type: WeeklyMatrixResponse
+    WorkPatternsResponse:
+      type: object
+      description: TypeScript type `WorkPatternsResponse` in `packages/shared/src/api-types.ts`. Its fields are listed there.
+      x-typescript-type: WorkPatternsResponse
+    ReportQueryEmployeeProgress:
+      type: object
+      properties:
+        dueFrom:
+          anyOf:
+            - type: string
+              pattern: ^\d{4}-\d{2}-\d{2}$
+            - type: string
+              enum:
+                - ""
+        dueTo:
+          anyOf:
+            - type: string
+              pattern: ^\d{4}-\d{2}-\d{2}$
+            - type: string
+              enum:
+                - ""
+        stack:
+          type: string
+          maxLength: 120
+        departmentId:
+          anyOf:
+            - type: string
+              format: uuid
+            - type: string
+              enum:
+                - ""
+        managerId:
+          anyOf:
+            - type: string
+              format: uuid
+            - type: string
+              enum:
+                - ""
+        status:
+          anyOf:
+            - type: string
+              enum:
+                - NOT_STARTED
+                - IN_PROGRESS
+                - PASSED
+                - FAILED
+                - OVERDUE
+            - type: string
+              enum:
+                - ""
+    ReportQueryBenchUtilization:
+      type: object
+      properties:
+        from:
+          type: string
+          pattern: ^\d{4}-\d{2}-\d{2}$
+        to:
+          type: string
+          pattern: ^\d{4}-\d{2}-\d{2}$
+        stack:
+          type: string
+          maxLength: 120
+        departmentId:
+          anyOf:
+            - type: string
+              format: uuid
+            - type: string
+              enum:
+                - ""
+        managerId:
+          anyOf:
+            - type: string
+              format: uuid
+            - type: string
+              enum:
+                - ""
+        onlyUnassigned:
+          anyOf:
+            - type: boolean
+            - type: string
+              enum:
+                - "true"
+                - "false"
+                - ""
+      required:
+        - from
+        - to
+    ReportQueryCourseEffectiveness:
+      type: object
+      properties:
+        from:
+          anyOf:
+            - type: string
+              pattern: ^\d{4}-\d{2}-\d{2}$
+            - type: string
+              enum:
+                - ""
+        to:
+          anyOf:
+            - type: string
+              pattern: ^\d{4}-\d{2}-\d{2}$
+            - type: string
+              enum:
+                - ""
+        stack:
+          type: string
+          maxLength: 120
+        departmentId:
+          anyOf:
+            - type: string
+              format: uuid
+            - type: string
+              enum:
+                - ""
+        managerId:
+          anyOf:
+            - type: string
+              format: uuid
+            - type: string
+              enum:
+                - ""
+        courseId:
+          anyOf:
+            - type: string
+              format: uuid
+            - type: string
+              enum:
+                - ""
+    ReportQueryCertificateRegister:
+      type: object
+      properties:
+        status:
+          anyOf:
+            - type: string
+              enum:
+                - VALID
+                - EXPIRED
+                - REVOKED
+                - EXPIRING
+            - type: string
+              enum:
+                - ""
+        expiringWithinDays:
+          type: integer
+          minimum: 1
+          maximum: 365
+          default: 30
+        courseId:
+          anyOf:
+            - type: string
+              format: uuid
+            - type: string
+              enum:
+                - ""
+        q:
+          type: string
+          maxLength: 100
+    ReportQueryAuditLog:
+      type: object
+      properties:
+        actorId:
+          anyOf:
+            - type: string
+              format: uuid
+            - type: string
+              enum:
+                - ""
+        action:
+          type: string
+          maxLength: 100
+        resourceType:
+          type: string
+          maxLength: 60
+        resourceId:
+          type: string
+          maxLength: 64
+        from:
+          anyOf:
+            - type: string
+              pattern: ^\d{4}-\d{2}-\d{2}$
+            - type: string
+              enum:
+                - ""
+        to:
+          anyOf:
+            - type: string
+              pattern: ^\d{4}-\d{2}-\d{2}$
+            - type: string
+              enum:
+                - ""
+    ReportQueryWeeklyMatrix:
+      type: object
+      properties:
+        weekStart:
+          type: string
+          pattern: ^\d{4}-\d{2}-\d{2}$
+        stack:
+          type: string
+          maxLength: 120
+        managerId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum:
+            - ALL
+            - BENCH_ONLY
+            - IN_PROGRESS
+            - OVERDUE
+          default: ALL
+        q:
+          type: string
+          maxLength: 100
+    CreateApiKey:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        scopes:
+          type: array
+          items:
+            type: string
+            enum:
+              - resource-sync:write
+              - training-status:read
+          minItems: 1
+          maxItems: 2
+        expiresOn:
+          type:
+            - string
+            - "null"
+          pattern: ^\d{4}-\d{2}-\d{2}$
+      required:
+        - name
+        - scopes
+      additionalProperties: false
+    CreateWebhook:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        url:
+          type: string
+          minLength: 1
+          maxLength: 500
+        events:
+          type: array
+          items:
+            type: string
+            enum:
+              - assignment.created
+              - assignment.completed
+              - certificate.issued
+          minItems: 1
+          maxItems: 3
+      required:
+        - name
+        - url
+        - events
+      additionalProperties: false
+    UpdateWebhook:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        url:
+          type: string
+          minLength: 1
+          maxLength: 500
+        events:
+          type: array
+          items:
+            type: string
+            enum:
+              - assignment.created
+              - assignment.completed
+              - certificate.issued
+          minItems: 1
+          maxItems: 3
+        active:
+          type: boolean
+      additionalProperties: false
+    CreateAssignment:
+      type: object
+      properties:
+        assigneeIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+          minItems: 1
+          maxItems: 200
+        bundleId:
+          type: string
+          format: uuid
+        reason:
+          type: string
+          enum:
+            - BENCH
+            - SKILL_GAP
+            - MANDATORY
+            - ONBOARDING
+            - CUSTOM
+        priority:
+          type: string
+          enum:
+            - LOW
+            - NORMAL
+            - HIGH
+          default: NORMAL
+        startDate:
+          type: string
+          pattern: ^\d{4}-\d{2}-\d{2}$
+        dueDate:
+          type:
+            - string
+            - "null"
+          pattern: ^\d{4}-\d{2}-\d{2}$
+        hoursPerDay:
+          type: number
+          minimum: 0.5
+          maximum: 12
+      required:
+        - assigneeIds
+        - bundleId
+        - reason
+        - startDate
+        - hoursPerDay
+    DevLogin:
+      type: object
+      properties:
+        email:
+          type: string
+          maxLength: 190
+          format: email
+      required:
+        - email
+    ChangePassword:
+      type: object
+      properties:
+        currentPassword:
+          type: string
+          maxLength: 128
+        newPassword:
+          type: string
+          maxLength: 128
+      required:
+        - currentPassword
+        - newPassword
+    PasswordSignIn:
+      type: object
+      properties:
+        email:
+          type: string
+          maxLength: 190
+          format: email
+        password:
+          type: string
+          minLength: 1
+          maxLength: 128
+      required:
+        - email
+        - password
+    FirstPassword:
+      type: object
+      properties:
+        changeToken:
+          type: string
+          minLength: 20
+          maxLength: 2000
+        newPassword:
+          type: string
+          maxLength: 128
+      required:
+        - changeToken
+        - newPassword
+    SaveBundle:
+      type: object
+      properties:
+        title:
+          type: string
+          minLength: 3
+          maxLength: 200
+        description:
+          type:
+            - string
+            - "null"
+          maxLength: 2000
+        targetStack:
+          type:
+            - string
+            - "null"
+          maxLength: 120
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              courseId:
+                type: string
+                format: uuid
+              isRequired:
+                type: boolean
+            required:
+              - courseId
+              - isRequired
+          maxItems: 50
+      required:
+        - title
+        - description
+        - targetStack
+        - items
+    RevokeCertificate:
+      type: object
+      properties:
+        reason:
+          type: string
+          minLength: 5
+          maxLength: 255
+      required:
+        - reason
+    CreateCourse:
+      type: object
+      properties:
+        title:
+          type: string
+          minLength: 3
+          maxLength: 200
+        moduleType:
+          type: string
+          enum:
+            - ASSET_QUIZ
+            - PRACTICE_TEST
+            - FLASHCARDS
+            - GUIDED_LEARNING
+        category:
+          type:
+            - string
+            - "null"
+          maxLength: 100
+      required:
+        - title
+        - moduleType
+    UpdateCourseDetails:
+      type: object
+      properties:
+        title:
+          type: string
+          minLength: 3
+          maxLength: 200
+        category:
+          type:
+            - string
+            - "null"
+          maxLength: 100
+        description:
+          type:
+            - string
+            - "null"
+          maxLength: 5000
+        skillTags:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 40
+          maxItems: 20
+      required:
+        - title
+        - category
+        - description
+        - skillTags
+    UpdateDraft:
+      type: object
+      properties:
+        config:
+          type: object
+          properties:
+            contentItems:
+              type: array
+              items:
+                type: object
+                properties:
+                  assetId:
+                    type: string
+                    format: uuid
+                  role:
+                    type: string
+                    enum:
+                      - PRIMARY
+                      - SUPPLEMENTAL
+                  requiredPct:
+                    type: integer
+                    minimum: 0
+                    maximum: 100
+                required:
+                  - assetId
+                  - role
+                  - requiredPct
+              maxItems: 30
+              default: []
+            test:
+              type:
+                - object
+                - "null"
+              properties:
+                selection:
+                  oneOf:
+                    - type: object
+                      properties:
+                        mode:
+                          type: string
+                          enum:
+                            - FIXED
+                        questionIds:
+                          type: array
+                          items:
+                            type: string
+                            format: uuid
+                          maxItems: 200
+                      required:
+                        - mode
+                        - questionIds
+                    - type: object
+                      properties:
+                        mode:
+                          type: string
+                          enum:
+                            - POOL
+                        rules:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              count:
+                                type: integer
+                                minimum: 1
+                                maximum: 100
+                              tags:
+                                type: array
+                                items:
+                                  type: string
+                                  minLength: 1
+                                  maxLength: 40
+                                maxItems: 10
+                              difficulty:
+                                type:
+                                  - string
+                                  - "null"
+                                enum:
+                                  - EASY
+                                  - MEDIUM
+                                  - HARD
+                            required:
+                              - count
+                              - tags
+                              - difficulty
+                          minItems: 1
+                          maxItems: 20
+                      required:
+                        - mode
+                        - rules
+                shuffle:
+                  type: boolean
+                revealRule:
+                  type: string
+                  enum:
+                    - NEVER
+                    - AFTER_EACH_ATTEMPT
+                    - AFTER_PASS_OR_LAST
+                hintsAllowed:
+                  type: boolean
+              default: null
+              required:
+                - selection
+                - shuffle
+                - revealRule
+                - hintsAllowed
+            flashcards:
+              type:
+                - object
+                - "null"
+              properties:
+                cards:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      key:
+                        type: string
+                        pattern: ^[a-z0-9-]{8,40}$
+                      front:
+                        type: string
+                        maxLength: 500
+                      back:
+                        type: string
+                        maxLength: 1000
+                      hint:
+                        type:
+                          - string
+                          - "null"
+                        maxLength: 300
+                        default: null
+                      imageAssetId:
+                        type:
+                          - string
+                          - "null"
+                        format: uuid
+                        default: null
+                    required:
+                      - key
+                      - front
+                      - back
+                  maxItems: 200
+                cardsPerSession:
+                  type: integer
+                  minimum: 5
+                  maximum: 50
+                  default: 10
+                masteryPct:
+                  type: integer
+                  minimum: 50
+                  maximum: 100
+                  default: 80
+              default: null
+              required:
+                - cards
+            guided:
+              type:
+                - object
+                - "null"
+              properties:
+                steps:
+                  type: array
+                  items:
+                    oneOf:
+                      - type: object
+                        properties:
+                          key:
+                            type: string
+                            pattern: ^[a-z0-9-]{8,40}$
+                          type:
+                            type: string
+                            enum:
+                              - READING
+                          title:
+                            type: string
+                            maxLength: 150
+                          bodyMd:
+                            type:
+                              - string
+                              - "null"
+                            maxLength: 20000
+                            default: null
+                          assetId:
+                            type:
+                              - string
+                              - "null"
+                            format: uuid
+                            default: null
+                          requiredPct:
+                            type: integer
+                            minimum: 0
+                            maximum: 100
+                            default: 100
+                        required:
+                          - key
+                          - type
+                          - title
+                      - type: object
+                        properties:
+                          key:
+                            type: string
+                            pattern: ^[a-z0-9-]{8,40}$
+                          type:
+                            type: string
+                            enum:
+                              - CHECKPOINT
+                          title:
+                            type: string
+                            maxLength: 150
+                          questionIds:
+                            type: array
+                            items:
+                              type: string
+                              format: uuid
+                            maxItems: 20
+                          passPct:
+                            type: integer
+                            minimum: 0
+                            maximum: 100
+                            default: 70
+                        required:
+                          - key
+                          - type
+                          - title
+                          - questionIds
+                      - type: object
+                        properties:
+                          key:
+                            type: string
+                            pattern: ^[a-z0-9-]{8,40}$
+                          type:
+                            type: string
+                            enum:
+                              - REFLECTION
+                          title:
+                            type: string
+                            maxLength: 150
+                          prompt:
+                            type: string
+                            maxLength: 1000
+                          minChars:
+                            type: integer
+                            minimum: 1
+                            maximum: 2000
+                            default: 120
+                        required:
+                          - key
+                          - type
+                          - title
+                          - prompt
+                  maxItems: 30
+              default: null
+              required:
+                - steps
+            certificate:
+              type:
+                - object
+                - "null"
+              properties:
+                enabled:
+                  type: boolean
+                validMonths:
+                  type:
+                    - integer
+                    - "null"
+                  minimum: 1
+                  maximum: 120
+              default: null
+              required:
+                - enabled
+                - validMonths
+        estimatedHours:
+          type:
+            - number
+            - "null"
+          minimum: 0.5
+          maximum: 200
+        passingScore:
+          type:
+            - number
+            - "null"
+          minimum: 0
+          maximum: 100
+        maxAttempts:
+          type:
+            - integer
+            - "null"
+          minimum: 1
+          maximum: 100
+        timeLimitMinutes:
+          type:
+            - integer
+            - "null"
+          minimum: 1
+          maximum: 600
+        isProctored:
+          type: boolean
+      required:
+        - config
+        - estimatedHours
+        - passingScore
+        - maxAttempts
+        - timeLimitMinutes
+        - isProctored
+    SetAttemptLimit:
+      type: object
+      properties:
+        allowedAttempts:
+          type:
+            - integer
+            - "null"
+          minimum: 1
+          maximum: 100
+        reason:
+          type: string
+          minLength: 5
+          maxLength: 500
+      required:
+        - allowedAttempts
+        - reason
+    CreateHoliday:
+      type: object
+      properties:
+        date:
+          type: string
+          pattern: ^\d{4}-\d{2}-\d{2}$
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+      required:
+        - date
+        - name
+    ResourceSyncEnvelope:
+      type: object
+      properties:
+        records:
+          type: array
+          items: {}
+          minItems: 1
+          maxItems: 500
+      required:
+        - records
+      additionalProperties: false
+    SaveAnswer:
+      type: object
+      properties:
+        optionIds:
+          type: array
+          items:
+            type: string
+            pattern: ^[a-z0-9]{1,12}$
+          maxItems: 8
+      required:
+        - optionIds
+    FlashcardAnswer:
+      type: object
+      properties:
+        cardKey:
+          type: string
+          pattern: ^[a-z0-9-]{8,40}$
+        answer:
+          type: string
+          enum:
+            - KNEW
+            - NOT_YET
+      required:
+        - cardKey
+        - answer
+    ProgressReport:
+      oneOf:
+        - type: object
+          properties:
+            kind:
+              type: string
+              enum:
+                - VIDEO
+            assetId:
+              type: string
+              format: uuid
+            stepKey:
+              type: string
+              pattern: ^[a-z0-9-]{8,40}$
+            from:
+              type: number
+              minimum: 0
+            to:
+              type: number
+              minimum: 0
+          required:
+            - kind
+            - assetId
+            - from
+            - to
+        - type: object
+          properties:
+            kind:
+              type: string
+              enum:
+                - PDF
+            assetId:
+              type: string
+              format: uuid
+            stepKey:
+              type: string
+              pattern: ^[a-z0-9-]{8,40}$
+            page:
+              type: integer
+              minimum: 1
+          required:
+            - kind
+            - assetId
+            - page
+        - type: object
+          properties:
+            kind:
+              type: string
+              enum:
+                - DOCUMENT
+            assetId:
+              type: string
+              format: uuid
+            stepKey:
+              type: string
+              pattern: ^[a-z0-9-]{8,40}$
+            reachedEnd:
+              type: boolean
+          required:
+            - kind
+            - assetId
+            - reachedEnd
+    CheckpointTry:
+      type: object
+      properties:
+        answers:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
+              pattern: ^[a-z0-9]{1,12}$
+            maxItems: 8
+      required:
+        - answers
+    Reflection:
+      type: object
+      properties:
+        text:
+          type: string
+          maxLength: 5000
+      required:
+        - text
+    SaveQuestion:
+      type: object
+      properties:
+        type:
+          type: string
+          enum:
+            - MCQ_SINGLE
+            - MCQ_MULTI
+            - TRUE_FALSE
+        prompt:
+          type: string
+          minLength: 1
+          maxLength: 10000
+        options:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+                pattern: ^[a-z0-9]{1,12}$
+              text:
+                type: string
+                minLength: 1
+                maxLength: 1000
+              isCorrect:
+                type: boolean
+            required:
+              - id
+              - text
+              - isCorrect
+          minItems: 2
+          maxItems: 8
+        explanation:
+          type:
+            - string
+            - "null"
+          maxLength: 5000
+        hint:
+          type:
+            - string
+            - "null"
+          maxLength: 2000
+        points:
+          type: number
+          minimum: 0.5
+          maximum: 100
+        difficulty:
+          type: string
+          enum:
+            - EASY
+            - MEDIUM
+            - HARD
+        tags:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 40
+          maxItems: 20
+      required:
+        - type
+        - prompt
+        - options
+        - explanation
+        - hint
+        - points
+        - difficulty
+        - tags
+    RetentionPurge:
+      type: object
+      properties:
+        dataClass:
+          type: string
+          enum:
+            - attempt_events
+            - audit_logs
+            - domain_events
+            - email_notifications
+            - flashcard_sessions
+            - guided_checkpoint_tries
+            - webhook_deliveries
+        window:
+          type: string
+          enum:
+            - 5y
+            - 3y
+            - 1y
+            - 6m
+            - 3m
+        cutoffDate:
+          type: string
+          pattern: ^\d{4}-\d{2}-\d{2}$
+        phrase:
+          type: string
+          maxLength: 150
+        acknowledged:
+          type: boolean
+          enum:
+            - true
+        password:
+          type: string
+          minLength: 1
+          maxLength: 200
+        archive:
+          type: boolean
+          default: true
+      required:
+        - dataClass
+        - window
+        - cutoffDate
+        - phrase
+        - acknowledged
+        - password
+      additionalProperties: false
+    WorkPattern:
+      type: object
+      properties:
+        hours:
+          type: array
+          items:
+            type: number
+            minimum: 0
+            maximum: 12
+        effectiveFrom:
+          type: string
+          pattern: ^\d{4}-\d{2}-\d{2}$
+      required:
+        - hours
+        - effectiveFrom
+  responses:
+    Error:
+      description: Something went wrong; see `error.code`.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Unauthorized:
+      description: Not signed in, the token expired, or the API key is not valid.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Forbidden:
+      description: Signed in, but without the permission or API key scope the route needs.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+  parameters: {}
+paths:
+  /api/v1/admin/api-keys:
+    get:
+      operationId: ApiKeyAdmin_list
+      summary: List API keys
+      description: "**Access:** permission `integration:manage` (by default: Super Admin)."
+      tags:
+        - Integrations
+      security:
+        - accessToken:
+            - integration:manage
+      x-access: permission
+      x-permission: integration:manage
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiKeyListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: ApiKeyAdmin_create
+      summary: Create an API key
+      description: |-
+        The full key is in this answer only.
+
+        **Access:** permission `integration:manage` (by default: Super Admin).
+      tags:
+        - Integrations
+      security:
+        - accessToken:
+            - integration:manage
+      x-access: permission
+      x-permission: integration:manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateApiKey"
+      responses:
+        "201":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreatedApiKey"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/admin/api-keys/{id}/revoke:
+    post:
+      operationId: ApiKeyAdmin_revoke
+      summary: Revoke an API key
+      description: "**Access:** permission `integration:manage` (by default: Super Admin)."
+      tags:
+        - Integrations
+      security:
+        - accessToken:
+            - integration:manage
+      x-access: permission
+      x-permission: integration:manage
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiKeyItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/admin/email:
+    get:
+      operationId: EmailAdmin_status
+      summary: Email status and the last 50 emails
+      description: "**Access:** permission `integration:manage` (by default: Super Admin)."
+      tags:
+        - Email
+      security:
+        - accessToken:
+            - integration:manage
+      x-access: permission
+      x-permission: integration:manage
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EmailStatusResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/admin/email/test:
+    post:
+      operationId: EmailAdmin_test
+      summary: Send a test email to me
+      description: "**Access:** permission `integration:manage` (by default: Super Admin). Limited per network address and minute (`email-test`)."
+      tags:
+        - Email
+      security:
+        - accessToken:
+            - integration:manage
+      x-access: permission
+      x-permission: integration:manage
+      x-rate-limit: email-test
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EmailTestResult"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/admin/webhooks:
+    get:
+      operationId: WebhookAdmin_list
+      summary: List webhook endpoints
+      description: "**Access:** permission `integration:manage` (by default: Super Admin)."
+      tags:
+        - Integrations
+      security:
+        - accessToken:
+            - integration:manage
+      x-access: permission
+      x-permission: integration:manage
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: WebhookAdmin_create
+      summary: Add a webhook endpoint
+      description: |-
+        The signing secret is in this answer only.
+
+        **Access:** permission `integration:manage` (by default: Super Admin).
+      tags:
+        - Integrations
+      security:
+        - accessToken:
+            - integration:manage
+      x-access: permission
+      x-permission: integration:manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateWebhook"
+      responses:
+        "201":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookWithSecret"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/admin/webhooks/{id}:
+    patch:
+      operationId: WebhookAdmin_update
+      summary: Change a webhook endpoint, or turn it off or on
+      description: "**Access:** permission `integration:manage` (by default: Super Admin)."
+      tags:
+        - Integrations
+      security:
+        - accessToken:
+            - integration:manage
+      x-access: permission
+      x-permission: integration:manage
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateWebhook"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookEndpointItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: WebhookAdmin_remove
+      summary: Delete a webhook endpoint
+      description: "**Access:** permission `integration:manage` (by default: Super Admin)."
+      tags:
+        - Integrations
+      security:
+        - accessToken:
+            - integration:manage
+      x-access: permission
+      x-permission: integration:manage
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      responses:
+        "204":
+          description: Done. No content.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/admin/webhooks/{id}/deliveries:
+    get:
+      operationId: WebhookAdmin_deliveries
+      summary: The last 50 deliveries to an endpoint
+      description: "**Access:** permission `integration:manage` (by default: Super Admin)."
+      tags:
+        - Integrations
+      security:
+        - accessToken:
+            - integration:manage
+      x-access: permission
+      x-permission: integration:manage
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookDeliveriesResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/admin/webhooks/{id}/rotate-secret:
+    post:
+      operationId: WebhookAdmin_rotate
+      summary: Give a webhook endpoint a new secret
+      description: "**Access:** permission `integration:manage` (by default: Super Admin)."
+      tags:
+        - Integrations
+      security:
+        - accessToken:
+            - integration:manage
+      x-access: permission
+      x-permission: integration:manage
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookWithSecret"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/admin/webhooks/{id}/test:
+    post:
+      operationId: WebhookAdmin_test
+      summary: Send a test event
+      description: "**Access:** permission `integration:manage` (by default: Super Admin). Limited per network address and minute (`webhook-test`)."
+      tags:
+        - Integrations
+      security:
+        - accessToken:
+            - integration:manage
+      x-access: permission
+      x-permission: integration:manage
+      x-rate-limit: webhook-test
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      responses:
+        "200":
+          description: "What happened: `{ ok, statusCode, error, responseExcerpt, durationMs, deliveryId }`."
+          content:
+            application/json:
+              schema:
+                type: object
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/assets:
+    get:
+      operationId: Asset_list
+      summary: List files in the asset library
+      description: "**Access:** permission `content:manage` (by default: Super Admin, L&D Admin)."
+      tags:
+        - Content Studio
+      security:
+        - accessToken:
+            - content:manage
+      x-access: permission
+      x-permission: content:manage
+      parameters:
+        - schema:
+            type: string
+            maxLength: 100
+          required: false
+          name: q
+          in: query
+        - schema:
+            type: string
+            enum:
+              - PDF
+              - DOCX
+              - MP4
+              - PNG
+              - JPEG
+              - WEBP
+              - MARKDOWN
+          required: false
+          name: kind
+          in: query
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/AssetItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: Asset_upload
+      summary: Upload a file
+      description: |-
+        Refused when the company’s storage quota is reached or the server disk is low (see the operations runbook, section 13).
+
+        **Access:** permission `content:manage` (by default: Super Admin, L&D Admin). Limited per network address and minute (`upload`).
+      tags:
+        - Content Studio
+      security:
+        - accessToken:
+            - content:manage
+      x-access: permission
+      x-permission: content:manage
+      x-rate-limit: upload
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - file
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        "201":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UploadAssetResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/assets/file-session:
+    post:
+      operationId: Asset_fileSession
+      summary: Get the file viewing cookie
+      description: |-
+        Sets `sf_fs` for an hour, so video, image and PDF viewers can load files without the Authorization header.
+
+        **Access:** any signed-in user.
+      tags:
+        - Content Studio
+      security:
+        - accessToken: []
+      x-access: signed-in
+      responses:
+        "204":
+          description: Done. No content.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/assets/storage:
+    get:
+      operationId: Asset_storageUsage
+      summary: Space used by the company’s files
+      description: "**Access:** permission `content:manage` (by default: Super Admin, L&D Admin)."
+      tags:
+        - Content Studio
+      security:
+        - accessToken:
+            - content:manage
+      x-access: permission
+      x-permission: content:manage
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AssetStorageUsage"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/assets/{id}:
+    get:
+      operationId: Asset_get
+      summary: One file’s details
+      description: "**Access:** permission `content:manage` (by default: Super Admin, L&D Admin)."
+      tags:
+        - Content Studio
+      security:
+        - accessToken:
+            - content:manage
+      x-access: permission
+      x-permission: content:manage
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AssetItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: Asset_remove
+      summary: Delete a file
+      description: "**Access:** permission `content:manage` (by default: Super Admin, L&D Admin)."
+      tags:
+        - Content Studio
+      security:
+        - accessToken:
+            - content:manage
+      x-access: permission
+      x-permission: content:manage
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      responses:
+        "204":
+          description: Deleted. The file stays on disk until the storage purge.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/assets/{id}/file:
+    get:
+      operationId: Asset_file
+      summary: Download or stream a file
+      description: |-
+        Supports byte ranges for video seeking.
+
+        **Access:** any signed-in user. Also accepts the `sf_fs` file viewing cookie instead of the Authorization header.
+      tags:
+        - Content Studio
+      security:
+        - accessToken: []
+        - fileCookie: []
+      x-access: signed-in
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      responses:
+        "200":
+          description: The file, with the stored content type. 206 for a byte range.
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/assignments:
+    post:
+      operationId: Delivery_create
+      summary: Assign a bundle to people
+      description: "**Access:** permission `assignment:create` (by default: Super Admin, L&D Admin, Manager)."
+      tags:
+        - Assignments
+      security:
+        - accessToken:
+            - assignment:create
+      x-access: permission
+      x-permission: assignment:create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateAssignment"
+      responses:
+        "201":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreateAssignmentResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/assignments/preview:
+    post:
+      operationId: Delivery_preview
+      summary: Preview finish dates before assigning a bundle
+      description: "**Access:** permission `assignment:create` (by default: Super Admin, L&D Admin, Manager)."
+      tags:
+        - Assignments
+      security:
+        - accessToken:
+            - assignment:create
+      x-access: permission
+      x-permission: assignment:create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateAssignment"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AssignmentPreviewResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/audit-logs:
+    get:
+      operationId: Audit_list
+      summary: Search the audit log
+      description: "**Access:** permission `audit:read` (by default: Super Admin, L&D Admin, Auditor)."
+      tags:
+        - Audit log
+      security:
+        - accessToken:
+            - audit:read
+      x-access: permission
+      x-permission: audit:read
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: false
+          name: actorId
+          in: query
+        - schema:
+            type: string
+            maxLength: 100
+          required: false
+          name: action
+          in: query
+        - schema:
+            type: string
+            maxLength: 60
+          required: false
+          name: resourceType
+          in: query
+        - schema:
+            type: string
+            maxLength: 64
+          required: false
+          name: resourceId
+          in: query
+        - schema:
+            type: string
+            pattern: ^\d{4}-\d{2}-\d{2}$
+          required: false
+          name: from
+          in: query
+        - schema:
+            type: string
+            pattern: ^\d{4}-\d{2}-\d{2}$
+          required: false
+          name: to
+          in: query
+        - schema:
+            type: integer
+            exclusiveMinimum: 0
+          required: false
+          name: before
+          in: query
+        - schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+          required: false
+          name: limit
+          in: query
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditLogPage"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/auth/config:
+    get:
+      operationId: Auth_authConfig
+      summary: Which sign-in methods are on
+      description: "**Access:** public, no sign-in."
+      tags:
+        - Sign-in and passwords
+      security: []
+      x-access: public
+      responses:
+        "200":
+          description: "`{ devLoginEnabled, googleEnabled, passwordLoginEnabled }`"
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/auth/dev-login:
+    post:
+      operationId: Auth_devLogin
+      summary: Development sign-in (development and test only)
+      description: "**Access:** public, no sign-in. Limited per network address and minute (`auth`)."
+      tags:
+        - Sign-in and passwords
+      security: []
+      x-access: public
+      x-rate-limit: auth
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DevLogin"
+      responses:
+        "200":
+          description: "Signed in: `{ accessToken, user: SessionUser }`. Also sets the refresh cookie (`sf_rt`, path `/api/v1/auth`)."
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/auth/google:
+    get:
+      operationId: Auth_googleStart
+      summary: Start Google sign-in
+      description: "**Access:** public, no sign-in. Limited per network address and minute (`auth`)."
+      tags:
+        - Sign-in and passwords
+      security: []
+      x-access: public
+      x-rate-limit: auth
+      responses:
+        "302":
+          description: Redirect to Google.
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/auth/google/callback:
+    get:
+      operationId: Auth_googleCallback
+      summary: Finish Google sign-in
+      description: |-
+        Google sends the browser here. The browser is sent back to the web app’s `/auth/callback`, with `?error=` when sign-in failed.
+
+        **Access:** public, no sign-in. Limited per network address and minute (`auth`).
+      tags:
+        - Sign-in and passwords
+      security: []
+      x-access: public
+      x-rate-limit: auth
+      parameters:
+        - schema:
+            type: string
+          required: false
+          name: code
+          in: query
+        - schema:
+            type: string
+          required: false
+          name: state
+          in: query
+        - schema:
+            type: string
+          required: false
+          name: error
+          in: query
+      responses:
+        "302":
+          description: Redirect to the web app.
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/auth/logout:
+    post:
+      operationId: Auth_logout
+      summary: Sign out
+      description: "**Access:** public, no sign-in."
+      tags:
+        - Sign-in and passwords
+      security: []
+      x-access: public
+      responses:
+        "204":
+          description: Signed out; the cookies are cleared.
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/auth/me:
+    get:
+      operationId: Auth_me
+      summary: "Who I am: roles, permissions and team"
+      description: "**Access:** any signed-in user."
+      tags:
+        - Sign-in and passwords
+      security:
+        - accessToken: []
+      x-access: signed-in
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionUser"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/auth/password:
+    post:
+      operationId: Auth_changePassword
+      summary: Change my password
+      description: |-
+        Ends my other sessions.
+
+        **Access:** any signed-in user. Limited per network address and minute (`auth`).
+      tags:
+        - Sign-in and passwords
+      security:
+        - accessToken: []
+      x-access: signed-in
+      x-rate-limit: auth
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangePassword"
+      responses:
+        "200":
+          description: "Signed in: `{ accessToken, user: SessionUser }`. Also sets the refresh cookie (`sf_rt`, path `/api/v1/auth`)."
+          content:
+            application/json:
+              schema:
+                type: object
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/auth/password-login:
+    post:
+      operationId: Auth_passwordLogin
+      summary: Sign in with email and password
+      description: |-
+        With a temporary password the answer is `{ passwordChangeRequired: true, changeToken, email }` instead of a session.
+
+        **Access:** public, no sign-in. Limited per network address and minute (`auth`).
+      tags:
+        - Sign-in and passwords
+      security: []
+      x-access: public
+      x-rate-limit: auth
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasswordSignIn"
+      responses:
+        "200":
+          description: "Signed in: `{ accessToken, user: SessionUser }`. Also sets the refresh cookie (`sf_rt`, path `/api/v1/auth`)."
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/auth/password/first:
+    post:
+      operationId: Auth_firstPassword
+      summary: Replace a temporary password and sign in
+      description: "**Access:** public, no sign-in. Limited per network address and minute (`auth`)."
+      tags:
+        - Sign-in and passwords
+      security: []
+      x-access: public
+      x-rate-limit: auth
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FirstPassword"
+      responses:
+        "200":
+          description: "Signed in: `{ accessToken, user: SessionUser }`. Also sets the refresh cookie (`sf_rt`, path `/api/v1/auth`)."
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/auth/refresh:
+    post:
+      operationId: Auth_refreshSession
+      summary: Get a new access token
+      description: |-
+        Uses the refresh cookie. Answers 409 when another browser tab is refreshing at the same moment.
+
+        **Access:** public, no sign-in. Limited per network address and minute (`refresh`).
+      tags:
+        - Sign-in and passwords
+      security: []
+      x-access: public
+      x-rate-limit: refresh
+      responses:
+        "200":
+          description: "Signed in: `{ accessToken, user: SessionUser }`. Also sets the refresh cookie (`sf_rt`, path `/api/v1/auth`)."
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/bundles:
+    get:
+      operationId: Bundle_list
+      summary: List bundles
+      description: "**Access:** permission `bundle:read` (by default: Super Admin, L&D Admin, Manager, Auditor)."
+      tags:
+        - Content Studio
+      security:
+        - accessToken:
+            - bundle:read
+      x-access: permission
+      x-permission: bundle:read
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/BundleSummary"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: Bundle_create
+      summary: Create a bundle
+      description: "**Access:** permission `bundle:manage` (by default: Super Admin, L&D Admin)."
+      tags:
+        - Content Studio
+      security:
+        - accessToken:
+            - bundle:manage
+      x-access: permission
+      x-permission: bundle:manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SaveBundle"
+      responses:
+        "201":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BundleDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/bundles/deleted:
+    get:
+      operationId: Bundle_deleted
+      summary: List deleted bundles
+      description: "**Access:** permission `bundle:manage` (by default: Super Admin, L&D Admin)."
+      tags:
+        - Content Studio
+      security:
+        - accessToken:
+            - bundle:manage
+      x-access: permission
+      x-permission: bundle:manage
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/DeletedBundleItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/bundles/{id}:
+    get:
+      operationId: Bundle_get
+      summary: One bundle with its courses
+      description: "**Access:** permission `bundle:read` (by default: Super Admin, L&D Admin, Manager, Auditor)."
+      tags:
+        - Content Studio
+      security:
+        - accessToken:
+            - bundle:read
+      x-access: permission
+      x-permission: bundle:read
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BundleDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: Bundle_update
+      summary: Change a bundle
+      description: "**Access:** permission `bundle:manage` (by default: Super Admin, L&D Admin)."
+      tags:
+        - Content Studio
+      security:
+        - accessToken:
+            - bundle:manage
+      x-access: permission
+      x-permission: bundle:manage
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SaveBundle"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BundleDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: Bundle_remove
+      summary: Delete a bundle
+      description: "**Access:** permission `bundle:manage` (by default: Super Admin, L&D Admin)."
+      tags:
+        - Content Studio
+      security:
+        - accessToken:
+            - bundle:manage
+      x-access: permission
+      x-permission: bundle:manage
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      responses:
+        "204":
+          description: Done. No content.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/bundles/{id}/restore:
+    post:
+      operationId: Bundle_restore
+      summary: Restore a deleted bundle
+      description: "**Access:** permission `bundle:manage` (by default: Super Admin, L&D Admin)."
+      tags:
+        - Content Studio
+      security:
+        - accessToken:
+            - bundle:manage
+      x-access: permission
+      x-permission: bundle:manage
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BundleDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/certificates:
+    get:
+      operationId: Certificate_list
+      summary: The certificate register
+      description: |-
+        Managers see their own team only.
+
+        **Access:** permission `certificate:register` (by default: Super Admin, L&D Admin, Manager, Auditor).
+      tags:
+        - Certificates
+      security:
+        - accessToken:
+            - certificate:register
+      x-access: permission
+      x-permission: certificate:register
+      parameters:
+        - schema:
+            type: string
+            enum:
+              - VALID
+              - EXPIRED
+              - REVOKED
+          required: false
+          name: status
+          in: query
+        - schema:
+            type: string
+            format: uuid
+          required: false
+          name: courseId
+          in: query
+        - schema:
+            type: string
+            maxLength: 100
+          required: false
+          name: q
+          in: query
+        - schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+          required: false
+          name: limit
+          in: query
+        - schema:
+            type:
+              - integer
+              - "null"
+            minimum: 0
+            default: 0
+          required: false
+          name: offset
+          in: query
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CertificateListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/certificates/{id}/pdf:
+    get:
+      operationId: Certificate_pdf
+      summary: Download a certificate as PDF
+      description: "**Access:** permission `certificate:read` (by default: Super Admin, L&D Admin, Manager, Employee, Auditor)."
+      tags:
+        - Certificates
+      security:
+        - accessToken:
+            - certificate:read
+      x-access: permission
+      x-permission: certificate:read
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      responses:
+        "200":
+          description: The certificate (A4, with a QR code).
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/certificates/{id}/revoke:
+    post:
+      operationId: Certificate_revoke
+      summary: Revoke a certificate
+      description: "**Access:** permission `certificate:revoke` (by default: Super Admin, L&D Admin)."
+      tags:
+        - Certificates
+      security:
+        - accessToken:
+            - certificate:revoke
+      x-access: permission
+      x-permission: certificate:revoke
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RevokeCertificate"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CertificateItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/courses:
+    get:
+      operationId: Course_list
+      summary: List courses
+      description: "**Access:** permission `content:manage` (by default: Super Admin, L&D Admin)."
+      tags:
+        - Content Studio
+      security:
+        - accessToken:
+            - content:manage
+      x-access: permission
+      x-permission: content:manage
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/CourseListItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: Course_create
+      summary: Create a course
+      description: "**Access:** permission `content:manage` (by default: Super Admin, L&D Admin)."
+      tags:
+        - Content Studio
+      security:
+        - accessToken:
+            - content:manage
+      x-access: permission
+      x-permission: content:manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateCourse"
+      responses:
+        "201":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CourseDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/courses/deleted:
+    get:
+      operationId: Course_deleted
+      summary: List deleted courses
+      description: "**Access:** permission `content:manage` (by default: Super Admin, L&D Admin)."
+      tags:
+        - Content Studio
+      security:
+        - accessToken:
+            - content:manage
+      x-access: permission
+      x-permission: content:manage
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/DeletedCourseItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/courses/{id}:
+    get:
+      operationId: Course_get
+      summary: One course with its draft
+      description: "**Access:** permission `content:manage` (by default: Super Admin, L&D Admin)."
+      tags:
+        - Content Studio
+      security:
+        - accessToken:
+            - content:manage
+      x-access: permission
+      x-permission: content:manage
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CourseDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: Course_update
+      summary: Change a course’s title, description or certificate setting
+      description: "**Access:** permission `content:manage` (by default: Super Admin, L&D Admin)."
+      tags:
+        - Content Studio
+      security:
+        - accessToken:
+            - content:manage
+      x-access: permission
+      x-permission: content:manage
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateCourseDetails"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CourseDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: Course_remove
+      summary: Delete a course
+      description: "**Access:** permission `content:manage` (by default: Super Admin, L&D Admin)."
+      tags:
+        - Content Studio
+      security:
+        - accessToken:
+            - content:manage
+      x-access: permission
+      x-permission: content:manage
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      responses:
+        "204":
+          description: Done. No content.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/courses/{id}/draft:
+    put:
+      operationId: Course_saveDraft
+      summary: Save the course draft
+      description: "**Access:** permission `content:manage` (by default: Super Admin, L&D Admin)."
+      tags:
+        - Content Studio
+      security:
+        - accessToken:
+            - content:manage
+      x-access: permission
+      x-permission: content:manage
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateDraft"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CourseDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/courses/{id}/draft/discard:
+    post:
+      operationId: Course_discard
+      summary: Throw away the draft
+      description: "**Access:** permission `content:manage` (by default: Super Admin, L&D Admin)."
+      tags:
+        - Content Studio
+      security:
+        - accessToken:
+            - content:manage
+      x-access: permission
+      x-permission: content:manage
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CourseDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/courses/{id}/publish:
+    post:
+      operationId: Course_publish
+      summary: Publish the draft as a new version
+      description: |-
+        Needs `content:manage` as well.
+
+        **Access:** permission `course:publish` (by default: Super Admin, L&D Admin).
+      tags:
+        - Content Studio
+      security:
+        - accessToken:
+            - course:publish
+      x-access: permission
+      x-permission: course:publish
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CourseDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/courses/{id}/restore:
+    post:
+      operationId: Course_restore
+      summary: Restore a deleted course
+      description: "**Access:** permission `content:manage` (by default: Super Admin, L&D Admin)."
+      tags:
+        - Content Studio
+      security:
+        - accessToken:
+            - content:manage
+      x-access: permission
+      x-permission: content:manage
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CourseDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/courses/{id}/versions:
+    get:
+      operationId: Course_versions
+      summary: List a course’s published versions
+      description: "**Access:** permission `content:manage` (by default: Super Admin, L&D Admin)."
+      tags:
+        - Content Studio
+      security:
+        - accessToken:
+            - content:manage
+      x-access: permission
+      x-permission: content:manage
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/CourseVersionItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/courses/{id}/versions/{n}:
+    get:
+      operationId: Course_version
+      summary: One published version
+      description: "**Access:** permission `content:manage` (by default: Super Admin, L&D Admin)."
+      tags:
+        - Content Studio
+      security:
+        - accessToken:
+            - content:manage
+      x-access: permission
+      x-permission: content:manage
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+        - schema:
+            type: integer
+          required: true
+          name: n
+          in: path
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CourseVersionDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/departments:
+    get:
+      operationId: Org_listDepartments
+      summary: List departments
+      description: "**Access:** permission `department:read` (by default: Super Admin, L&D Admin, Manager, Auditor)."
+      tags:
+        - People and departments
+      security:
+        - accessToken:
+            - department:read
+      x-access: permission
+      x-permission: department:read
+      responses:
+        "200":
+          description: Array of `{ id, name, parentId }`.
+          content:
+            application/json:
+              schema:
+                type: object
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/enrollments/{id}/attempt-limit:
+    put:
+      operationId: Enrollment_setLimit
+      summary: Change one person’s attempt limit
+      description: "**Access:** permission `attempt:limit` (by default: Super Admin, L&D Admin, Manager)."
+      tags:
+        - Learning
+      security:
+        - accessToken:
+            - attempt:limit
+      x-access: permission
+      x-permission: attempt:limit
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetAttemptLimit"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AttemptHistory"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/enrollments/{id}/attempts:
+    get:
+      operationId: Enrollment_history
+      summary: A person’s attempts on one course (manager view)
+      description: "**Access:** permission `assignment:read` (by default: Super Admin, L&D Admin, Manager, Auditor)."
+      tags:
+        - Learning
+      security:
+        - accessToken:
+            - assignment:read
+      x-access: permission
+      x-permission: assignment:read
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AttemptHistory"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/enrollments/{id}/learning-record:
+    get:
+      operationId: Enrollment_learningRecord
+      summary: A person’s flashcard or guided learning record (manager view)
+      description: "**Access:** permission `assignment:read` (by default: Super Admin, L&D Admin, Manager, Auditor)."
+      tags:
+        - Learning
+      security:
+        - accessToken:
+            - assignment:read
+      x-access: permission
+      x-permission: assignment:read
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LearningRecord"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/holidays:
+    get:
+      operationId: Holiday_list
+      summary: List public holidays for a year
+      description: "**Access:** any signed-in user."
+      tags:
+        - Calendar and working hours
+      security:
+        - accessToken: []
+      x-access: signed-in
+      parameters:
+        - schema:
+            type: integer
+            minimum: 2000
+            maximum: 2100
+          required: false
+          name: year
+          in: query
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/PublicHoliday"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: Holiday_create
+      summary: Add a public holiday
+      description: "**Access:** permission `holiday:manage` (by default: Super Admin, L&D Admin)."
+      tags:
+        - Calendar and working hours
+      security:
+        - accessToken:
+            - holiday:manage
+      x-access: permission
+      x-permission: holiday:manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateHoliday"
+      responses:
+        "201":
+          description: "`PublicHoliday` plus `affectedTrainingBlocks`, the number of training blocks on that day."
+          content:
+            application/json:
+              schema:
+                type: object
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/holidays/{id}:
+    delete:
+      operationId: Holiday_remove
+      summary: Remove a public holiday
+      description: "**Access:** permission `holiday:manage` (by default: Super Admin, L&D Admin)."
+      tags:
+        - Calendar and working hours
+      security:
+        - accessToken:
+            - holiday:manage
+      x-access: permission
+      x-permission: holiday:manage
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      responses:
+        "204":
+          description: Done. No content.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/integrations/resource-sync:
+    post:
+      operationId: Integrations_sync
+      summary: Send project allocations and bench time
+      description: |-
+        Up to 500 person-weeks per call. Sending a week again replaces it. See the integration API guide.
+
+        **Access:** API key with `resource-sync:write`, or a signed-in user with permission `integration:resource-sync` (by default: Super Admin, L&D Admin).
+      tags:
+        - Integrations
+      security:
+        - apiKey:
+            - resource-sync:write
+        - accessToken:
+            - integration:resource-sync
+      x-access: api-key
+      x-api-key-scope: resource-sync:write
+      x-permission: integration:resource-sync
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResourceSyncEnvelope"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResourceSyncResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/integrations/users/{email}/training-status:
+    get:
+      operationId: Integrations_status
+      summary: A person’s training status
+      description: "**Access:** API key with `training-status:read`. Signed-in users cannot call it."
+      tags:
+        - Integrations
+      security:
+        - apiKey:
+            - training-status:read
+      x-access: api-key
+      x-api-key-scope: training-status:read
+      parameters:
+        - schema:
+            type: string
+          required: true
+          name: email
+          in: path
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TrainingStatusResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/matrix/weekly:
+    get:
+      operationId: Matrix_weekly
+      summary: The Weekly Matrix for one week
+      description: |-
+        Managers see their own team only.
+
+        **Access:** permission `matrix:read` (by default: Super Admin, L&D Admin, Manager, Auditor).
+      tags:
+        - Weekly Matrix
+      security:
+        - accessToken:
+            - matrix:read
+      x-access: permission
+      x-permission: matrix:read
+      parameters:
+        - schema:
+            type: string
+            pattern: ^\d{4}-\d{2}-\d{2}$
+          required: false
+          name: weekStart
+          in: query
+        - schema:
+            type: string
+            maxLength: 120
+          required: false
+          name: stack
+          in: query
+        - schema:
+            type: string
+            format: uuid
+          required: false
+          name: managerId
+          in: query
+        - schema:
+            type: string
+            enum:
+              - ALL
+              - BENCH_ONLY
+              - IN_PROGRESS
+              - OVERDUE
+            default: ALL
+          required: false
+          name: status
+          in: query
+        - schema:
+            type: string
+            maxLength: 100
+          required: false
+          name: q
+          in: query
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WeeklyMatrixResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/me/assignments:
+    get:
+      operationId: Delivery_mine
+      summary: My assignments
+      description: "**Access:** permission `learning:self` (by default: Super Admin, L&D Admin, Manager, Employee)."
+      tags:
+        - Assignments
+      security:
+        - accessToken:
+            - learning:self
+      x-access: permission
+      x-permission: learning:self
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/MyAssignment"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/my/attempts/{id}:
+    get:
+      operationId: Learning_attempt
+      summary: One of my test attempts
+      description: "**Access:** permission `learning:self` (by default: Super Admin, L&D Admin, Manager, Employee)."
+      tags:
+        - Learning
+      security:
+        - accessToken:
+            - learning:self
+      x-access: permission
+      x-permission: learning:self
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LearnerAttempt"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/my/attempts/{id}/answers/{questionKey}:
+    put:
+      operationId: Learning_saveAnswer
+      summary: Save an answer
+      description: "**Access:** permission `learning:self` (by default: Super Admin, L&D Admin, Manager, Employee)."
+      tags:
+        - Learning
+      security:
+        - accessToken:
+            - learning:self
+      x-access: permission
+      x-permission: learning:self
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: questionKey
+          in: path
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SaveAnswer"
+      responses:
+        "200":
+          description: "`{ savedAt }`"
+          content:
+            application/json:
+              schema:
+                type: object
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/my/attempts/{id}/submit:
+    post:
+      operationId: Learning_submit
+      summary: Submit a test attempt for marking
+      description: "**Access:** permission `learning:self` (by default: Super Admin, L&D Admin, Manager, Employee)."
+      tags:
+        - Learning
+      security:
+        - accessToken:
+            - learning:self
+      x-access: permission
+      x-permission: learning:self
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LearnerAttempt"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/my/certificates:
+    get:
+      operationId: Certificate_mine
+      summary: My certificates
+      description: "**Access:** permission `certificate:read` (by default: Super Admin, L&D Admin, Manager, Employee, Auditor)."
+      tags:
+        - Certificates
+      security:
+        - accessToken:
+            - certificate:read
+      x-access: permission
+      x-permission: certificate:read
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/CertificateItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/my/enrollments/{id}:
+    get:
+      operationId: Learning_view
+      summary: One of my courses
+      description: "**Access:** permission `learning:self` (by default: Super Admin, L&D Admin, Manager, Employee)."
+      tags:
+        - Learning
+      security:
+        - accessToken:
+            - learning:self
+      x-access: permission
+      x-permission: learning:self
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LearnerEnrollment"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/my/enrollments/{id}/attempts:
+    post:
+      operationId: Learning_start
+      summary: Start a test attempt, or get the open one
+      description: "**Access:** permission `learning:self` (by default: Super Admin, L&D Admin, Manager, Employee)."
+      tags:
+        - Learning
+      security:
+        - accessToken:
+            - learning:self
+      x-access: permission
+      x-permission: learning:self
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      responses:
+        "201":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LearnerAttempt"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/my/enrollments/{id}/flashcards/answers:
+    post:
+      operationId: Learning_flashcardAnswer
+      summary: Answer a flashcard
+      description: "**Access:** permission `learning:self` (by default: Super Admin, L&D Admin, Manager, Employee)."
+      tags:
+        - Learning
+      security:
+        - accessToken:
+            - learning:self
+      x-access: permission
+      x-permission: learning:self
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FlashcardAnswer"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FlashcardAnswerResult"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/my/enrollments/{id}/flashcards/session:
+    post:
+      operationId: Learning_flashcardSession
+      summary: Start a flashcard session
+      description: "**Access:** permission `learning:self` (by default: Super Admin, L&D Admin, Manager, Employee)."
+      tags:
+        - Learning
+      security:
+        - accessToken:
+            - learning:self
+      x-access: permission
+      x-permission: learning:self
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FlashcardSessionResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/my/enrollments/{id}/progress:
+    post:
+      operationId: Learning_progress
+      summary: Report viewing progress on a file
+      description: "**Access:** permission `learning:self` (by default: Super Admin, L&D Admin, Manager, Employee)."
+      tags:
+        - Learning
+      security:
+        - accessToken:
+            - learning:self
+      x-access: permission
+      x-permission: learning:self
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProgressReport"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProgressResult"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/my/enrollments/{id}/steps/{key}:
+    get:
+      operationId: Learning_step
+      summary: One guided learning step
+      description: "**Access:** permission `learning:self` (by default: Super Admin, L&D Admin, Manager, Employee)."
+      tags:
+        - Learning
+      security:
+        - accessToken:
+            - learning:self
+      x-access: permission
+      x-permission: learning:self
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+        - schema:
+            type: string
+          required: true
+          name: key
+          in: path
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LearnerStepDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/my/enrollments/{id}/steps/{key}/checkpoint:
+    post:
+      operationId: Learning_checkpoint
+      summary: Try a checkpoint
+      description: "**Access:** permission `learning:self` (by default: Super Admin, L&D Admin, Manager, Employee)."
+      tags:
+        - Learning
+      security:
+        - accessToken:
+            - learning:self
+      x-access: permission
+      x-permission: learning:self
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+        - schema:
+            type: string
+          required: true
+          name: key
+          in: path
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CheckpointTry"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StepResult"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/my/enrollments/{id}/steps/{key}/done:
+    post:
+      operationId: Learning_stepDone
+      summary: Mark a reading step done
+      description: "**Access:** permission `learning:self` (by default: Super Admin, L&D Admin, Manager, Employee)."
+      tags:
+        - Learning
+      security:
+        - accessToken:
+            - learning:self
+      x-access: permission
+      x-permission: learning:self
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+        - schema:
+            type: string
+          required: true
+          name: key
+          in: path
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StepResult"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/my/enrollments/{id}/steps/{key}/reflection:
+    post:
+      operationId: Learning_reflection
+      summary: Save a reflection
+      description: "**Access:** permission `learning:self` (by default: Super Admin, L&D Admin, Manager, Employee)."
+      tags:
+        - Learning
+      security:
+        - accessToken:
+            - learning:self
+      x-access: permission
+      x-permission: learning:self
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+        - schema:
+            type: string
+          required: true
+          name: key
+          in: path
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Reflection"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StepResult"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/my/notification-settings:
+    get:
+      operationId: MyNotificationSettings_get
+      summary: My email choices
+      description: "**Access:** any signed-in user."
+      tags:
+        - Email
+      security:
+        - accessToken: []
+      x-access: signed-in
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationSettings"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: MyNotificationSettings_update
+      summary: Change my email choices
+      description: "**Access:** any signed-in user."
+      tags:
+        - Email
+      security:
+        - accessToken: []
+      x-access: signed-in
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NotificationSettings"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationSettings"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/openapi.json:
+    get:
+      operationId: OpenApi_openapi
+      summary: This API description
+      description: "**Access:** permission `user:manage` (by default: Super Admin, L&D Admin)."
+      tags:
+        - API description
+      security:
+        - accessToken:
+            - user:manage
+      x-access: permission
+      x-permission: user:manage
+      responses:
+        "200":
+          description: The OpenAPI 3.1 document, the same as `docs/openapi.yaml`.
+          content:
+            application/json:
+              schema:
+                type: object
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/public/certificates/{uuid}:
+    get:
+      operationId: Certificate_verify
+      summary: Check a certificate (no sign-in)
+      description: |-
+        Never shows the email, employee code or score.
+
+        **Access:** public, no sign-in. Limited per network address and minute (`verify`).
+      tags:
+        - Certificates
+      security: []
+      x-access: public
+      x-rate-limit: verify
+      parameters:
+        - schema:
+            type: string
+          required: true
+          name: uuid
+          in: path
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicCertificate"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/questions:
+    get:
+      operationId: Question_list
+      summary: Search the question bank
+      description: "**Access:** permission `content:manage` (by default: Super Admin, L&D Admin)."
+      tags:
+        - Content Studio
+      security:
+        - accessToken:
+            - content:manage
+      x-access: permission
+      x-permission: content:manage
+      parameters:
+        - schema:
+            type: string
+            maxLength: 100
+          required: false
+          name: q
+          in: query
+        - schema:
+            type: string
+            enum:
+              - MCQ_SINGLE
+              - MCQ_MULTI
+              - TRUE_FALSE
+          required: false
+          name: type
+          in: query
+        - schema:
+            type: string
+            enum:
+              - EASY
+              - MEDIUM
+              - HARD
+          required: false
+          name: difficulty
+          in: query
+        - schema:
+            type: string
+            minLength: 1
+            maxLength: 40
+          required: false
+          name: tag
+          in: query
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/QuestionItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: Question_create
+      summary: Add a question
+      description: "**Access:** permission `content:manage` (by default: Super Admin, L&D Admin)."
+      tags:
+        - Content Studio
+      security:
+        - accessToken:
+            - content:manage
+      x-access: permission
+      x-permission: content:manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SaveQuestion"
+      responses:
+        "201":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QuestionItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/questions/{id}:
+    get:
+      operationId: Question_get
+      summary: One question
+      description: "**Access:** permission `content:manage` (by default: Super Admin, L&D Admin)."
+      tags:
+        - Content Studio
+      security:
+        - accessToken:
+            - content:manage
+      x-access: permission
+      x-permission: content:manage
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QuestionItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: Question_update
+      summary: Change a question
+      description: "**Access:** permission `content:manage` (by default: Super Admin, L&D Admin)."
+      tags:
+        - Content Studio
+      security:
+        - accessToken:
+            - content:manage
+      x-access: permission
+      x-permission: content:manage
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SaveQuestion"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QuestionItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: Question_remove
+      summary: Delete a question
+      description: "**Access:** permission `content:manage` (by default: Super Admin, L&D Admin)."
+      tags:
+        - Content Studio
+      security:
+        - accessToken:
+            - content:manage
+      x-access: permission
+      x-permission: content:manage
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      responses:
+        "204":
+          description: Done. No content.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/reports/{report}:
+    get:
+      operationId: Reports_preview
+      summary: Preview a report (first 50 rows)
+      description: |-
+        `report` is one of `employee-progress`, `bench-utilization`, `course-effectiveness`, `certificate-register`, `audit-log`. The filters depend on the report: see the `ReportQuery…` schemas. Managers see their own team only.
+
+        **Access:** permission `report:read` (by default: Super Admin, L&D Admin, Manager, Auditor).
+      tags:
+        - Reports and exports
+      security:
+        - accessToken:
+            - report:read
+      x-access: permission
+      x-permission: report:read
+      parameters:
+        - schema:
+            type: string
+          required: true
+          name: report
+          in: path
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReportPreview"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/reports/{report}/export:
+    get:
+      operationId: Reports_export
+      summary: Download a report as CSV or Excel
+      description: |-
+        `report` is a report name, or `weekly-matrix` for the Weekly Matrix export. Add `format=csv` or `format=xlsx` to the report’s filters. At most 50,000 rows.
+
+        **Access:** permission `report:export` (by default: Super Admin, L&D Admin, Manager, Auditor).
+      tags:
+        - Reports and exports
+      security:
+        - accessToken:
+            - report:export
+      x-access: permission
+      x-permission: report:export
+      parameters:
+        - schema:
+            type: string
+          required: true
+          name: report
+          in: path
+        - schema:
+            type: string
+            enum:
+              - csv
+              - xlsx
+          required: true
+          name: format
+          in: query
+      responses:
+        "200":
+          description: "The file: `text/csv` or the Excel content type, as an attachment."
+          content:
+            text/csv:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/retention:
+    get:
+      operationId: Retention_overview
+      summary: Record kinds, ages and past purges
+      description: "**Access:** permission `retention:purge` (by default: Super Admin)."
+      tags:
+        - Data retention
+      security:
+        - accessToken:
+            - retention:purge
+      x-access: permission
+      x-permission: retention:purge
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RetentionOverview"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/retention/jobs/{id}/archive:
+    get:
+      operationId: Retention_archive
+      summary: Download a purge archive
+      description: "**Access:** permission `retention:purge` (by default: Super Admin)."
+      tags:
+        - Data retention
+      security:
+        - accessToken:
+            - retention:purge
+      x-access: permission
+      x-permission: retention:purge
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      responses:
+        "200":
+          description: The compressed archive of the removed rows.
+          content:
+            application/gzip:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/retention/jobs/{id}/receipt:
+    get:
+      operationId: Retention_receipt
+      summary: Download a purge receipt
+      description: "**Access:** permission `retention:purge` (by default: Super Admin)."
+      tags:
+        - Data retention
+      security:
+        - accessToken:
+            - retention:purge
+      x-access: permission
+      x-permission: retention:purge
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      responses:
+        "200":
+          description: The `PurgeReceipt`, as an attachment.
+          content:
+            application/json:
+              schema:
+                type: object
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/retention/preview:
+    post:
+      operationId: Retention_preview
+      summary: Count the rows a purge would remove
+      description: "**Access:** permission `retention:purge` (by default: Super Admin)."
+      tags:
+        - Data retention
+      security:
+        - accessToken:
+            - retention:purge
+      x-access: permission
+      x-permission: retention:purge
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RetentionPreview"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RetentionPreview"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/retention/purge:
+    post:
+      operationId: Retention_purge
+      summary: Start a purge (typed phrase and password needed)
+      description: "**Access:** permission `retention:purge` (by default: Super Admin). Limited per network address and minute (`retention-purge`)."
+      tags:
+        - Data retention
+      security:
+        - accessToken:
+            - retention:purge
+      x-access: permission
+      x-permission: retention:purge
+      x-rate-limit: retention-purge
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RetentionPurge"
+      responses:
+        "202":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PurgeJobItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/users:
+    get:
+      operationId: Org_listUsers
+      summary: List people
+      description: |-
+        Managers see their own team only.
+
+        **Access:** permission `user:read` (by default: Super Admin, L&D Admin, Manager, Auditor).
+      tags:
+        - People and departments
+      security:
+        - accessToken:
+            - user:read
+      x-access: permission
+      x-permission: user:read
+      parameters:
+        - schema:
+            type: string
+            maxLength: 100
+          required: false
+          name: q
+          in: query
+        - schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 200
+          required: false
+          name: limit
+          in: query
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/UserListItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/users/import/apply:
+    post:
+      operationId: PeopleImport_apply
+      summary: Save a checked people CSV file
+      description: "**Access:** permission `user:manage` (by default: Super Admin, L&D Admin)."
+      tags:
+        - People and departments
+      security:
+        - accessToken:
+            - user:manage
+      x-access: permission
+      x-permission: user:manage
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - file
+              properties:
+                file:
+                  type: string
+                  format: binary
+                createMissing:
+                  type: string
+                  description: '"true" to create missing departments and tech stacks'
+                previewToken:
+                  type: string
+                  description: from the preview answer
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PeopleImportApplyResult"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/users/import/preview:
+    post:
+      operationId: PeopleImport_preview
+      summary: Check a people CSV file without saving
+      description: "**Access:** permission `user:manage` (by default: Super Admin, L&D Admin)."
+      tags:
+        - People and departments
+      security:
+        - accessToken:
+            - user:manage
+      x-access: permission
+      x-permission: user:manage
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - file
+              properties:
+                file:
+                  type: string
+                  format: binary
+                createMissing:
+                  type: string
+                  description: '"true" to create missing departments and tech stacks'
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PeopleImportPreview"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/users/{id}/temporary-password:
+    post:
+      operationId: UserPassword_setTemporary
+      summary: Set a temporary password for a person
+      description: "**Access:** permission `user:manage` (by default: Super Admin, L&D Admin). Limited per network address and minute (`auth`)."
+      tags:
+        - Sign-in and passwords
+      security:
+        - accessToken:
+            - user:manage
+      x-access: permission
+      x-permission: user:manage
+      x-rate-limit: auth
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TemporaryPasswordResult"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/users/{id}/unlock:
+    post:
+      operationId: UserPassword_unlock
+      summary: Unlock a person locked out after wrong passwords
+      description: "**Access:** permission `user:manage` (by default: Super Admin, L&D Admin)."
+      tags:
+        - Sign-in and passwords
+      security:
+        - accessToken:
+            - user:manage
+      x-access: permission
+      x-permission: user:manage
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                x-typescript-type: "{ status: PasswordStatus }"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/users/{id}/work-pattern:
+    put:
+      operationId: WorkPattern_set
+      summary: Set a person’s working hours from a date
+      description: "**Access:** permission `user:manage` (by default: Super Admin, L&D Admin)."
+      tags:
+        - Calendar and working hours
+      security:
+        - accessToken:
+            - user:manage
+      x-access: permission
+      x-permission: user:manage
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WorkPattern"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkPatternsResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/users/{id}/work-patterns:
+    get:
+      operationId: WorkPattern_list
+      summary: A person’s working hours, past and future
+      description: "**Access:** permission `user:read` (by default: Super Admin, L&D Admin, Manager, Auditor)."
+      tags:
+        - Calendar and working hours
+      security:
+        - accessToken:
+            - user:read
+      x-access: permission
+      x-permission: user:read
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkPatternsResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /health:
+    get:
+      operationId: Health_health
+      summary: Check the server
+      description: |-
+        Answers 200 with `status: ok` when MySQL, Redis and the files folder work, otherwise 503 with `status: degraded`.
+
+        **Access:** public, no sign-in.
+      tags:
+        - Health
+      security: []
+      x-access: public
+      responses:
+        "200":
+          description: "`{ status, checks: { mysql, redis, files }, details: { filesDiskSpace }, time }`"
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: "#/components/responses/Error"
+webhooks: {}

@@ -243,7 +243,20 @@ from that time are not sent later. Fix the receiver, press **Send test event**, 
   `127.0.0.1`, `169.254.169.254`). A company-internal receiver can be allowed by the server administrator with the
   `WEBHOOK_ALLOW_PRIVATE_HOSTS` setting (runbook section 19). Link-local and metadata addresses are never allowed.
 
-## 5. Limits at a glance
+## 5. The full API description
+
+Every route of SkillForge, with its request schema, the permission or API key scope it needs and its answer, is in an
+OpenAPI 3.1 document:
+- in the repository: [`docs/openapi.yaml`](openapi.yaml);
+- on a running server: `GET /api/v1/openapi.json`, for a signed-in Super Admin or L&D Admin. Sign in to SkillForge,
+  then fetch it with the access token, or ask one of them for the file. There is no public page and no Swagger UI,
+  and an API key cannot fetch it.
+
+Operations marked `x-access: api-key` are the ones an API key can call; `x-api-key-scope` names the scope. The
+integration routes above are the only ones. Load the document into any OpenAPI tool (for example a code generator or
+an API client) to get typed requests. Response types are named after the TypeScript types in `packages/shared/src`.
+
+## 6. Limits at a glance
 
 | What | Limit |
 |---|---|

@@ -14,7 +14,8 @@
     "dev:api": "pnpm --filter @skillforge/api dev",
     "dev:web": "pnpm --filter @skillforge/web dev",
     "migrate": "pnpm --filter @skillforge/api migrate",
-    "seed:demo": "pnpm --filter @skillforge/api seed:demo"
+    "seed:demo": "pnpm --filter @skillforge/api seed:demo",
+    "openapi": "pnpm --filter @skillforge/shared build && pnpm --filter @skillforge/api openapi"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
