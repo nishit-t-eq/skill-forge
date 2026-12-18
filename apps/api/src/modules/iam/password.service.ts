@@ -147,6 +147,28 @@ export class PasswordService {
     return user;
   }
 
+  /**
+   * Asks again for the signed-in person's own password before a final action, such as a retention
+   * purge (ADR-022). A wrong password counts toward the normal lockout. Temporary passwords do not count.
+   */
+  async confirmOwn(actor: Actor, password: string, meta: RequestMeta): Promise<void> {
+    const user = await this.auth.activeUserById(actor.userId, actor.tenantId);
+    if (!user.password_hash || user.password_temporary) {
+      throw AppError.unprocessable(
+        'NO_PASSWORD',
+        'You need your own password to confirm this. Ask another Super Admin for a temporary password, sign in with it once and choose your own, or use Change password.',
+      );
+    }
+    const now = new Date();
+    if (user.locked_until && new Date(user.locked_until) > now) throw this.lockedError(new Date(user.locked_until), now);
+    if (!(await verifyPassword(password, user.password_hash)).ok) {
+      const lockedUntil = await this.countFailure(user, meta);
+      if (lockedUntil) throw this.lockedError(lockedUntil, now);
+      throw AppError.unprocessable('WRONG_PASSWORD', 'Your password is wrong.');
+    }
+    if (user.failed_sign_ins > 0) await this.db.updateTable('users').set({ failed_sign_ins: 0 }).where('id', '=', user.id).execute();
+  }
+
   /** An admin issues a temporary password, shown once (ADR-015). */
   async setTemporary(actor: Actor, userId: string, meta: RequestMeta): Promise<TemporaryPasswordResult> {
     const target = await this.manageable(actor, userId);

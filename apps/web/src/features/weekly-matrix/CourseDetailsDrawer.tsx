@@ -4,6 +4,7 @@ import { GUIDED_STEP_LABELS } from '@skillforge/shared';
 import { setAttemptLimitSchema } from '@skillforge/shared';
 import { TriangleAlert } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
+import { DangerConfirmModal } from '@/components/DangerConfirmModal';
 import { Button } from '@/components/ui/Button';
 import { Drawer } from '@/components/ui/Drawer';
 import { StateMessage } from '@/components/ui/StateMessage';
@@ -79,6 +80,8 @@ function LimitForm({
   );
   const [reason, setReason] = useState('');
   const [error, setError] = useState<string | null>(null);
+  // The checked change, waiting for the shared confirmation dialog (spec 11.3).
+  const [toConfirm, setToConfirm] = useState<{ allowedAttempts: number | null; reason: string } | null>(null);
 
   const save = useMutation({
     mutationFn: (input: { allowedAttempts: number | null; reason: string }) =>
@@ -86,10 +89,14 @@ function LimitForm({
     onSuccess: (next) => {
       setReason('');
       setError(null);
+      setToConfirm(null);
       toast.success('Attempt limit saved.');
       onSaved(next);
     },
-    onError: (err) => setError(err.message || 'Could not save the attempt limit.'),
+    onError: (err) => {
+      setToConfirm(null);
+      setError(err.message || 'Could not save the attempt limit.');
+    },
   });
 
   const submit = (e: FormEvent) => {
@@ -114,10 +121,16 @@ function LimitForm({
       setError(`The limit cannot be below the ${history.attemptsUsed} attempts already used.`);
       return;
     }
-    save.mutate(parsed.data);
+    setError(null);
+    setToConfirm(parsed.data);
   };
 
+  const raises =
+    toConfirm !== null &&
+    (toConfirm.allowedAttempts === null || (history.allowedAttempts !== null && toConfirm.allowedAttempts > history.allowedAttempts));
+
   return (
+    <>
     <form
       onSubmit={submit}
       noValidate
@@ -178,6 +191,36 @@ function LimitForm({
         </Button>
       </div>
     </form>
+    <DangerConfirmModal
+      open={toConfirm !== null}
+      title="Change the attempt limit?"
+      impact={
+        toConfirm && (
+          <ul className="space-y-1">
+            <li>
+              {history.employee.fullName} · {history.course.title}
+            </li>
+            <li>
+              Allowed attempts: {limitText(history.allowedAttempts)} → {limitText(toConfirm.allowedAttempts)}
+            </li>
+            <li>
+              Attempts used: {history.attemptsUsed}
+            </li>
+            <li>Reason: “{toConfirm.reason}”</li>
+          </ul>
+        )
+      }
+      warning={
+        raises
+          ? 'The person can start new attempts at once. The change and your reason are saved in the audit log.'
+          : 'The person will have fewer attempts left. The change and your reason are saved in the audit log.'
+      }
+      confirmLabel="Change limit"
+      pending={save.isPending}
+      onCancel={() => setToConfirm(null)}
+      onConfirm={() => toConfirm && save.mutate(toConfirm)}
+    />
+    </>
   );
 }
 

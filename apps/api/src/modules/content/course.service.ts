@@ -24,6 +24,7 @@ import {
   type TestConfig,
   type UpdateCourseDetailsInput,
   type UpdateDraftInput,
+  type DeletedCourseItem,
 } from '@skillforge/shared';
 import type { Actor, RequestMeta } from '../../common/actor';
 import { AppError } from '../../common/errors';
@@ -696,6 +697,84 @@ export class CourseService {
         details: { title: course.title, removedFromBundles: bundles.map((b) => b.title) },
       });
     });
+  }
+
+  /** Soft-deleted courses of the company, newest first, for the Archived / Deleted view (spec 11.1). */
+  async listDeleted(actor: Actor): Promise<DeletedCourseItem[]> {
+    const rows = await this.db
+      .selectFrom('courses as c')
+      .leftJoin('course_drafts as d', 'd.course_id', 'c.id')
+      .select((eb) => [
+        'c.id',
+        'c.title',
+        'c.deleted_at',
+        'd.config',
+        eb.selectFrom('course_versions as v').select(eb.fn.countAll<number>().as('n')).whereRef('v.course_id', '=', 'c.id').as('versions'),
+      ])
+      .where('c.tenant_id', '=', actor.tenantId)
+      .where('c.deleted_at', 'is not', null)
+      .orderBy('c.deleted_at', 'desc')
+      .execute();
+    const purged = await this.purgedFiles(actor.tenantId, rows.flatMap((r) => (r.config ? assetIdsOf(r.config as Record<string, unknown>) : [])));
+    return rows.map((r) => ({
+      id: r.id,
+      title: r.title,
+      deletedAt: new Date(r.deleted_at!).toISOString(),
+      publishedVersions: Number(r.versions ?? 0),
+      purgedFiles: (r.config ? assetIdsOf(r.config as Record<string, unknown>) : []).flatMap((id) => {
+        const name = purged.get(id);
+        return name ? [name] : [];
+      }),
+    }));
+  }
+
+  /**
+   * Brings a deleted course back (spec 11.1). Refused when its draft uses files the storage purge removed
+   * for good; files that are only deleted are left for the publish checks. The course is not put back into
+   * the bundles it was taken out of. Audited as course.restore.
+   */
+  async restore(actor: Actor, meta: RequestMeta, id: string): Promise<CourseDetail> {
+    await this.uow.run(toUowActor(actor), meta, async (ctx) => {
+      const course = await ctx.tx
+        .selectFrom('courses')
+        .select(['id', 'title', 'deleted_at'])
+        .where('id', '=', id)
+        .where('tenant_id', '=', actor.tenantId)
+        .forUpdate()
+        .executeTakeFirst();
+      if (!course) throw AppError.notFound('Course');
+      if (!course.deleted_at) throw AppError.conflict('NOT_DELETED', `“${course.title}” is not deleted.`);
+      const draft = await ctx.tx.selectFrom('course_drafts').select('config').where('course_id', '=', id).executeTakeFirst();
+      const purged = [...(await this.purgedFiles(actor.tenantId, draft ? assetIdsOf(draft.config as Record<string, unknown>) : [])).values()];
+      if (purged.length > 0) {
+        throw AppError.conflict(
+          'FILES_PURGED',
+          `“${course.title}” cannot be restored: its draft uses ${purged.length === 1 ? 'a file that was' : 'files that were'} removed for good (${purged.join(', ')}).`,
+          { files: purged },
+        );
+      }
+      await ctx.tx.updateTable('courses').set({ deleted_at: null }).where('id', '=', id).execute();
+      await ctx.audit({
+        action: 'course.restore',
+        resourceType: 'course',
+        resourceId: id,
+        details: { title: course.title, deletedAt: new Date(course.deleted_at).toISOString() },
+      });
+    });
+    return this.get(actor, id);
+  }
+
+  /** Names of the files, among `ids`, whose content the storage purge removed. */
+  private async purgedFiles(tenantId: string, ids: string[]): Promise<Map<string, string>> {
+    if (ids.length === 0) return new Map();
+    const rows = await this.db
+      .selectFrom('content_assets')
+      .select(['id', 'original_filename'])
+      .where('tenant_id', '=', tenantId)
+      .where('id', 'in', [...new Set(ids)])
+      .where('purged_at', 'is not', null)
+      .execute();
+    return new Map(rows.map((r) => [r.id, r.original_filename]));
   }
 
   // ---- helpers ----

@@ -4,6 +4,7 @@ import {
   updateCourseDetailsSchema,
   updateDraftSchema,
   type CourseDetail,
+  type DeletedCourseItem,
   type CourseListItem,
   type CourseVersionDetail,
   type CourseVersionItem,
@@ -23,6 +24,19 @@ export class CourseController {
   @Get()
   list(@CurrentActor() actor: Actor): Promise<CourseListItem[]> {
     return this.courses.list(actor);
+  }
+
+  /** Deleted courses, for the Archived / Deleted view. Declared before ':id'. */
+  @Get('deleted')
+  deleted(@CurrentActor() actor: Actor): Promise<DeletedCourseItem[]> {
+    return this.courses.listDeleted(actor);
+  }
+
+  /** Audited as course.restore. */
+  @Post(':id/restore')
+  @HttpCode(200)
+  restore(@CurrentActor() actor: Actor, @ReqMeta() meta: RequestMeta, @Param('id', uuid) id: string): Promise<CourseDetail> {
+    return this.courses.restore(actor, meta, id);
   }
 
   @Post()

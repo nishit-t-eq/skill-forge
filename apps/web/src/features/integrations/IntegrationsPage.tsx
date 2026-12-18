@@ -1,20 +1,14 @@
-import { Sparkles } from 'lucide-react';
-import { Card } from '@/components/ui/Card';
-import { StateMessage } from '@/components/ui/StateMessage';
+import { useCan } from '@/lib/permissions';
+import { RetentionPanel } from '../retention/RetentionPanel';
 import { EmailPanel } from './EmailPanel';
 
-/** Integrations & Retention. Email is the first connected system (ADR-021); the rest comes later. */
+/** Integrations & Retention: email (ADR-021) and data retention (ADR-022). Directory sync and webhooks come later. */
 export function IntegrationsPage() {
+  const canPurge = useCan('retention:purge');
   return (
     <div className="space-y-4">
       <EmailPanel />
-      <Card>
-        <StateMessage
-          icon={Sparkles}
-          title="More connections coming later"
-          body="Google directory sync, webhooks and data retention are on the roadmap."
-        />
-      </Card>
+      {canPurge && <RetentionPanel />}
     </div>
   );
 }

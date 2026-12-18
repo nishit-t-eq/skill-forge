@@ -13,3 +13,4 @@ export * from './certificates';
 export * from './reports';
 export * from './people-import';
 export * from './email';
+export * from './retention';

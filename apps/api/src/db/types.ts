@@ -456,6 +456,33 @@ export interface CertificatesTable {
   revoke_reason: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
+export type PurgeJobStatus = 'PREVIEWED' | 'QUEUED' | 'RUNNING' | 'COMPLETED' | 'FAILED' | 'CANCELLED';
+
+/** Retention purges (ADR-022; table from 0001, run columns from 0015). One QUEUED or RUNNING job per company. */
+export interface PurgeJobsTable {
+  id: string;
+  tenant_id: string;
+  requested_by: string;
+  data_class: string;
+  cutoff_date: ColumnType<string, string, never>;
+  dry_run_counts: Json<Record<string, unknown>>;
+  archive_requested: ColumnType<number, boolean | number | undefined, never>;
+  archive_storage_key: ColumnType<string | null, string | null | undefined, string | null>;
+  archive_file_name: ColumnType<string | null, string | null | undefined, string | null>;
+  archive_sha256: ColumnType<string | null, string | null | undefined, string | null>;
+  archive_bytes: ColumnType<number | null, number | null | undefined, number | null>;
+  confirmation_phrase: string;
+  expected_row_count: ColumnType<number, number, never>;
+  approx_bytes: ColumnType<number, number, never>;
+  status: ColumnType<PurgeJobStatus, PurgeJobStatus, PurgeJobStatus>;
+  deleted_row_count: ColumnType<number | null, number | null | undefined, number | null>;
+  error_message: ColumnType<string | null, string | null | undefined, string | null>;
+  started_at: NullableDt;
+  heartbeat_at: NullableDt;
+  completed_at: NullableDt;
+  created_at: CreatedAt;
+}
+
 export interface SchemaMigrationsTable {
   name: string;
   checksum: string;
@@ -494,6 +521,7 @@ export interface Database {
   public_holidays: PublicHolidaysTable;
   work_patterns: WorkPatternsTable;
   certificates: CertificatesTable;
+  purge_jobs: PurgeJobsTable;
   schema_migrations: SchemaMigrationsTable;
 }
 

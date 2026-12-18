@@ -5,6 +5,7 @@ import { BundleEditorPage } from './bundles/BundleEditorPage';
 import { BundlesPage } from './bundles/BundlesPage';
 import { CourseEditorPage } from './courses/CourseEditorPage';
 import { CoursesPage } from './courses/CoursesPage';
+import { DeletedItemsPage } from './deleted/DeletedItemsPage';
 import { QuestionBankPage } from './questions/QuestionBankPage';
 
 const TABS = [
@@ -12,9 +13,10 @@ const TABS = [
   { path: 'questions', label: 'Questions' },
   { path: 'assets', label: 'Asset Library' },
   { path: 'bundles', label: 'Bundles' },
+  { path: 'deleted', label: 'Archived / Deleted' },
 ] as const;
 
-/** Content Studio (spec section 8): Courses, Questions, Asset Library and Bundles. */
+/** Content Studio (spec section 8): Courses, Questions, Asset Library, Bundles and Archived / Deleted (spec 11.1). */
 export function ContentStudioPage() {
   return (
     <div className="space-y-4">
@@ -45,6 +47,7 @@ export function ContentStudioPage() {
         <Route path="courses/:courseId" element={<CourseEditorPage />} />
         <Route path="bundles" element={<BundlesPage />} />
         <Route path="bundles/:bundleId" element={<BundleEditorPage />} />
+        <Route path="deleted" element={<DeletedItemsPage />} />
         <Route path="*" element={<Navigate to="courses" replace />} />
       </Routes>
     </div>

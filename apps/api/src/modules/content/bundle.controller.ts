@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Post, Put } from '@nestjs/common';
-import { saveBundleSchema, type BundleDetail, type BundleSummary } from '@skillforge/shared';
+import { saveBundleSchema, type BundleDetail, type BundleSummary, type DeletedBundleItem } from '@skillforge/shared';
 import type { Actor, RequestMeta } from '../../common/actor';
 import { CurrentActor, ReqMeta, RequirePermission } from '../../common/decorators';
 import { parse } from '../../common/zod';
@@ -15,6 +15,21 @@ export class BundleController {
   @Get()
   list(@CurrentActor() actor: Actor): Promise<BundleSummary[]> {
     return this.bundles.list(actor);
+  }
+
+  /** Deleted bundles, for the Archived / Deleted view. Declared before ':id'. */
+  @RequirePermission('bundle:manage')
+  @Get('deleted')
+  deleted(@CurrentActor() actor: Actor): Promise<DeletedBundleItem[]> {
+    return this.bundles.listDeleted(actor);
+  }
+
+  /** Audited as bundle.restore. */
+  @RequirePermission('bundle:manage')
+  @Post(':id/restore')
+  @HttpCode(200)
+  restore(@CurrentActor() actor: Actor, @ReqMeta() meta: RequestMeta, @Param('id', uuid) id: string): Promise<BundleDetail> {
+    return this.bundles.restore(actor, meta, id);
   }
 
   @RequirePermission('bundle:read')

@@ -24,29 +24,51 @@ export interface DangerConfirmModalProps {
   typedPhrase?: string;
   /** When set, a reason of this length is required and passed to onConfirm. */
   reason?: DangerReasonField;
+  /** When set, a tick box with this label must be ticked (e.g. "I have kept an archive"). */
+  acknowledgement?: string;
+  /** When set, the person types their own password again; it is passed to onConfirm and never kept. */
+  password?: { label: string; hint?: string };
+  /** Extra choices shown under the fields, such as an option the action takes. */
+  children?: ReactNode;
   /** True while the action runs: the buttons are disabled and Escape does nothing. */
   pending?: boolean;
   /** A message from the server, shown in the dialog. */
   error?: string | null;
-  onConfirm: (input: { reason: string }) => void;
+  onConfirm: (input: { reason: string; password: string }) => void;
   onCancel: () => void;
 }
 
 /**
  * Double confirmation for final or destructive actions (master spec 11.3): impact summary, warning,
- * optional typed phrase and reason. The confirm button stays disabled until everything asked for is
- * filled in. Escape and Cancel close it; focus stays inside while it is open and returns afterwards.
+ * optional typed phrase, reason, tick box and password. The confirm button stays disabled until everything
+ * asked for is filled in. Escape and Cancel close it; focus stays inside while it is open and returns afterwards.
  */
 export function DangerConfirmModal(props: DangerConfirmModalProps) {
   if (!props.open) return null;
   return <DangerDialog {...props} />;
 }
 
-function DangerDialog({ title, impact, warning, confirmLabel, typedPhrase, reason, pending = false, error, onConfirm, onCancel }: DangerConfirmModalProps) {
+function DangerDialog({
+  title,
+  impact,
+  warning,
+  confirmLabel,
+  typedPhrase,
+  reason,
+  acknowledgement,
+  password,
+  children,
+  pending = false,
+  error,
+  onConfirm,
+  onCancel,
+}: DangerConfirmModalProps) {
   const [phrase, setPhrase] = useState('');
   const [why, setWhy] = useState('');
+  const [ticked, setTicked] = useState(false);
+  const [secret, setSecret] = useState('');
   const panelRef = useRef<HTMLDivElement>(null);
-  const ids = { title: useId(), warning: useId(), phrase: useId(), reason: useId(), reasonHint: useId() };
+  const ids = { title: useId(), warning: useId(), phrase: useId(), reason: useId(), reasonHint: useId(), ack: useId(), password: useId(), passwordHint: useId() };
   const state = useRef({ pending, onCancel });
   state.current = { pending, onCancel };
 
@@ -85,7 +107,9 @@ function DangerDialog({ title, impact, warning, confirmLabel, typedPhrase, reaso
   const trimmed = why.trim();
   const reasonOk = !reason || (trimmed.length >= reason.minLength && trimmed.length <= reason.maxLength);
   const phraseOk = !typedPhrase || phrase.trim() === typedPhrase;
-  const ready = reasonOk && phraseOk && !pending;
+  const ackOk = !acknowledgement || ticked;
+  const passwordOk = !password || secret.length > 0;
+  const ready = reasonOk && phraseOk && ackOk && passwordOk && !pending;
   const inputClass = 'w-full rounded-md border border-border-strong bg-surface px-3 text-base text-fg';
 
   return (
@@ -103,7 +127,7 @@ function DangerDialog({ title, impact, warning, confirmLabel, typedPhrase, reaso
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (ready) onConfirm({ reason: trimmed });
+            if (ready) onConfirm({ reason: trimmed, password: secret });
           }}
           noValidate
         >
@@ -157,6 +181,42 @@ function DangerDialog({ title, impact, warning, confirmLabel, typedPhrase, reaso
                 />
               </div>
             )}
+            {acknowledgement && (
+              <label htmlFor={ids.ack} className="flex items-start gap-2 text-sm text-fg">
+                <input
+                  id={ids.ack}
+                  type="checkbox"
+                  checked={ticked}
+                  onChange={(e) => setTicked(e.target.checked)}
+                  aria-required="true"
+                  className="mt-0.5 h-4 w-4"
+                />
+                <span>{acknowledgement}</span>
+              </label>
+            )}
+            {password && (
+              <div className="space-y-1">
+                <label htmlFor={ids.password} className="block text-sm font-medium text-fg">
+                  {password.label}
+                </label>
+                <input
+                  id={ids.password}
+                  type="password"
+                  value={secret}
+                  onChange={(e) => setSecret(e.target.value)}
+                  autoComplete="current-password"
+                  aria-required="true"
+                  aria-describedby={password.hint ? ids.passwordHint : undefined}
+                  className={`${inputClass} h-9`}
+                />
+                {password.hint && (
+                  <p id={ids.passwordHint} className="text-xs text-fg-muted">
+                    {password.hint}
+                  </p>
+                )}
+              </div>
+            )}
+            {children}
             {error && (
               <p role="alert" className="rounded-md bg-pill-review-bg px-3 py-2 text-sm text-pill-review-fg">
                 {error}

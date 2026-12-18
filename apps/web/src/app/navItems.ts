@@ -112,7 +112,7 @@ export const NAV_ITEMS: NavItem[] = [
     key: 'integrations',
     path: '/integrations',
     label: 'Integrations & Retention',
-    subtitle: 'Email notifications now; connected systems and data retention later',
+    subtitle: 'Email notifications and data retention',
     icon: Plug,
     permission: 'integration:manage',
   },

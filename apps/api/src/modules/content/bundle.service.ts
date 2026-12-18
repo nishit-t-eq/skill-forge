@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { BundleDetail, BundleSummary, ModuleTypeCode, SaveBundleInput } from '@skillforge/shared';
+import type { BundleDetail, BundleSummary, DeletedBundleItem, ModuleTypeCode, SaveBundleInput } from '@skillforge/shared';
 import type { Actor, RequestMeta } from '../../common/actor';
 import { AppError } from '../../common/errors';
 import { toUowActor, UnitOfWork } from '../../common/unit-of-work';
@@ -139,6 +139,41 @@ export class BundleService {
       await ctx.tx.updateTable('bundles').set({ deleted_at: new Date() }).where('id', '=', id).execute();
       await ctx.audit({ action: 'bundle.delete', resourceType: 'bundle', resourceId: id, details: { title: b.title } });
     });
+  }
+
+  /** Soft-deleted bundles of the company, newest first (spec 11.1). */
+  async listDeleted(actor: Actor): Promise<DeletedBundleItem[]> {
+    const rows = await this.db
+      .selectFrom('bundles as b')
+      .select((eb) => [
+        'b.id',
+        'b.title',
+        'b.deleted_at',
+        eb.selectFrom('bundle_items as bi').select(eb.fn.countAll<number>().as('n')).whereRef('bi.bundle_id', '=', 'b.id').as('courses'),
+      ])
+      .where('b.tenant_id', '=', actor.tenantId)
+      .where('b.deleted_at', 'is not', null)
+      .orderBy('b.deleted_at', 'desc')
+      .execute();
+    return rows.map((r) => ({ id: r.id, title: r.title, deletedAt: new Date(r.deleted_at!).toISOString(), courseCount: Number(r.courses ?? 0) }));
+  }
+
+  /** Brings a deleted bundle back (spec 11.1). Audited as bundle.restore. */
+  async restore(actor: Actor, meta: RequestMeta, id: string): Promise<BundleDetail> {
+    await this.uow.run(toUowActor(actor), meta, async (ctx) => {
+      const b = await ctx.tx
+        .selectFrom('bundles')
+        .select(['id', 'title', 'deleted_at'])
+        .where('id', '=', id)
+        .where('tenant_id', '=', actor.tenantId)
+        .forUpdate()
+        .executeTakeFirst();
+      if (!b) throw AppError.notFound('Bundle');
+      if (!b.deleted_at) throw AppError.conflict('NOT_DELETED', `“${b.title}” is not deleted.`);
+      await ctx.tx.updateTable('bundles').set({ deleted_at: null }).where('id', '=', id).execute();
+      await ctx.audit({ action: 'bundle.restore', resourceType: 'bundle', resourceId: id, details: { title: b.title, deletedAt: new Date(b.deleted_at).toISOString() } });
+    });
+    return this.get(actor, id);
   }
 
   /** Only published, non-deleted courses of the same company can be put in a bundle. */

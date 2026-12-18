@@ -1,6 +1,6 @@
 import type { AttemptHistory, LearningRecord, MatrixBlock } from '@skillforge/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { Toaster } from '@/components/ui/Toast';
@@ -102,6 +102,13 @@ describe('CourseDetailsDrawer', () => {
 
     fireEvent.change(count, { target: { value: '3' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save limit' }));
+    // The shared confirmation dialog shows the impact before anything is saved.
+    const dialog = await screen.findByRole('alertdialog', { name: 'Change the attempt limit?' });
+    expect(within(dialog).getByText('Attempts used: 2')).toBeInTheDocument();
+    expect(within(dialog).getByText(/Allowed attempts: 2 → 3/)).toBeInTheDocument();
+    expect(dialog).toHaveAccessibleDescription(/can start new attempts at once/);
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(false);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Change limit' }));
     expect(await screen.findByText('2 of 3 attempts used')).toBeInTheDocument();
     const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT');
     expect(String(put?.[0])).toContain(`/enrollments/${ENROLLMENT}/attempt-limit`);
@@ -122,6 +129,7 @@ describe('CourseDetailsDrawer', () => {
     await screen.findByLabelText('Reason');
     fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'Keep it the same' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save limit' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Change limit' }));
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('The attempt limit is already 2.'));
   });
 

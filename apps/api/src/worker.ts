@@ -8,6 +8,7 @@ import { CertificateIssuer } from './modules/certificates/certificate-issuer';
 import { autoSubmitter } from './modules/learning/attempt.service';
 import { EmailNotifier } from './modules/notifications/email-notifier';
 import { shortMailError } from './modules/notifications/mail-transport';
+import { failStalePurges, runNextPurge } from './modules/retention/purge-runner';
 import { relayBatch, type EventHandler } from './worker/outbox-relay';
 
 const TEMP_SWEEP_EVERY_MS = 60 * 60 * 1000;
@@ -16,12 +17,14 @@ const AUTO_SUBMIT_EVERY_MS = 60 * 1000;
 const PURGE_EVERY_MS = 6 * 60 * 60 * 1000;
 const MAIL_SEND_EVERY_MS = 15 * 1000;
 const DUE_DATE_CHECK_EVERY_MS = 60 * 60 * 1000;
+const RETENTION_CHECK_EVERY_MS = 30 * 1000;
 
 /**
  * Background worker process: outbox relay, the hourly sweep of abandoned upload files (ADR-011),
  * every six hours the purge of files deleted more than STORAGE_PURGE_AFTER_DAYS ago (ADR-011 addendum)
  * every minute, submitting test attempts whose time is up (ADR-013) and email notifications (ADR-021):
- * events become queued emails, the due-date check runs hourly and queued emails go out every 15 seconds.
+ * events become queued emails, the due-date check runs hourly and queued emails go out every 15 seconds;
+ * every 30 seconds, a retention purge a Super Admin confirmed is run (ADR-022), one at a time.
  */
 async function main() {
   const config = loadConfig();
@@ -112,6 +115,23 @@ async function main() {
   };
   const mailTimer = setInterval(() => void sendEmails(), MAIL_SEND_EVERY_MS);
   mailTimer.unref();
+  let purging = false;
+  const runPurges = async () => {
+    if (purging || stopping) return;
+    purging = true;
+    try {
+      const stale = await failStalePurges(db);
+      if (stale > 0) log.warn({ stale }, 'marked purges whose worker stopped as failed');
+      const r = await runNextPurge(db, { filesRoot: config.FILE_STORAGE_DIR, shouldStop: () => stopping });
+      if (r) log.info({ jobId: r.jobId, status: r.status, deletedRows: r.deletedRows, archive: r.archive?.fileName ?? null, error: r.error }, 'retention purge finished');
+    } catch (err) {
+      log.error({ err }, 'retention purge check failed');
+    } finally {
+      purging = false;
+    }
+  };
+  const retentionTimer = setInterval(() => void runPurges(), RETENTION_CHECK_EVERY_MS);
+  retentionTimer.unref();
   log.info('worker started');
   while (!stopping) {
     try {
@@ -127,6 +147,8 @@ async function main() {
   clearInterval(submitTimer);
   clearInterval(dueTimer);
   clearInterval(mailTimer);
+  clearInterval(retentionTimer);
+  while (purging) await new Promise((r) => setTimeout(r, 200));
   email.transport?.close?.();
   await db.destroy();
   log.info('worker stopped');
