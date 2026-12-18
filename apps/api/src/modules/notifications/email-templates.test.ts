@@ -1,0 +1,67 @@
+import { describe, expect, it } from 'vitest';
+import { escapeHtml, formatEmailDate, renderEmail } from './email-templates';
+import { shortMailError } from './mail-transport';
+
+const BASE = 'https://skillforge.skillforge.test/';
+
+describe('email templates', () => {
+  it('escapes every value in the HTML part and keeps the text part readable', () => {
+    const e = renderEmail(
+      'ASSIGNMENT_CREATED',
+      { learnerName: 'Ana <b>Bold</b>', bundleTitle: 'Safety & "Quotes" <script>alert(1)</script>', courses: ['<img src=x onerror=alert(1)>'], startDate: '2027-01-04', dueDate: '2027-01-29', assignedByName: 'Marcus Reid' },
+      BASE,
+    );
+    expect(e.html).not.toContain('<script>');
+    expect(e.html).not.toContain('<img');
+    expect(e.html).not.toContain('<b>');
+    expect(e.html).toContain('Safety &amp; &quot;Quotes&quot; &lt;script&gt;');
+    expect(e.text).toContain('Safety & "Quotes" <script>alert(1)</script>');
+    expect(e.text).toContain('Marcus Reid assigned new training to you');
+    expect(e.text).toContain('Please finish by Friday, January 29, 2027.');
+    expect(e.subject).toBe('New training for you: Safety & "Quotes" <script>alert(1)</script>');
+  });
+
+  it('builds links from the app address, with no images or tracking', () => {
+    const e = renderEmail('DUE_SOON', { learnerName: 'Ana', bundleTitle: 'Onboarding', dueDate: '2027-01-08', coursesLeft: ['Clean Desk'] }, BASE);
+    expect(e.text).toContain('Open My Learning: https://skillforge.skillforge.test/my-learning');
+    expect(e.html).toContain('href="https://skillforge.skillforge.test/my-learning"');
+    expect(e.html).not.toMatch(/<img/i);
+    expect(e.subject).toBe('Reminder: Onboarding is due on Friday, January 8, 2027');
+    const m = renderEmail('OVERDUE_MANAGER', { managerName: 'Marcus', learnerName: 'Ana', bundleTitle: 'Onboarding', dueDate: '2027-01-08', coursesLeft: ['Clean Desk'] }, BASE);
+    expect(m.text).toContain('https://skillforge.skillforge.test/matrix');
+    expect(m.text).toContain('because you manage this person');
+  });
+
+  it('puts the verification link in the certificate email, and drops a link that is not http or https', () => {
+    const ok = renderEmail('CERTIFICATE_ISSUED', { learnerName: 'Ana', courseTitle: 'Clean Desk', verificationUrl: 'https://skillforge.skillforge.test/verify/abc', expiresAt: '2027-12-18T10:00:00.000Z' }, BASE);
+    expect(ok.text).toContain('Check the certificate: https://skillforge.skillforge.test/verify/abc');
+    expect(ok.text).toContain('valid until Saturday, December 18, 2027');
+    const bad = renderEmail('CERTIFICATE_ISSUED', { learnerName: 'Ana', courseTitle: 'Clean Desk', verificationUrl: 'javascript:alert(1)', expiresAt: null }, BASE);
+    expect(bad.html).not.toContain('javascript:');
+    expect(bad.text).not.toContain('valid until');
+  });
+
+  it('keeps the subject on one line', () => {
+    const e = renderEmail('OVERDUE', { learnerName: 'Ana', bundleTitle: 'Line one\r\nBcc: someone@skillforge.test', dueDate: '2027-01-08', coursesLeft: ['A'] }, BASE);
+    expect(e.subject).not.toMatch(/[\r\n]/);
+  });
+
+  it('explains how to stop the emails', () => {
+    const e = renderEmail('OVERDUE', { learnerName: 'Ana', bundleTitle: 'X', dueDate: '2027-01-08', coursesLeft: ['A'] }, BASE);
+    expect(e.text).toContain('turn off "Email me about my training"');
+  });
+
+  it('helpers', () => {
+    expect(escapeHtml(`<a href="x">'&'</a>`)).toBe('&lt;a href=&quot;x&quot;&gt;&#39;&amp;&#39;&lt;/a&gt;');
+    expect(formatEmailDate('not a date')).toBe('not a date');
+  });
+});
+
+describe('shortMailError', () => {
+  it('keeps the code and the server reply, short, without the password or user name', () => {
+    const err = Object.assign(new Error('Invalid login'), { code: 'EAUTH', responseCode: 535, response: '535 5.7.8 Username and Password not accepted for relay-user with s3cret-pass' });
+    const text = shortMailError(err, ['s3cret-pass', 'relay-user']);
+    expect(text).toBe('EAUTH 535 535 5.7.8 Username and Password not accepted for *** with ***');
+    expect(shortMailError({ message: 'x'.repeat(400) }).length).toBeLessThanOrEqual(250);
+  });
+});

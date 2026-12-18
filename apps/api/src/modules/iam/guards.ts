@@ -57,7 +57,7 @@ export class PolicyGuard implements CanActivate {
 }
 
 /** Per-minute limits for buckets with their own size; other buckets use AUTH_RATE_LIMIT_PER_MINUTE. */
-const BUCKET_LIMITS: Record<string, number> = { upload: 30 };
+const BUCKET_LIMITS: Record<string, number> = { upload: 30, 'email-test': 5 };
 
 /** Fixed-window per-IP rate limit for routes marked @RateLimited (spec Section 16). */
 @Injectable()

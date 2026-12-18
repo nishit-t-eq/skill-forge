@@ -65,6 +65,9 @@ importers:
       mysql2:
         specifier: ^3.27.0
         version: 3.27.0(@types/node@22.20.8)
+      nodemailer:
+        specifier: ^10.6.7
+        version: 10.6.7
       pdfkit:
         specifier: ^0.21.0
         version: 0.21.0
@@ -2686,6 +2689,10 @@ packages:
   node-releases@2.0.69:
     resolution: {integrity: sha512-d5F42lBs2joQkGNrIMVwWvM9wfSqvU/a3Lg+1GJMbNhflgOE6riYjwjkfCyNzNpvblWPeLIUn5Z78Rx6mAGXBg==}
     engines: {node: '>=18'}
+
+  nodemailer@10.6.7:
+    resolution: {integrity: sha512-oM3qCUHeOdWD7Y88IymeI/zl33dbg585hKl49e1inGhb5Z9fSOGSdrXXTCkbw6389t6Dhwf369nyF1z2tGnvLQ==}
+    engines: {node: '>=20.0.0'}
 
   normalize-path@3.0.0:
     resolution: {integrity: sha512-6eZs5Ls3WtCisHWp9S2GUy8dqkpGi4BVSz3GaqiE6ezub0512ESztXUwUB6C6IKbQkY2Pnb/mD4WYojCRwcwLA==}
@@ -6311,6 +6318,8 @@ snapshots:
       content-type: 2.1.0
 
   node-releases@2.0.69: {}
+
+  nodemailer@10.6.7: {}
 
   normalize-path@3.0.0: {}
 

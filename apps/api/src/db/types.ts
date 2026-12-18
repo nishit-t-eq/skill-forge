@@ -58,6 +58,8 @@ export interface UsersTable {
   resource_model: ColumnType<ResourceModel, ResourceModel | undefined, ResourceModel>;
   weekly_capacity_hours: ColumnType<number, number | undefined, number>;
   status: ColumnType<'ACTIVE' | 'SUSPENDED' | 'OFFBOARDED', 'ACTIVE' | 'SUSPENDED' | 'OFFBOARDED' | undefined, 'ACTIVE' | 'SUSPENDED' | 'OFFBOARDED'>;
+  /** "Email me about my training" (ADR-021). 1 = on. */
+  email_notifications: ColumnType<number, number | undefined, number>;
   last_login_at: NullableDt;
   deleted_at: NullableDt;
   created_at: CreatedAt;
@@ -366,6 +368,24 @@ export interface DomainEventsTable {
   published_at: NullableDt;
 }
 
+/** Queued, sent, failed and skipped emails (ADR-021). */
+export interface EmailNotificationsTable {
+  id: string;
+  tenant_id: string;
+  user_id: string;
+  template: string;
+  dedupe_key: string;
+  data: Json<Record<string, unknown>>;
+  status: ColumnType<'PENDING' | 'SENT' | 'FAILED' | 'SKIPPED', 'PENDING' | 'SENT' | 'FAILED' | 'SKIPPED' | undefined, 'PENDING' | 'SENT' | 'FAILED' | 'SKIPPED'>;
+  skip_reason: ColumnType<string | null, string | null | undefined, string | null>;
+  tries: ColumnType<number, number | undefined, number>;
+  next_attempt_at: ColumnType<Date, Date | string | undefined, Date | string>;
+  last_attempt_at: NullableDt;
+  last_error: ColumnType<string | null, string | null | undefined, string | null>;
+  created_at: CreatedAt;
+  sent_at: NullableDt;
+}
+
 export interface AuditLogsTable {
   id: Generated<number>;
   tenant_id: string;
@@ -468,6 +488,7 @@ export interface Database {
   guided_checkpoint_tries: GuidedCheckpointTriesTable;
   integrity_policies: IntegrityPoliciesTable;
   domain_events: DomainEventsTable;
+  email_notifications: EmailNotificationsTable;
   audit_logs: AuditLogsTable;
   resource_allocations: ResourceAllocationsTable;
   public_holidays: PublicHolidaysTable;

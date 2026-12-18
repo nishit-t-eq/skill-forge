@@ -49,6 +49,18 @@ const schema = z.object({
   // Files of deleted assets are removed from disk this many days after deletion, unless a published version uses them.
   STORAGE_PURGE_AFTER_DAYS: z.coerce.number().int().min(1).default(30),
   UPLOAD_MAX_CONCURRENT_PER_USER: z.coerce.number().int().min(1).max(50).default(3),
+  // Email over SMTP (ADR-021). Email is off while SMTP_HOST is empty: nothing is sent and the app works as usual.
+  SMTP_HOST: z.string().optional(),
+  SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(587),
+  // true: TLS from the first byte (usually port 465). false: STARTTLS on port 587 or 25.
+  SMTP_SECURE: bool,
+  // Both optional: relays that allow the server by IP address need no sign-in.
+  SMTP_USER: z.string().optional(),
+  SMTP_PASSWORD: z.string().optional(),
+  // The sender, e.g. "SkillForge <skillforge@your-company.example>". Required when SMTP_HOST is set.
+  MAIL_FROM: z.string().max(200).optional(),
+  // Stays well under relay limits (Google Workspace allows far more).
+  MAIL_MAX_PER_MINUTE: z.coerce.number().int().min(1).max(600).default(20),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
 });
 
@@ -63,6 +75,8 @@ export type AppConfig = Omit<z.infer<typeof schema>, 'APP_BASE_URL' | 'CERT_SIGN
   CERT_SIGNING_SECRET: string;
   googleEnabled: boolean;
   cookieSecure: boolean;
+  /** SMTP_HOST is set (ADR-021). */
+  emailEnabled: boolean;
 };
 
 export const CONFIG = Symbol('CONFIG');
@@ -84,6 +98,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   if (!c.CERT_SIGNING_SECRET && c.NODE_ENV === 'production') {
     throw new Error('Invalid configuration: CERT_SIGNING_SECRET is required in production (at least 32 characters; generate with: openssl rand -base64 48)');
   }
+  const emailEnabled = Boolean(c.SMTP_HOST);
+  if (emailEnabled && !c.MAIL_FROM) {
+    throw new Error('Invalid configuration: MAIL_FROM is required when SMTP_HOST is set (for example: SkillForge <skillforge@your-company.example>)');
+  }
+  if (c.SMTP_PASSWORD && !c.SMTP_USER) {
+    throw new Error('Invalid configuration: SMTP_PASSWORD is set but SMTP_USER is empty');
+  }
   // An explicit APP_BASE_URL or GOOGLE_REDIRECT_URI still wins, for setups that need a different address.
   const appBaseUrl = (c.APP_BASE_URL ?? (c.SERVER_NAME ? `https://${c.SERVER_NAME}` : 'http://localhost:5173')).replace(/\/+$/, '');
   const googleRedirectUri = c.GOOGLE_REDIRECT_URI ?? `${appBaseUrl}/api/v1/auth/google/callback`;
@@ -91,5 +112,5 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   // Secure cookies unless the app itself is served over plain http (local development).
   const cookieSecure = cleaned.COOKIE_SECURE === undefined ? !appBaseUrl.startsWith('http://') : c.COOKIE_SECURE;
   const certSecret = c.CERT_SIGNING_SECRET ?? DEV_CERT_SIGNING_SECRET;
-  return { ...c, CERT_SIGNING_SECRET: certSecret, APP_BASE_URL: appBaseUrl, GOOGLE_REDIRECT_URI: googleRedirectUri, googleEnabled, cookieSecure };
+  return { ...c, CERT_SIGNING_SECRET: certSecret, APP_BASE_URL: appBaseUrl, GOOGLE_REDIRECT_URI: googleRedirectUri, googleEnabled, cookieSecure, emailEnabled };
 }

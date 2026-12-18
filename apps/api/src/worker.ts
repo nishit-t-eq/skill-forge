@@ -6,24 +6,40 @@ import { purgeDeletedFiles } from './modules/content/storage/asset-purge';
 import { LocalDiskStorage } from './modules/content/storage/local-disk.storage';
 import { CertificateIssuer } from './modules/certificates/certificate-issuer';
 import { autoSubmitter } from './modules/learning/attempt.service';
+import { EmailNotifier } from './modules/notifications/email-notifier';
+import { shortMailError } from './modules/notifications/mail-transport';
 import { relayBatch, type EventHandler } from './worker/outbox-relay';
 
 const TEMP_SWEEP_EVERY_MS = 60 * 60 * 1000;
 const TEMP_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const AUTO_SUBMIT_EVERY_MS = 60 * 1000;
 const PURGE_EVERY_MS = 6 * 60 * 60 * 1000;
+const MAIL_SEND_EVERY_MS = 15 * 1000;
+const DUE_DATE_CHECK_EVERY_MS = 60 * 60 * 1000;
 
 /**
  * Background worker process: outbox relay, the hourly sweep of abandoned upload files (ADR-011),
  * every six hours the purge of files deleted more than STORAGE_PURGE_AFTER_DAYS ago (ADR-011 addendum)
- * and, every minute, submitting test attempts whose time is up (ADR-013).
+ * every minute, submitting test attempts whose time is up (ADR-013) and email notifications (ADR-021):
+ * events become queued emails, the due-date check runs hourly and queued emails go out every 15 seconds.
  */
 async function main() {
   const config = loadConfig();
   const log = pino({ level: config.LOG_LEVEL, base: { process: 'worker' } });
-  const db = createDatabase(config.DATABASE_URL, 2);
+  // The relay holds one connection for its transaction while handlers use others.
+  const db = createDatabase(config.DATABASE_URL, 4);
+  const email = EmailNotifier.fromConfig(db, config);
+  const secrets = [config.SMTP_PASSWORD, config.SMTP_USER];
+  // Never log the user name or password.
+  log.info(
+    email.enabled
+      ? { email: 'on', host: config.SMTP_HOST, port: config.SMTP_PORT, secure: config.SMTP_SECURE, maxPerMinute: config.MAIL_MAX_PER_MINUTE }
+      : { email: 'off' },
+    email.enabled ? 'email notifications on' : 'email notifications off (SMTP_HOST is empty); emails are recorded as skipped',
+  );
   const handlers: EventHandler[] = [
     async (e) => log.info({ eventId: e.id, type: e.event_type, aggregate: e.aggregate_id }, 'domain event'),
+    email.handleEvent,
   ];
   let stopping = false;
   const stop = () => {
@@ -70,6 +86,32 @@ async function main() {
   };
   const submitTimer = setInterval(() => void submitExpired(), AUTO_SUBMIT_EVERY_MS);
   submitTimer.unref();
+  const checkDueDates = async () => {
+    try {
+      const r = await email.queueDueDateReminders();
+      if (r.dueSoon > 0 || r.overdue > 0) log.info(r, 'queued due-date emails');
+    } catch (err) {
+      log.error({ err: shortMailError(err, secrets) }, 'due-date email check failed');
+    }
+  };
+  void checkDueDates();
+  const dueTimer = setInterval(() => void checkDueDates(), DUE_DATE_CHECK_EVERY_MS);
+  dueTimer.unref();
+  let sending = false;
+  const sendEmails = async () => {
+    if (sending) return;
+    sending = true;
+    try {
+      const n = await email.sendDue();
+      if (n > 0) log.info({ tried: n }, 'tried to send queued emails');
+    } catch (err) {
+      log.error({ err: shortMailError(err, secrets) }, 'sending emails failed');
+    } finally {
+      sending = false;
+    }
+  };
+  const mailTimer = setInterval(() => void sendEmails(), MAIL_SEND_EVERY_MS);
+  mailTimer.unref();
   log.info('worker started');
   while (!stopping) {
     try {
@@ -83,6 +125,9 @@ async function main() {
   clearInterval(sweepTimer);
   clearInterval(purgeTimer);
   clearInterval(submitTimer);
+  clearInterval(dueTimer);
+  clearInterval(mailTimer);
+  email.transport?.close?.();
   await db.destroy();
   log.info('worker stopped');
 }

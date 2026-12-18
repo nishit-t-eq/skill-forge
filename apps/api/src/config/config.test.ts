@@ -56,4 +56,13 @@ describe('loadConfig', () => {
     expect(loadConfig({ ...base, APP_BASE_URL: 'https://skillforge.example' }).cookieSecure).toBe(true);
     expect(loadConfig({ ...base, APP_BASE_URL: 'http://localhost:5173' }).cookieSecure).toBe(false);
   });
+  it('keeps email off while SMTP_HOST is empty, and needs a sender when it is set', () => {
+    const off = loadConfig({ ...base, SMTP_HOST: '' });
+    expect(off.emailEnabled).toBe(false);
+    expect(off).toMatchObject({ SMTP_PORT: 587, SMTP_SECURE: false, MAIL_MAX_PER_MINUTE: 20 });
+    expect(() => loadConfig({ ...base, SMTP_HOST: 'smtp-relay.example' })).toThrow(/MAIL_FROM is required/);
+    const on = loadConfig({ ...base, SMTP_HOST: 'smtp-relay.example', MAIL_FROM: 'SkillForge <skillforge@your-company.example>', SMTP_PORT: '465', SMTP_SECURE: 'true' });
+    expect(on).toMatchObject({ emailEnabled: true, SMTP_PORT: 465, SMTP_SECURE: true });
+    expect(() => loadConfig({ ...base, SMTP_HOST: 'smtp-relay.example', MAIL_FROM: 'a@b.example', SMTP_PASSWORD: 'p' })).toThrow(/SMTP_USER is empty/);
+  });
 });

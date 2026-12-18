@@ -29,6 +29,14 @@ x-api-env: &api-env
   STORAGE_QUOTA_GB: ${STORAGE_QUOTA_GB:-}
   STORAGE_PURGE_AFTER_DAYS: ${STORAGE_PURGE_AFTER_DAYS:-}
   UPLOAD_MAX_CONCURRENT_PER_USER: ${UPLOAD_MAX_CONCURRENT_PER_USER:-}
+  # Email notifications (runbook section 17). Empty SMTP_HOST = email off.
+  SMTP_HOST: ${SMTP_HOST:-}
+  SMTP_PORT: ${SMTP_PORT:-}
+  SMTP_SECURE: ${SMTP_SECURE:-}
+  SMTP_USER: ${SMTP_USER:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  MAIL_FROM: ${MAIL_FROM:-}
+  MAIL_MAX_PER_MINUTE: ${MAIL_MAX_PER_MINUTE:-}
 
 # Uploaded files live in a folder on the server (ADR-011), not in a Docker volume, so the same
 # folder works with and without Docker and the nightly backup copies it the same way.

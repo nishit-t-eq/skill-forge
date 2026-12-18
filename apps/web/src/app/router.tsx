@@ -8,6 +8,7 @@ import { AuthCallbackPage } from '@/features/auth/AuthCallbackPage';
 import { HomeRedirect, NoAccess, RequireAuth, RequirePermission, SessionBootstrap } from '@/features/auth/guards';
 import { LoginPage } from '@/features/auth/LoginPage';
 import { HolidaysPage } from '@/features/holidays/HolidaysPage';
+import { IntegrationsPage } from '@/features/integrations/IntegrationsPage';
 import { MyLearningRoutes } from '@/features/my-learning/MyLearningRoutes';
 import { ReportsPage } from '@/features/reports/ReportsPage';
 import { UsersPage } from '@/features/users/UsersPage';
@@ -25,6 +26,7 @@ const BUILT: Record<string, JSX.Element> = {
   certificates: <CertificatesPage />,
   content: <ContentStudioPage />,
   reports: <ReportsPage />,
+  integrations: <IntegrationsPage />,
 };
 
 function guarded(permission: Permission, element: JSX.Element): JSX.Element {
