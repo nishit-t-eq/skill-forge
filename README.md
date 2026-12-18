@@ -178,8 +178,9 @@ Google directory sync is built, and works on its own.
 - **What it never does**: delete or offboard anyone, change roles, passwords or Google accounts. New people get the
   Employee role and can sign in with Google using their work email; for password sign-in, set a temporary password
   on their row.
-- The audit log gets one `user.import` entry with the file name and counts, plus the usual `work_pattern.set` entry
-  for each person whose hours changed. Details: [runbook section 16](docs/operations-runbook.md#16-people-import-from-a-csv-file).
+- The audit log gets one `user.import` summary entry (file name and counts), a `user.create` entry for each new
+  person and a `user.update` entry (old and new value of each changed field) for each changed person, all linked by
+  the same import ID, plus the usual `work_pattern.set` entry for each person whose hours changed. Details: [runbook section 16](docs/operations-runbook.md#16-people-import-from-a-csv-file).
 
 ## Tests
 ```bash

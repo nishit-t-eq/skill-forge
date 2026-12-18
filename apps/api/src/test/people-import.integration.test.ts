@@ -130,8 +130,48 @@ describe('people import from a CSV file', () => {
     const audits = await db.selectFrom('audit_logs').select(['action', 'details', 'actor_id']).where('tenant_id', '=', tenantId).where('action', '=', 'user.import').execute();
     expect(audits).toHaveLength(1);
     expect(audits[0]!.actor_id).toBe(users.admin);
-    expect(audits[0]!.details).toEqual({ fileName: 'people.csv', rows: 4, created: 2, updated: 1, unchanged: 1, departmentsCreated: 1, stacksCreated: 1 });
-    expect(JSON.stringify(audits[0]!.details)).not.toContain('@');
+    const summary = audits[0]!.details as Record<string, unknown>;
+    const importId = summary.importId as string;
+    expect(summary).toEqual({ importId, fileName: 'people.csv', rows: 4, created: 2, updated: 1, unchanged: 1, departmentsCreated: 1, stacksCreated: 1 });
+    expect(JSON.stringify(summary)).not.toContain('@');
+
+    // One entry per person, linked to the summary by importId; nothing for the unchanged row.
+    const perPerson = await db
+      .selectFrom('audit_logs')
+      .select(['action', 'resource_type', 'resource_id', 'details', 'actor_id'])
+      .where('tenant_id', '=', tenantId)
+      .where('action', 'in', ['user.create', 'user.update'])
+      .execute();
+    expect(perPerson).toHaveLength(3);
+    expect(perPerson.every((a) => (a.details as { importId: string }).importId === importId && a.actor_id === users.admin && a.resource_type === 'user')).toBe(true);
+    const leoId = (await db.selectFrom('users').select('id').where('email', '=', 'leo.park@skillforge.test').executeTakeFirstOrThrow()).id;
+    expect(perPerson.find((a) => a.resource_id === zara.id)).toMatchObject({
+      action: 'user.create',
+      details: {
+        fields: {
+          email: 'zara.ahmed@skillforge.test',
+          fullName: 'ZARA AHMED',
+          employeeCode: 'E301',
+          jobTitle: 'QA Engineer',
+          techStack: 'Quality',
+          department: 'Quality Assurance',
+          manager: 'leo.park@skillforge.test',
+          weeklyHours: 30,
+        },
+      },
+    });
+    expect(perPerson.find((a) => a.resource_id === leoId)).toMatchObject({ action: 'user.create', details: { fields: { weeklyHours: 40, manager: 'manager.eng@skillforge.test' } } });
+    expect(perPerson.find((a) => a.resource_id === users.ravi)).toMatchObject({
+      action: 'user.update',
+      details: {
+        changes: {
+          jobTitle: { from: 'Software Engineer', to: 'Senior Software Engineer' },
+          manager: { from: 'manager.eng@skillforge.test', to: 'leo.park@skillforge.test' },
+          workHours: { from: [8, 8, 8, 8, 8], to: [4, 4, 4, 4, 4] },
+        },
+      },
+    });
+    expect(Object.keys((perPerson.find((a) => a.resource_id === users.ravi)!.details as { changes: object }).changes).sort()).toEqual(['jobTitle', 'manager', 'workHours']);
     const patternAudits = await db.selectFrom('audit_logs').select('resource_id').where('action', '=', 'work_pattern.set').execute();
     expect(patternAudits.map((a) => a.resource_id)).toEqual(expect.arrayContaining([zara.id, users.ravi]));
 

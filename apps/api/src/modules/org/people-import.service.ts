@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import {
   countPeopleImport,
+  DEFAULT_WORK_WEEK,
   planPeopleImport,
   PeopleImportFileError,
   readPeopleImportFile,
@@ -80,6 +81,9 @@ export class PeopleImportService {
         throw AppError.unprocessable('IMPORT_HAS_ERRORS', `The file has ${counts.error} row(s) with errors. Fix them and upload the file again.`);
       }
 
+      // Links each person's audit entry to the summary entry of this import.
+      const importId = newId();
+
       // 1. Departments the importer allowed us to create.
       const deptIds = new Map(context.departments.map((d) => [d.name.toLowerCase(), d.id]));
       for (const name of plan.newDepartments) {
@@ -150,6 +154,45 @@ export class PeopleImportService {
         if (w.week) await this.patterns.setInTransaction(ctx, actor, w.userId!, { hours: w.week, effectiveFrom: today });
       }
 
+      // 6. One audit entry per person, in this transaction (every change is audited).
+      for (const w of created) {
+        await ctx.audit({
+          action: 'user.create',
+          resourceType: 'user',
+          resourceId: w.userId,
+          details: {
+            importId,
+            source: 'csv_import',
+            fields: {
+              email: w.email,
+              fullName: w.fullName ?? null,
+              employeeCode: w.employeeCode ?? null,
+              jobTitle: w.jobTitle ?? null,
+              techStack: w.techStack ?? null,
+              department: w.department ?? null,
+              manager: w.managerEmail ?? null,
+              weeklyHours: w.week ? total(w.week) : total([...DEFAULT_WORK_WEEK]),
+            },
+          },
+        });
+      }
+      const before = new Map(context.users.map((u) => [u.id, u]));
+      for (const w of updated) {
+        const old = before.get(w.userId!)!;
+        const changes: Record<string, { from: unknown; to: unknown }> = {};
+        const track = (field: string, from: unknown, to: unknown) => {
+          if (to !== undefined) changes[field] = { from, to };
+        };
+        track('fullName', old.fullName, w.fullName);
+        track('employeeCode', old.employeeCode, w.employeeCode);
+        track('jobTitle', old.jobTitle, w.jobTitle);
+        track('techStack', old.techStack, w.techStack);
+        track('department', old.department, w.department);
+        track('manager', old.managerEmail, w.managerEmail);
+        track('workHours', old.week, w.week);
+        await ctx.audit({ action: 'user.update', resourceType: 'user', resourceId: w.userId!, details: { importId, source: 'csv_import', changes } });
+      }
+
       const result: PeopleImportApplyResult = {
         fileName: upload.fileName,
         created: created.length,
@@ -160,8 +203,10 @@ export class PeopleImportService {
       };
       await ctx.audit({
         action: 'user.import',
-        resourceType: 'user',
+        resourceType: 'user_import',
+        resourceId: importId,
         details: {
+          importId,
           fileName: upload.fileName,
           rows: counts.total,
           created: result.created,
@@ -224,7 +269,7 @@ export class PeopleImportService {
           department: u.department,
           managerEmail: u.manager_email,
           status: u.status,
-          week: weeks.get(u.id) ?? [8, 8, 8, 8, 8],
+          week: weeks.get(u.id) ?? [...DEFAULT_WORK_WEEK],
           deleted: u.deleted_at !== null,
         }),
       ),

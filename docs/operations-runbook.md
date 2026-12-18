@@ -427,12 +427,15 @@ for the Google directory sync (spec 9.2), which is not built yet.
 **Audit**
 | What | Audit action | Details |
 |---|---|---|
-| An import applied | `user.import` (record type `user`) | file name, rows, created, updated, unchanged, departments created, stacks created. Never names or emails. |
+| An import applied | `user.import` (record type `user_import`, record ID = import ID) | import ID, file name, rows, created, updated, unchanged, departments created, stacks created. No names or emails. |
+| A person added by the import | `user.create` (record = the new user) | import ID, `source: csv_import`, the fields set: email, full name, employee code, job title, tech stack, department, manager email, weekly hours |
+| A person changed by the import | `user.update` (record = the user) | import ID, `source: csv_import`, `changes: { field: { from, to } }` for each changed field (working hours as Monday to Friday lists) |
 | A person's hours changed by the import | `work_pattern.set` (one per person) | as when set by hand: date, hours, previous hours |
 
-A preview writes nothing to the audit log. Field changes of each person are not listed one by one; keep the
-imported file if you need to know exactly what changed. To see imports:
+All entries of one import are written in the apply transaction and share its import ID. A preview writes nothing to
+the audit log. People with no change get no entry. To see imports, then everything one import did:
 `SELECT created_at, actor_email, details FROM audit_logs WHERE action = 'user.import' ORDER BY id DESC LIMIT 20;`
+`SELECT action, resource_id, details FROM audit_logs WHERE JSON_UNQUOTE(JSON_EXTRACT(details, '$.importId')) = '<import ID>';`
 
 **Locking**: while an apply runs, the company's user rows are locked (`SELECT … FOR UPDATE`), so sign-ins that
 update `last_login_at` and other edits to people wait. With 2,000 rows this takes a few seconds at most. Avoid
