@@ -122,10 +122,11 @@ describe('retention console (ADR-022)', () => {
     expect((await preview('email_notifications')).rows).toBe(2);
     expect(await preview('flashcard_sessions')).toMatchObject({ rows: 2, people: 1, courses: 1 });
     expect((await preview('guided_checkpoint_tries')).rows).toBe(0);
+    expect((await preview('webhook_deliveries')).rows).toBe(0);
 
     for (const id of [a, b, running, late]) expect(await eventsOf(id)).toBeGreaterThan(0);
     const logged = await audits('retention.preview');
-    expect(logged).toHaveLength(6);
+    expect(logged).toHaveLength(7);
     expect(logged.at(-1)).toMatchObject({ actor_id: users.admin, resource_id: 'attempt_events' });
     expect(logged.at(-1)!.details).toMatchObject({ rows: 5, window: '5y' });
 

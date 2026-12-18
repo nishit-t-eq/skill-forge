@@ -34,25 +34,6 @@ export type CreateAssignmentInput = z.infer<typeof createAssignmentSchema>;
 export const previewAssignmentSchema = createAssignmentSchema;
 export type PreviewAssignmentInput = CreateAssignmentInput;
 
-export const resourceSyncSchema = z.object({
-  records: z
-    .array(
-      z.object({
-        employee_email: z.string().email(),
-        week_start: isoDate,
-        model: z.enum(['DEDICATED', 'FLOATING', 'BENCH', 'UNASSIGNED']),
-        deployed_hours: z.number().min(0).max(80).optional(),
-        bench_hours: z.number().min(0).max(80).optional(),
-        daily_allocations: z
-          .array(z.object({ date: isoDate, project: z.string().min(1).max(150), hours: z.number().positive().max(24) }))
-          .max(100),
-      }),
-    )
-    .min(1)
-    .max(500),
-});
-export type ResourceSyncInput = z.infer<typeof resourceSyncSchema>;
-
 /** A real calendar date (rejects values such as 2026-02-30). */
 export const calendarDate = isoDate.refine((v) => {
   const d = new Date(`${v}T00:00:00Z`);

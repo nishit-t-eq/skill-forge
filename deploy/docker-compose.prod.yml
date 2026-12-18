@@ -37,6 +37,7 @@ x-api-env: &api-env
   SMTP_PASSWORD: ${SMTP_PASSWORD:-}
   MAIL_FROM: ${MAIL_FROM:-}
   MAIL_MAX_PER_MINUTE: ${MAIL_MAX_PER_MINUTE:-}
+  WEBHOOK_ALLOW_PRIVATE_HOSTS: ${WEBHOOK_ALLOW_PRIVATE_HOSTS:-}
 
 # Uploaded files live in a folder on the server (ADR-011), not in a Docker volume, so the same
 # folder works with and without Docker and the nightly backup copies it the same way.

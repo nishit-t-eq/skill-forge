@@ -11,6 +11,7 @@ import { DeliveryModule } from './modules/delivery/delivery.module';
 import { HealthController } from './modules/health/health.controller';
 import { AuthGuard, PolicyGuard, RateLimitGuard } from './modules/iam/guards';
 import { IamModule } from './modules/iam/iam.module';
+import { IntegrationsModule } from './modules/integrations/integrations.module';
 import { LearningModule } from './modules/learning/learning.module';
 import { MatrixModule } from './modules/matrix/matrix.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
@@ -25,7 +26,7 @@ export class AppModule {
   static forConfig(config: AppConfig): DynamicModule {
     return {
       module: AppModule,
-      imports: [CoreModule.forConfig(config), IamModule, CalendarModule, MatrixModule, DeliveryModule, ContentModule, LearningModule, CertificatesModule, ReportsModule, NotificationsModule, RetentionModule],
+      imports: [CoreModule.forConfig(config), IamModule, CalendarModule, MatrixModule, DeliveryModule, ContentModule, LearningModule, CertificatesModule, ReportsModule, NotificationsModule, RetentionModule, IntegrationsModule],
       controllers: [HealthController, OrgController, PeopleImportController, AuditController],
       providers: [
         PeopleImportService,

@@ -6,14 +6,19 @@ import { AUTHENTICATED_KEY, FILE_COOKIE_KEY, FILE_SESSION_COOKIE, PERMISSION_KEY
 import { AppError } from '../../common/errors';
 import { REDIS } from '../../common/redis';
 import { CONFIG, type AppConfig } from '../../config/config';
+import { API_KEY_ROUTE_KEY, ApiKeyAuthenticator, isApiKeyToken, type ApiKeyRouteRule } from './api-key-auth';
 import { TokenService } from './token.service';
 
-/** Verifies the Bearer access token on every non-public route. */
+/**
+ * Verifies the Bearer access token on every non-public route. An API key (`sfk_…`, ADR-023) is accepted
+ * only on routes marked @ApiKeyRoute; every other route refuses it.
+ */
 @Injectable()
 export class AuthGuard implements CanActivate {
   constructor(
     private readonly reflector: Reflector,
     private readonly tokens: TokenService,
+    private readonly apiKeys: ApiKeyAuthenticator,
   ) {}
 
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
@@ -23,6 +28,12 @@ export class AuthGuard implements CanActivate {
     const header = req.get('authorization') ?? '';
     const match = /^Bearer (.+)$/i.exec(header);
     if (match?.[1]) {
+      if (isApiKeyToken(match[1])) {
+        const keyRoute = this.reflector.getAllAndOverride<ApiKeyRouteRule | undefined>(API_KEY_ROUTE_KEY, [ctx.getHandler(), ctx.getClass()]);
+        if (!keyRoute) throw AppError.forbidden('API keys can only be used on the integration routes.');
+        req.apiKey = await this.apiKeys.authenticate(match[1], ctx.switchToHttp().getResponse<Response>());
+        return true;
+      }
       req.actor = await this.tokens.verify(match[1]);
       return true;
     }
@@ -45,6 +56,14 @@ export class PolicyGuard implements CanActivate {
     const targets = [ctx.getHandler(), ctx.getClass()];
     if (this.reflector.getAllAndOverride<boolean>(PUBLIC_KEY, targets)) return true;
     const req = ctx.switchToHttp().getRequest<Request>();
+    const keyRoute = this.reflector.getAllAndOverride<ApiKeyRouteRule | undefined>(API_KEY_ROUTE_KEY, targets);
+    if (req.apiKey) {
+      // Keys are limited to their scopes; AuthGuard already refused keys on other routes.
+      if (!keyRoute) throw AppError.forbidden('API keys can only be used on the integration routes.');
+      if (!req.apiKey.scopes.includes(keyRoute.scope)) throw AppError.forbidden(`This API key does not have the ${keyRoute.scope} permission.`);
+      return true;
+    }
+    if (keyRoute && !keyRoute.userPermission) throw AppError.unauthorized('This route needs an API key.', 'API_KEY_REQUIRED');
     if (!req.actor) throw AppError.unauthorized();
     const permission = this.reflector.getAllAndOverride<string>(PERMISSION_KEY, targets);
     if (permission) {
@@ -57,7 +76,7 @@ export class PolicyGuard implements CanActivate {
 }
 
 /** Per-minute limits for buckets with their own size; other buckets use AUTH_RATE_LIMIT_PER_MINUTE. */
-const BUCKET_LIMITS: Record<string, number> = { upload: 30, 'email-test': 5 };
+const BUCKET_LIMITS: Record<string, number> = { upload: 30, 'email-test': 5, 'webhook-test': 10 };
 
 /** Fixed-window per-IP rate limit for routes marked @RateLimited (spec Section 16). */
 @Injectable()

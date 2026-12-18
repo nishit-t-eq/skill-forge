@@ -65,4 +65,11 @@ describe('loadConfig', () => {
     expect(on).toMatchObject({ emailEnabled: true, SMTP_PORT: 465, SMTP_SECURE: true });
     expect(() => loadConfig({ ...base, SMTP_HOST: 'smtp-relay.example', MAIL_FROM: 'a@b.example', SMTP_PASSWORD: 'p' })).toThrow(/SMTP_USER is empty/);
   });
+  it('accepts host names, addresses and ranges in WEBHOOK_ALLOW_PRIVATE_HOSTS', () => {
+    expect(loadConfig(base).WEBHOOK_ALLOW_PRIVATE_HOSTS).toBeUndefined();
+    expect(loadConfig({ ...base, WEBHOOK_ALLOW_PRIVATE_HOSTS: 'hr.internal.example, 10.20.0.0/16,192.168.5.9,fd12::/64' }).WEBHOOK_ALLOW_PRIVATE_HOSTS).toContain('10.20.0.0/16');
+    for (const bad of ['10.0.0.0/33', 'https://hr.internal.example', 'hr internal', '10.0.0.0/8/1']) {
+      expect(() => loadConfig({ ...base, WEBHOOK_ALLOW_PRIVATE_HOSTS: bad }), bad).toThrow(/WEBHOOK_ALLOW_PRIVATE_HOSTS/);
+    }
+  });
 });

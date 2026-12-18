@@ -12,6 +12,7 @@ export const RETENTION_DATA_CLASSES = [
   'email_notifications',
   'flashcard_sessions',
   'guided_checkpoint_tries',
+  'webhook_deliveries',
 ] as const;
 export type RetentionDataClass = (typeof RETENTION_DATA_CLASSES)[number];
 
@@ -22,6 +23,7 @@ export const RETENTION_DATA_CLASS_LABELS: Record<RetentionDataClass, string> = {
   email_notifications: 'Email history',
   flashcard_sessions: 'Flashcard sessions',
   guided_checkpoint_tries: 'Guided Learning checkpoint tries',
+  webhook_deliveries: 'Webhook delivery history',
 };
 
 /** What a purge removes and what it keeps, in plain words. */
@@ -33,6 +35,7 @@ export const RETENTION_DATA_CLASS_HELP: Record<RetentionDataClass, string> = {
   email_notifications: 'The list of emails sent, failed or skipped. Emails still waiting are kept.',
   flashcard_sessions: 'One row for each flashcard session started. Cards learned and progress stay.',
   guided_checkpoint_tries: 'Each checkpoint try with the answers chosen. Step progress and best scores stay.',
+  webhook_deliveries: 'Messages sent to other company systems (webhooks) that were delivered or failed. Messages still being tried are kept.',
 };
 
 export const RETENTION_AGE_WINDOWS = ['5y', '3y', '1y', '6m', '3m'] as const;

@@ -8,6 +8,7 @@ import { CertificateIssuer } from './modules/certificates/certificate-issuer';
 import { autoSubmitter } from './modules/learning/attempt.service';
 import { EmailNotifier } from './modules/notifications/email-notifier';
 import { shortMailError } from './modules/notifications/mail-transport';
+import { WebhookDispatcher } from './modules/integrations/webhook-dispatcher';
 import { failStalePurges, runNextPurge } from './modules/retention/purge-runner';
 import { relayBatch, type EventHandler } from './worker/outbox-relay';
 
@@ -18,13 +19,15 @@ const PURGE_EVERY_MS = 6 * 60 * 60 * 1000;
 const MAIL_SEND_EVERY_MS = 15 * 1000;
 const DUE_DATE_CHECK_EVERY_MS = 60 * 60 * 1000;
 const RETENTION_CHECK_EVERY_MS = 30 * 1000;
+const WEBHOOK_SEND_EVERY_MS = 5 * 1000;
 
 /**
  * Background worker process: outbox relay, the hourly sweep of abandoned upload files (ADR-011),
  * every six hours the purge of files deleted more than STORAGE_PURGE_AFTER_DAYS ago (ADR-011 addendum)
  * every minute, submitting test attempts whose time is up (ADR-013) and email notifications (ADR-021):
  * events become queued emails, the due-date check runs hourly and queued emails go out every 15 seconds;
- * every 30 seconds, a retention purge a Super Admin confirmed is run (ADR-022), one at a time.
+ * every 30 seconds, a retention purge a Super Admin confirmed is run (ADR-022), one at a time; webhooks
+ * (ADR-023): events become deliveries and due deliveries are sent every 5 seconds.
  */
 async function main() {
   const config = loadConfig();
@@ -40,9 +43,11 @@ async function main() {
       : { email: 'off' },
     email.enabled ? 'email notifications on' : 'email notifications off (SMTP_HOST is empty); emails are recorded as skipped',
   );
+  const webhooks = WebhookDispatcher.fromConfig(db, config);
   const handlers: EventHandler[] = [
     async (e) => log.info({ eventId: e.id, type: e.event_type, aggregate: e.aggregate_id }, 'domain event'),
     email.handleEvent,
+    webhooks.handleEvent,
   ];
   let stopping = false;
   const stop = () => {
@@ -132,6 +137,21 @@ async function main() {
   };
   const retentionTimer = setInterval(() => void runPurges(), RETENTION_CHECK_EVERY_MS);
   retentionTimer.unref();
+  let delivering = false;
+  const sendWebhooks = async () => {
+    if (delivering || stopping) return;
+    delivering = true;
+    try {
+      const n = await webhooks.sendDue();
+      if (n > 0) log.info({ tried: n }, 'tried to send webhooks');
+    } catch (err) {
+      log.error({ err }, 'sending webhooks failed');
+    } finally {
+      delivering = false;
+    }
+  };
+  const webhookTimer = setInterval(() => void sendWebhooks(), WEBHOOK_SEND_EVERY_MS);
+  webhookTimer.unref();
   log.info('worker started');
   while (!stopping) {
     try {
@@ -148,7 +168,8 @@ async function main() {
   clearInterval(dueTimer);
   clearInterval(mailTimer);
   clearInterval(retentionTimer);
-  while (purging) await new Promise((r) => setTimeout(r, 200));
+  clearInterval(webhookTimer);
+  while (purging || delivering) await new Promise((r) => setTimeout(r, 200));
   email.transport?.close?.();
   await db.destroy();
   log.info('worker stopped');

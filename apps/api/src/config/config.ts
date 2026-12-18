@@ -1,9 +1,22 @@
+import { isIP } from 'node:net';
 import { z } from 'zod';
 
 const bool = z
   .enum(['true', 'false', '1', '0', ''])
   .optional()
   .transform((v) => v === 'true' || v === '1');
+
+const HOST_NAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/i;
+
+/** A host name, an IP address, or an IP range (address/bits). Empty entries are ignored. */
+function isAllowListEntry(entry: string): boolean {
+  if (entry === '') return true;
+  const [addr, bits, extra] = entry.split('/');
+  if (extra !== undefined || !addr) return false;
+  const family = isIP(addr);
+  if (bits !== undefined) return family !== 0 && /^\d{1,3}$/.test(bits) && Number(bits) <= (family === 4 ? 32 : 128);
+  return family !== 0 || HOST_NAME.test(addr);
+}
 
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('production'),
@@ -61,6 +74,13 @@ const schema = z.object({
   MAIL_FROM: z.string().max(200).optional(),
   // Stays well under relay limits (Google Workspace allows far more).
   MAIL_MAX_PER_MINUTE: z.coerce.number().int().min(1).max(600).default(20),
+  // Webhooks (ADR-023): company-internal receivers that may have private addresses. Comma-separated host
+  // names, IP addresses or ranges (e.g. hr.internal.example,10.20.0.0/16). Empty: public addresses only.
+  WEBHOOK_ALLOW_PRIVATE_HOSTS: z
+    .string()
+    .max(2000)
+    .refine((v) => v.split(',').every((e) => isAllowListEntry(e.trim())), 'WEBHOOK_ALLOW_PRIVATE_HOSTS must list host names, IP addresses or ranges such as 10.20.0.0/16, separated by commas')
+    .optional(),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
 });
 

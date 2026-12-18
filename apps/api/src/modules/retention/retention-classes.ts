@@ -49,7 +49,7 @@ const num = (v: unknown) => Number(v ?? 0);
 const dateOrNull = (v: unknown) => (v == null ? null : new Date(v as string | Date));
 
 interface SimpleClass {
-  table: 'audit_logs' | 'domain_events' | 'email_notifications' | 'flashcard_sessions' | 'guided_checkpoint_tries';
+  table: 'audit_logs' | 'domain_events' | 'email_notifications' | 'flashcard_sessions' | 'guided_checkpoint_tries' | 'webhook_deliveries';
   time: string;
   /** Extra condition on the table alias `t`. */
   extra?: RawBuilder<unknown>;
@@ -181,6 +181,7 @@ export const DATA_CLASSES: Record<RetentionDataClass, DataClassSpec> = {
   }),
   flashcard_sessions: simpleClass({ table: 'flashcard_sessions', time: 'started_at', people: 'enrollment' }),
   guided_checkpoint_tries: simpleClass({ table: 'guided_checkpoint_tries', time: 'submitted_at', people: 'enrollment' }),
+  webhook_deliveries: simpleClass({ table: 'webhook_deliveries', time: 'created_at', extra: sql`t.status IN ('DELIVERED', 'FAILED')`, people: null }),
 };
 
 /** Rough bytes for `rows` rows of a table, from MySQL's average row size (300 bytes when unknown). */

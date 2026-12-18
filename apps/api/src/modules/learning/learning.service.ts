@@ -479,8 +479,12 @@ export class LearningService {
       .where('status', '!=', 'PASSED')
       .executeTakeFirst();
     if (!open) {
-      await ctx.tx.updateTable('assignments').set({ status: 'COMPLETED' }).where('id', '=', e.assignmentId).where('status', '=', 'ACTIVE').execute();
+      const done = await ctx.tx.updateTable('assignments').set({ status: 'COMPLETED' }).where('id', '=', e.assignmentId).where('status', '=', 'ACTIVE').executeTakeFirst();
       await ctx.audit({ action: 'assignment.completed', resourceType: 'assignment', resourceId: e.assignmentId, details: { lastCourseId: e.course.id } });
+      // Outbox event for webhooks (ADR-023); only when the assignment actually changed to COMPLETED.
+      if (Number(done.numUpdatedRows) > 0) {
+        await ctx.emit({ aggregateType: 'assignment', aggregateId: e.assignmentId, eventType: 'assignment.completed', payload: { assignmentId: e.assignmentId, userId: e.userId } });
+      }
     }
   }
 

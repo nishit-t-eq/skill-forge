@@ -483,6 +483,64 @@ export interface PurgeJobsTable {
   created_at: CreatedAt;
 }
 
+/** API keys for other company systems (ADR-023). Only SHA-256 of the full key is stored. */
+export interface ApiKeysTable {
+  id: string;
+  tenant_id: string;
+  public_id: string;
+  name: string;
+  scopes: Json<string[]>;
+  secret_sha256: string;
+  expires_at: NullableDt;
+  last_used_at: NullableDt;
+  created_by: string;
+  created_at: CreatedAt;
+  revoked_at: NullableDt;
+  revoked_by: ColumnType<string | null, string | null | undefined, string | null>;
+}
+
+/** Outbound webhook endpoints (table from 0001, made usable by 0016; ADR-023). */
+export interface WebhookSubscriptionsTable {
+  id: string;
+  tenant_id: string;
+  name: string;
+  target_url: string;
+  /** AES-256-GCM, see webhook-secret.ts. */
+  secret_encrypted: string;
+  event_types: Json<string[]>;
+  is_active: ColumnType<number, boolean | number | undefined, boolean | number>;
+  consecutive_failures: ColumnType<number, number | undefined, number>;
+  disabled_at: NullableDt;
+  disabled_reason: ColumnType<string | null, string | null | undefined, string | null>;
+  created_by: ColumnType<string | null, string | null | undefined, string | null>;
+  created_at: CreatedAt;
+  updated_at: UpdatedAt;
+  deleted_at: NullableDt;
+}
+
+export type WebhookDeliveryStatus = 'PENDING' | 'DELIVERED' | 'FAILED' | 'RETRYING';
+
+/** One webhook send (with its retries) per event per endpoint, plus test sends (ADR-023). */
+export interface WebhookDeliveriesTable {
+  id: Generated<number>;
+  tenant_id: string;
+  subscription_id: string;
+  domain_event_id: ColumnType<number | null, number | null | undefined, number | null>;
+  event_type: string;
+  body: string;
+  is_test: ColumnType<number, boolean | number | undefined, boolean | number>;
+  status: ColumnType<WebhookDeliveryStatus, WebhookDeliveryStatus | undefined, WebhookDeliveryStatus>;
+  attempts: ColumnType<number, number | undefined, number>;
+  last_status_code: ColumnType<number | null, number | null | undefined, number | null>;
+  response_excerpt: ColumnType<string | null, string | null | undefined, string | null>;
+  last_error: ColumnType<string | null, string | null | undefined, string | null>;
+  next_retry_at: NullableDt;
+  last_attempt_at: NullableDt;
+  last_duration_ms: ColumnType<number | null, number | null | undefined, number | null>;
+  delivered_at: NullableDt;
+  created_at: CreatedAt;
+}
+
 export interface SchemaMigrationsTable {
   name: string;
   checksum: string;
@@ -522,6 +580,9 @@ export interface Database {
   work_patterns: WorkPatternsTable;
   certificates: CertificatesTable;
   purge_jobs: PurgeJobsTable;
+  api_keys: ApiKeysTable;
+  webhook_subscriptions: WebhookSubscriptionsTable;
+  webhook_deliveries: WebhookDeliveriesTable;
   schema_migrations: SchemaMigrationsTable;
 }
 

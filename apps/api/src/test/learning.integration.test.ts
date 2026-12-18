@@ -143,6 +143,9 @@ describe('My Learning: course view and viewing progress', () => {
         { action: 'assignment.completed', resource_id: e.id },
       ]),
     );
+    // The outbox event that webhooks are sent from (ADR-023).
+    const events = await db.selectFrom('domain_events').select('event_type').where('aggregate_id', '=', e.id).where('event_type', '=', 'assignment.completed').execute();
+    expect(events).toHaveLength(1);
     // A completed course stays completed; more viewing is still allowed.
     await rewind(id, policy, 10);
     expect(((await report(id, { kind: 'PDF', assetId: policy, page: 1 }, 'priya').expect(200)).body as ProgressResult).status).toBe('PASSED');

@@ -162,8 +162,12 @@ describe('assignments and resource sync', () => {
     };
     await http().post('/api/v1/integrations/resource-sync').set('authorization', `Bearer ${tokens['manager.eng']}`).send(payload).expect(403);
     const res = await http().post('/api/v1/integrations/resource-sync').set('authorization', `Bearer ${tokens.admin}`).send(payload).expect(200);
-    expect(res.body.updated).toBe(1);
-    expect(res.body.skipped.map((s: { email: string }) => s.email)).toEqual(['ghost@skillforge.test', 'omar@skillforge.test']);
+    expect(res.body.summary).toEqual({ updated: 1, unknown_employee: 1, invalid: 1 });
+    expect(res.body.results.map((r: { employee_email: string; status: string }) => [r.employee_email, r.status])).toEqual([
+      ['nina@skillforge.test', 'updated'],
+      ['ghost@skillforge.test', 'unknown_employee'],
+      ['omar@skillforge.test', 'invalid'],
+    ]);
 
     const matrix = (
       await http().get('/api/v1/matrix/weekly?weekStart=2026-12-14').set('authorization', `Bearer ${tokens.admin}`).expect(200)
@@ -215,8 +219,9 @@ describe('assignments and resource sync', () => {
         ],
       })
       .expect(200);
-    expect(res.body.updated).toBe(1);
-    expect(res.body.skipped).toEqual([{ email: 'ravi@skillforge.test', reason: 'outside your scope' }]);
+    expect(res.body.summary).toEqual({ updated: 1, unknown_employee: 1, invalid: 0 });
+    // Someone outside the caller's scope is reported like an unknown person.
+    expect(res.body.results[0]).toMatchObject({ employee_email: 'ravi@skillforge.test', status: 'unknown_employee' });
     await http().get('/api/v1/audit-logs').set('authorization', `Bearer ${token}`).expect(403);
   });
 });
