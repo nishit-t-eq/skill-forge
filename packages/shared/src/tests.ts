@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import type { LearnerFlashcardSummary } from './flashcards';
+import type { LearnerGuidedStep } from './guided';
 
 /** Question types in Content Studio Part 2. Short answer, descriptive, code and file upload come with Part 4. */
 export const QUESTION_TYPES = ['MCQ_SINGLE', 'MCQ_MULTI', 'TRUE_FALSE'] as const;
@@ -236,15 +238,22 @@ export interface LearnerEnrollment {
   contentItems: LearnerContentItem[];
   test: LearnerTestInfo | null;
   attempts: LearnerAttemptSummary[];
+  /** Flashcards courses only. */
+  flashcards: LearnerFlashcardSummary | null;
+  /** Guided Learning courses only. */
+  steps: LearnerGuidedStep[] | null;
 }
+
+/** Set when the file belongs to a Guided Learning step rather than to the course's files. */
+const stepKey = z.string().regex(/^[a-z0-9-]{8,40}$/).optional();
 
 export const progressReportSchema = z.discriminatedUnion('kind', [
   /** Video: the span of the video played since the last report, in seconds. */
-  z.object({ kind: z.literal('VIDEO'), assetId: z.string().uuid(), from: z.number().min(0), to: z.number().min(0) }),
+  z.object({ kind: z.literal('VIDEO'), assetId: z.string().uuid(), stepKey, from: z.number().min(0), to: z.number().min(0) }),
   /** PDF: the page on screen since the last report. */
-  z.object({ kind: z.literal('PDF'), assetId: z.string().uuid(), page: z.number().int().min(1) }),
+  z.object({ kind: z.literal('PDF'), assetId: z.string().uuid(), stepKey, page: z.number().int().min(1) }),
   /** Markdown, images and Word files: whether the end has been reached. */
-  z.object({ kind: z.literal('DOCUMENT'), assetId: z.string().uuid(), reachedEnd: z.boolean() }),
+  z.object({ kind: z.literal('DOCUMENT'), assetId: z.string().uuid(), stepKey, reachedEnd: z.boolean() }),
 ]);
 export type ProgressReport = z.infer<typeof progressReportSchema>;
 

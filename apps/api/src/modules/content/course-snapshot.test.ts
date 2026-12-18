@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { FrozenQuestion, FrozenTest } from '@skillforge/shared';
 import {
+  diffGuided,
   canonicalJson,
   diffSnapshots,
   diffTests,
@@ -141,5 +142,21 @@ describe('diffTests', () => {
     const b = test(undefined, { selection: { mode: 'FIXED', questionIds: ['x', 'y'] } });
     expect(diffTests(a, b)).toEqual([{ field: 'test', label: 'Questions changed' }]);
     expect(diffTests(a, a)).toEqual([]);
+  });
+});
+
+describe('diffGuided', () => {
+  const read = (key: string, title: string) => ({ key, type: 'READING' as const, title, bodyMd: 'Text', assetId: null, requiredPct: 100 });
+  it('lists steps added, removed, changed and moved', () => {
+    const prev = [read('step-0001', 'One'), read('step-0002', 'Two'), read('step-0003', 'Three')];
+    const next = [read('step-0002', 'Two'), read('step-0001', 'One, edited'), read('step-0004', 'Four')];
+    expect(diffGuided(prev, next)).toEqual([
+      { field: 'guided', label: 'Step changed', before: 'Reading or file: One', after: 'Reading or file: One, edited' },
+      { field: 'guided', label: 'Step added', after: 'Reading or file: Four' },
+      { field: 'guided', label: 'Step removed', before: 'Reading or file: Three' },
+      { field: 'guided', label: 'Steps reordered' },
+    ]);
+    expect(diffGuided(prev, prev)).toEqual([]);
+    expect(diffGuided(null, null)).toEqual([]);
   });
 });

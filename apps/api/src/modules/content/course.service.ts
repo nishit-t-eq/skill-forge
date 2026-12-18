@@ -2,6 +2,12 @@ import { Inject, Injectable } from '@nestjs/common';
 import {
   assetKindFromMime,
   AUTHORABLE_MODULE_TYPES,
+  emptyDeck,
+  FLASHCARD_IMAGE_KINDS,
+  GUIDED_FILE_KINDS,
+  type AssetKind,
+  type FlashcardDeck,
+  type GuidedConfig,
   type ContentItem,
   type CourseConfig,
   type CourseDetail,
@@ -24,7 +30,7 @@ import { newId } from '../../db/ids';
 import type { Database } from '../../db/types';
 import type { Kysely } from 'kysely';
 import { diffSnapshots, snapshotHash, type CourseSnapshot } from './course-snapshot';
-import { hasTest, loadBank, publishSnapshot, type BankQuestion } from './test-freeze';
+import { loadBank, needsBank, publishSnapshot, type BankQuestion } from './test-freeze';
 
 type AssetSummary = CourseDetail['assets'][number];
 
@@ -63,6 +69,52 @@ export const testSettingsOf = (config: Record<string, unknown>): TestConfig | nu
   };
 };
 
+const deckOf = (config: Record<string, unknown>) => (config.flashcards ?? null) as FlashcardDeck | null;
+
+/** Guided Learning steps without any frozen checkpoint questions (those hold the answer key). */
+export const guidedSettingsOf = (config: Record<string, unknown>): GuidedConfig | null => {
+  const g = config.guided as GuidedConfig | null | undefined;
+  if (!g) return null;
+  return {
+    steps: g.steps.map((step) => {
+      if (step.type !== 'CHECKPOINT') return step;
+      const { key, type, title, questionIds, passPct } = step;
+      return { key, type, title, questionIds, passPct };
+    }),
+  };
+};
+
+/** A stored config as the editor sees it: no frozen questions anywhere. */
+export const editableConfigOf = (config: Record<string, unknown>): CourseConfig => ({
+  contentItems: itemsOf(config),
+  test: testSettingsOf(config),
+  flashcards: deckOf(config),
+  guided: guidedSettingsOf(config),
+});
+
+/** Every library file a config uses: course files, card images and step files, without repeats. */
+export const assetIdsOf = (config: Record<string, unknown>): string[] => {
+  const ids = itemsOf(config).map((i) => i.assetId);
+  for (const c of deckOf(config)?.cards ?? []) if (c.imageAssetId) ids.push(c.imageAssetId);
+  for (const st of (config.guided as GuidedConfig | null | undefined)?.steps ?? [])
+    if (st.type === 'READING' && st.assetId) ids.push(st.assetId);
+  return [...new Set(ids)];
+};
+
+/**
+ * Keeps only the parts of a config that the module type uses (ADR-017). Flashcards and Guided Learning
+ * have no test; Guided Learning keeps its files in Reading steps, not in the Content tab.
+ */
+const configForType = (moduleType: string, config: CourseConfig): CourseConfig => ({
+  contentItems: moduleType === 'GUIDED_LEARNING' ? [] : config.contentItems,
+  test: moduleType === 'ASSET_QUIZ' || moduleType === 'PRACTICE_TEST' ? config.test : null,
+  flashcards: moduleType === 'FLASHCARDS' ? (config.flashcards ?? emptyDeck()) : null,
+  guided: moduleType === 'GUIDED_LEARNING' ? (config.guided ?? { steps: [] }) : null,
+});
+
+/** Course types without a test: no pass mark, attempts, time limit or proctoring. */
+const hasNoTest = (moduleType: string) => moduleType === 'FLASHCARDS' || moduleType === 'GUIDED_LEARNING';
+
 const isoOrNull = (d: Date | string | null) => (d ? new Date(d).toISOString() : null);
 
 /** Courses, their single draft and their published versions (spec 4.5, ADR-012). */
@@ -98,7 +150,7 @@ export class CourseService {
       .where('c.deleted_at', 'is', null)
       .orderBy('c.title')
       .execute();
-    const bank = rows.some((r) => hasTest(r.config)) ? await loadBank(this.db, actor.tenantId) : [];
+    const bank = rows.some((r) => needsBank(r.config)) ? await loadBank(this.db, actor.tenantId) : [];
     return rows.map((r) => ({
       id: r.id,
       title: r.title,
@@ -145,10 +197,7 @@ export class CourseService {
     const snapshot = toSnapshot(course);
     const draft: CourseDraft = {
       moduleType: snapshot.moduleType,
-      config: {
-        contentItems: itemsOf(snapshot.config),
-        test: testSettingsOf(snapshot.config),
-      } satisfies CourseConfig,
+      config: editableConfigOf(snapshot.config),
       estimatedHours: snapshot.estimatedHours,
       passingScore: snapshot.passingScore,
       maxAttempts: snapshot.maxAttempts,
@@ -161,12 +210,9 @@ export class CourseService {
       ? await this.versionRow(course.id, { id: course.current_version_id })
       : null;
     const [assets, active, bank] = await Promise.all([
-      this.assetSummaries(
-        actor.tenantId,
-        itemsOf(snapshot.config).map((i) => i.assetId),
-      ),
+      this.assetSummaries(actor.tenantId, assetIdsOf(snapshot.config)),
       this.activeAssignmentCount(course.id),
-      hasTest(snapshot.config)
+      needsBank(snapshot.config)
         ? loadBank(this.db, actor.tenantId)
         : Promise.resolve([] as BankQuestion[]),
     ]);
@@ -204,11 +250,18 @@ export class CourseService {
           course_id: id,
           tenant_id: actor.tenantId,
           module_type: input.moduleType,
-          config: JSON.stringify({ contentItems: [] }),
+          config: JSON.stringify(
+            input.moduleType === 'FLASHCARDS'
+              ? { contentItems: [], flashcards: emptyDeck() }
+              : input.moduleType === 'GUIDED_LEARNING'
+                ? { contentItems: [], guided: { steps: [] } }
+                : { contentItems: [] },
+          ),
           estimated_hours: null,
           passing_score: null,
-          // Practice Tests default to unlimited attempts; quizzes to three (spec 5.4).
-          max_attempts: input.moduleType === 'PRACTICE_TEST' ? null : 3,
+          // Quizzes default to three attempts (spec 5.4); Practice Tests are unlimited; Flashcards and
+          // Guided Learning have no test.
+          max_attempts: input.moduleType === 'ASSET_QUIZ' ? 3 : null,
           time_limit_minutes: null,
           is_proctored: false,
           updated_by: actor.userId,
@@ -276,8 +329,28 @@ export class CourseService {
         'DUPLICATE_FILE',
         'Each file can be added to a course only once.',
       );
-    const known = await this.assetSummaries(actor.tenantId, ids);
-    const missing = ids.filter((a) => !known.some((k) => k.id === a));
+    const draftType = await this.db
+      .selectFrom('course_drafts as d')
+      .innerJoin('courses as c', 'c.id', 'd.course_id')
+      .select('d.module_type')
+      .where('d.course_id', '=', id)
+      .where('c.tenant_id', '=', actor.tenantId)
+      .where('c.deleted_at', 'is', null)
+      .executeTakeFirst();
+    if (!draftType) throw AppError.notFound('Course');
+    const config = configForType(draftType.module_type, input.config);
+    const noTest = hasNoTest(draftType.module_type);
+    const settings = {
+      estimatedHours: input.estimatedHours,
+      passingScore: noTest ? null : input.passingScore,
+      maxAttempts: noTest ? null : input.maxAttempts,
+      timeLimitMinutes: noTest ? null : input.timeLimitMinutes,
+      isProctored: noTest ? false : input.isProctored,
+    };
+
+    const allIds = assetIdsOf(config);
+    const known = await this.assetSummaries(actor.tenantId, allIds);
+    const missing = allIds.filter((a) => !known.some((k) => k.id === a));
     if (missing.length > 0) {
       throw AppError.unprocessable(
         'UNKNOWN_FILE',
@@ -285,17 +358,37 @@ export class CourseService {
         { assetIds: missing },
       );
     }
-    const selection = input.config.test?.selection;
-    if (selection?.mode === 'FIXED' && selection.questionIds.length > 0) {
+    const kindOf = new Map(known.map((k) => [k.id, k.kind]));
+    const wrongKind = (assetId: string, allowed: readonly AssetKind[]) =>
+      !allowed.includes(kindOf.get(assetId) as AssetKind);
+    if (config.flashcards?.cards.some((c) => c.imageAssetId && wrongKind(c.imageAssetId, FLASHCARD_IMAGE_KINDS)))
+      throw AppError.unprocessable('WRONG_FILE_KIND', 'Card pictures must be PNG, JPEG or WEBP images.');
+    if (
+      config.guided?.steps.some(
+        (st) => st.type === 'READING' && st.assetId && wrongKind(st.assetId, GUIDED_FILE_KINDS),
+      )
+    )
+      throw AppError.unprocessable(
+        'WRONG_FILE_KIND',
+        'Reading steps can use a video, PDF, Word or Markdown file.',
+      );
+
+    const selection = config.test?.selection;
+    const questionIds = [
+      ...(selection?.mode === 'FIXED' ? selection.questionIds : []),
+      ...(config.guided?.steps.flatMap((st) => (st.type === 'CHECKPOINT' ? st.questionIds : [])) ?? []),
+    ];
+    if (questionIds.length > 0) {
       // Deleted questions are allowed here, so a draft that already uses one can still be saved;
       // publishing is what refuses them.
+      const wanted = [...new Set(questionIds)];
       const found = await this.db
         .selectFrom('question_bank_items')
         .select('id')
         .where('tenant_id', '=', actor.tenantId)
-        .where('id', 'in', selection.questionIds)
+        .where('id', 'in', wanted)
         .execute();
-      const unknown = selection.questionIds.filter((q) => !found.some((f) => f.id === q));
+      const unknown = wanted.filter((q) => !found.some((f) => f.id === q));
       if (unknown.length > 0) {
         throw AppError.unprocessable(
           'UNKNOWN_QUESTION',
@@ -308,31 +401,28 @@ export class CourseService {
       const prev = await this.lockDraft(ctx.tx, actor.tenantId, id);
       const next: DraftRow = {
         module_type: prev.module_type,
-        config: input.config,
-        estimated_hours: input.estimatedHours,
-        passing_score: input.passingScore,
-        max_attempts: input.maxAttempts,
-        time_limit_minutes: input.timeLimitMinutes,
-        is_proctored: input.isProctored ? 1 : 0,
+        config,
+        estimated_hours: settings.estimatedHours,
+        passing_score: settings.passingScore,
+        max_attempts: settings.maxAttempts,
+        time_limit_minutes: settings.timeLimitMinutes,
+        is_proctored: settings.isProctored ? 1 : 0,
       };
       await ctx.tx
         .updateTable('course_drafts')
         .set({
-          config: JSON.stringify(input.config),
-          estimated_hours: input.estimatedHours,
-          passing_score: input.passingScore,
-          max_attempts: input.maxAttempts,
-          time_limit_minutes: input.timeLimitMinutes,
-          is_proctored: input.isProctored,
+          config: JSON.stringify(config),
+          estimated_hours: settings.estimatedHours,
+          passing_score: settings.passingScore,
+          max_attempts: settings.maxAttempts,
+          time_limit_minutes: settings.timeLimitMinutes,
+          is_proctored: settings.isProctored,
           updated_by: actor.userId,
         })
         .where('course_id', '=', id)
         .execute();
       const names = new Map(known.map((k) => [k.id, k.name]));
-      const prevNames = await this.assetSummaries(
-        actor.tenantId,
-        itemsOf(prev.config).map((i) => i.assetId),
-      );
+      const prevNames = await this.assetSummaries(actor.tenantId, assetIdsOf(prev.config));
       for (const p of prevNames) names.set(p.id, p.name);
       await ctx.audit({
         action: 'course.draft_save',
@@ -367,7 +457,7 @@ export class CourseService {
         .updateTable('course_drafts')
         .set({
           module_type: v.module_type,
-          config: JSON.stringify({ ...v.config, test: testSettingsOf(v.config) }),
+          config: JSON.stringify(editableConfigOf(v.config)),
           estimated_hours: v.estimated_hours,
           passing_score: v.passing_score,
           max_attempts: v.max_attempts,
@@ -406,6 +496,9 @@ export class CourseService {
     if (draft.moduleType === 'ASSET_QUIZ' && test && draft.passingScore == null) {
       problems.push({ field: 'passingScore', message: 'Enter the pass mark (0 to 100).' });
     }
+    if (draft.moduleType === 'FLASHCARDS') problems.push(...flashcardProblems(deckOf(draft.config)));
+    if (draft.moduleType === 'GUIDED_LEARNING')
+      problems.push(...guidedProblems(draft.config.guided as GuidedConfig | null | undefined));
     problems.push(...testProblems);
     if (draft.estimatedHours == null)
       problems.push({
@@ -416,15 +509,13 @@ export class CourseService {
     if (draft.moduleType === 'ASSET_QUIZ' && items.length === 0) {
       problems.push({ field: 'content', message: 'Add at least one file to the course.' });
     }
-    const known = await this.assetSummaries(
-      actor.tenantId,
-      items.map((i) => i.assetId),
-    );
-    const missing = items.length - known.length;
+    const allIds = assetIdsOf(draft.config);
+    const known = await this.assetSummaries(actor.tenantId, allIds);
+    const missing = allIds.length - known.length;
     if (missing > 0) {
       problems.push({
         field: 'content',
-        message: `${missing} file${missing === 1 ? ' was' : 's were'} deleted from the library. Remove ${missing === 1 ? 'it' : 'them'} from the course.`,
+        message: `${missing} file${missing === 1 ? ' was' : 's were'} deleted from the library. Remove ${missing === 1 ? 'it' : 'them'} from the course${draft.moduleType === 'FLASHCARDS' ? ' or its cards' : draft.moduleType === 'GUIDED_LEARNING' ? "'s steps" : ''}.`,
       });
     }
     if (draft.isProctored) {
@@ -441,7 +532,7 @@ export class CourseService {
     if (!actor.permissions.includes('content:manage')) throw AppError.forbidden();
     await this.uow.run(toUowActor(actor), meta, async (ctx) => {
       const draftRow = await this.lockDraft(ctx.tx, actor.tenantId, id);
-      const bank = hasTest(draftRow.config) ? await loadBank(ctx.tx, actor.tenantId) : [];
+      const bank = needsBank(draftRow.config) ? await loadBank(ctx.tx, actor.tenantId) : [];
       const frozen = publishSnapshot(toSnapshot(draftRow), bank);
       const draft = frozen.snapshot;
       const problems = await this.publishProblems(actor, draft, frozen.problems);
@@ -469,13 +560,12 @@ export class CourseService {
           'There are no changes since the last published version.',
         );
 
-      const items = itemsOf(draft.config);
-      const prevItems = prev ? itemsOf(prev.config) : [];
+      const versionAssets = assetIdsOf(draft.config);
       const names = new Map(
         (
           await this.assetSummaries(
             actor.tenantId,
-            [...items, ...prevItems].map((i) => i.assetId),
+            [...new Set([...versionAssets, ...(prev ? assetIdsOf(prev.config) : [])])],
             true,
           )
         ).map((a) => [a.id, a.name]),
@@ -513,10 +603,11 @@ export class CourseService {
           created_by: actor.userId,
         })
         .execute();
-      if (items.length > 0) {
+      if (versionAssets.length > 0) {
+        // Course files, card pictures and step files, so the file access check lets learners open them.
         await ctx.tx
           .insertInto('course_version_assets')
-          .values(items.map((i) => ({ course_version_id: versionId, asset_id: i.assetId })))
+          .values(versionAssets.map((assetId) => ({ course_version_id: versionId, asset_id: assetId })))
           .execute();
       }
       await ctx.tx
@@ -551,19 +642,14 @@ export class CourseService {
     const row = await this.versionRow(id, { number: versionNumber });
     if (!row) throw AppError.notFound('Version');
     const snapshot = toSnapshot(row);
-    const items = itemsOf(snapshot.config);
     return {
       ...this.toVersionItem(row),
       passingScore: snapshot.passingScore,
       maxAttempts: snapshot.maxAttempts,
       timeLimitMinutes: snapshot.timeLimitMinutes,
       isProctored: snapshot.isProctored,
-      config: { contentItems: items, test: testSettingsOf(snapshot.config) },
-      assets: await this.assetSummaries(
-        actor.tenantId,
-        items.map((i) => i.assetId),
-        true,
-      ),
+      config: editableConfigOf(snapshot.config),
+      assets: await this.assetSummaries(actor.tenantId, assetIdsOf(snapshot.config), true),
     };
   }
 
@@ -720,4 +806,34 @@ export class CourseService {
       .executeTakeFirst();
     return Number(row?.n ?? 0);
   }
+}
+
+/** Flashcards publish rules (spec 4.1). */
+function flashcardProblems(deck: FlashcardDeck | null): PublishProblem[] {
+  const cards = deck?.cards ?? [];
+  if (cards.length === 0) return [{ field: 'flashcards', message: 'Add at least one card.' }];
+  const blank = cards.flatMap((c, i) => (!c.front.trim() || !c.back.trim() ? [i + 1] : []));
+  if (blank.length === 0) return [];
+  return [
+    {
+      field: 'flashcards',
+      message: `Fill in the front and back of card${blank.length === 1 ? '' : 's'} ${blank.slice(0, 10).join(', ')}${blank.length > 10 ? ' and more' : ''}.`,
+    },
+  ];
+}
+
+/** Guided Learning publish rules (spec 5.1). Checkpoint question problems come from freezing. */
+function guidedProblems(guided: GuidedConfig | null | undefined): PublishProblem[] {
+  const steps = guided?.steps ?? [];
+  if (steps.length === 0) return [{ field: 'guided', message: 'Add at least one step.' }];
+  const out: PublishProblem[] = [];
+  steps.forEach((st, i) => {
+    const name = `Step ${i + 1}`;
+    if (!st.title.trim()) out.push({ field: 'guided', message: `${name}: enter a title.` });
+    if (st.type === 'READING' && !st.bodyMd?.trim() && !st.assetId)
+      out.push({ field: 'guided', message: `${name}: write the text or choose a file.` });
+    if (st.type === 'REFLECTION' && !st.prompt.trim())
+      out.push({ field: 'guided', message: `${name}: write the reflection prompt.` });
+  });
+  return out;
 }

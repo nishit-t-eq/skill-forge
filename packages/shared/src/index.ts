@@ -7,3 +7,5 @@ export * from './effort';
 export * from './tests';
 export * from './test-engine';
 export * from './passwords';
+export * from './flashcards';
+export * from './guided';

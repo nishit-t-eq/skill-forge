@@ -1,5 +1,8 @@
 import {
+  GUIDED_STEP_LABELS,
   REVEAL_RULE_LABELS,
+  type FlashcardDeck,
+  type GuidedStep,
   type ChangeSummaryEntry,
   type ContentItem,
   type FrozenQuestion,
@@ -96,6 +99,65 @@ export function diffSnapshots(
   if (order(contentItems(prev.config)) !== order(contentItems(next.config)))
     out.push({ field: 'content', label: 'Files reordered' });
   out.push(...diffTests(testOf(prev.config), testOf(next.config)));
+  out.push(...diffFlashcards(deckOf(prev.config), deckOf(next.config)));
+  out.push(...diffGuided(stepsOf(prev.config), stepsOf(next.config)));
+  return out;
+}
+
+const deckOf = (config: Record<string, unknown>) => (config.flashcards ?? null) as FlashcardDeck | null;
+const stepsOf = (config: Record<string, unknown>) =>
+  ((config.guided as { steps?: GuidedStep[] } | null | undefined)?.steps ?? null) as GuidedStep[] | null;
+
+/** Keys present in both lists, in the order of `list`, to tell whether the shared items moved. */
+const sharedOrder = <T extends { key: string }>(list: T[], a: Map<string, T>, b: Map<string, T>) =>
+  list
+    .map((i) => i.key)
+    .filter((k) => a.has(k) && b.has(k))
+    .join(',');
+
+/** What changed in a Flashcards deck (spec 4.1): settings, cards added, removed, changed and moved. */
+export function diffFlashcards(prev: FlashcardDeck | null, next: FlashcardDeck | null): ChangeSummaryEntry[] {
+  if (!prev && !next) return [];
+  const count = (d: FlashcardDeck) => `${d.cards.length} card${d.cards.length === 1 ? '' : 's'}`;
+  if (!prev) return [{ field: 'flashcards', label: 'Cards added', after: count(next!) }];
+  if (!next) return [{ field: 'flashcards', label: 'Cards removed', before: count(prev) }];
+  const out: ChangeSummaryEntry[] = [];
+  if (prev.cardsPerSession !== next.cardsPerSession)
+    out.push({ field: 'flashcards', label: 'Cards per session', before: prev.cardsPerSession, after: next.cardsPerSession });
+  if (prev.masteryPct !== next.masteryPct)
+    out.push({ field: 'flashcards', label: 'Mastery (%)', before: prev.masteryPct, after: next.masteryPct });
+  const before = new Map(prev.cards.map((c) => [c.key, c]));
+  const after = new Map(next.cards.map((c) => [c.key, c]));
+  for (const [key, c] of after) {
+    const old = before.get(key);
+    if (!old) out.push({ field: 'flashcards', label: 'Card added', after: short(c.front) });
+    else if (canonicalJson(old) !== canonicalJson(c))
+      out.push({ field: 'flashcards', label: 'Card changed', before: short(old.front), after: short(c.front) });
+  }
+  for (const [key, c] of before)
+    if (!after.has(key)) out.push({ field: 'flashcards', label: 'Card removed', before: short(c.front) });
+  if (sharedOrder(prev.cards, before, after) !== sharedOrder(next.cards, before, after))
+    out.push({ field: 'flashcards', label: 'Cards reordered' });
+  return out;
+}
+
+/** What changed in Guided Learning steps (spec 5.1): steps added, removed, changed and moved. */
+export function diffGuided(prev: GuidedStep[] | null, next: GuidedStep[] | null): ChangeSummaryEntry[] {
+  if (!prev && !next) return [];
+  const out: ChangeSummaryEntry[] = [];
+  const before = new Map((prev ?? []).map((s) => [s.key, s]));
+  const after = new Map((next ?? []).map((s) => [s.key, s]));
+  const name = (s: GuidedStep) => `${GUIDED_STEP_LABELS[s.type]}: ${short(s.title || 'Untitled')}`;
+  for (const [key, s] of after) {
+    const old = before.get(key);
+    if (!old) out.push({ field: 'guided', label: 'Step added', after: name(s) });
+    else if (canonicalJson(old) !== canonicalJson(s))
+      out.push({ field: 'guided', label: 'Step changed', before: name(old), after: name(s) });
+  }
+  for (const [key, s] of before)
+    if (!after.has(key)) out.push({ field: 'guided', label: 'Step removed', before: name(s) });
+  if (sharedOrder(prev ?? [], before, after) !== sharedOrder(next ?? [], before, after))
+    out.push({ field: 'guided', label: 'Steps reordered' });
   return out;
 }
 

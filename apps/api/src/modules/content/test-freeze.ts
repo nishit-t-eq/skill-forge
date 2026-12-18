@@ -1,5 +1,7 @@
 import {
   QUESTION_TYPES,
+  type FrozenGuidedStep,
+  type GuidedConfig,
   type Difficulty,
   type FrozenQuestion,
   type FrozenTest,
@@ -137,18 +139,66 @@ export function freezeTest(
 }
 
 /**
- * The snapshot a draft would publish: the test settings with their frozen questions. A draft with
- * no test has no `test` key, so versions published before tests existed keep the same hash.
+ * Freezes the questions of every checkpoint step (ADR-017), in the order the author chose.
+ * Problems name the step so the author can find it.
+ */
+export function freezeGuided(
+  guided: GuidedConfig,
+  bank: BankQuestion[],
+): { guided: { steps: FrozenGuidedStep[] }; problems: PublishProblem[] } {
+  const byId = new Map(bank.map((q) => [q.id, q]));
+  const problems: PublishProblem[] = [];
+  const steps = guided.steps.map((step, i): FrozenGuidedStep => {
+    if (step.type !== 'CHECKPOINT') return step;
+    const questions = step.questionIds.flatMap((id) => {
+      const q = byId.get(id);
+      return q ? [frozen(q, null)] : [];
+    });
+    const name = `Step ${i + 1}`;
+    if (step.questionIds.length === 0)
+      problems.push({ field: 'guided', message: `${name}: add at least one question to the checkpoint.` });
+    const missing = step.questionIds.length - questions.length;
+    if (missing > 0)
+      problems.push({
+        field: 'guided',
+        message: `${name}: ${missing} question${missing === 1 ? ' was' : 's were'} deleted from the question bank. Remove or replace ${missing === 1 ? 'it' : 'them'}.`,
+      });
+    return { ...step, questions };
+  });
+  return { guided: { steps }, problems };
+}
+
+/**
+ * The snapshot a draft would publish: the test settings and checkpoints with their frozen questions.
+ * Parts that are null or missing (test, flashcards, guided) are left out, so versions published before
+ * those parts existed keep the same hash.
  */
 export function publishSnapshot(
   draft: CourseSnapshot,
   bank: BankQuestion[],
 ): { snapshot: CourseSnapshot; problems: PublishProblem[] } {
-  const { test, ...rest } = draft.config as Record<string, unknown> & { test?: TestConfig | null };
-  if (!test) return { snapshot: { ...draft, config: rest }, problems: [] };
-  const out = freezeTest(test, bank);
-  return { snapshot: { ...draft, config: { ...rest, test: out.test } }, problems: out.problems };
+  const { test, flashcards, guided, ...rest } = draft.config as Record<string, unknown> & {
+    test?: TestConfig | null;
+    flashcards?: unknown;
+    guided?: GuidedConfig | null;
+  };
+  const config: Record<string, unknown> = { ...rest };
+  const problems: PublishProblem[] = [];
+  if (test) {
+    const out = freezeTest(test, bank);
+    config.test = out.test;
+    problems.push(...out.problems);
+  }
+  if (flashcards) config.flashcards = flashcards;
+  if (guided) {
+    const out = freezeGuided(guided, bank);
+    config.guided = out.guided;
+    problems.push(...out.problems);
+  }
+  return { snapshot: { ...draft, config }, problems };
 }
 
-/** True when the draft has a test, so the bank must be loaded to freeze it. */
-export const hasTest = (config: Record<string, unknown>) => !!config.test;
+/** True when the draft uses bank questions (a test or a checkpoint), so the bank must be loaded to freeze it. */
+export const needsBank = (config: Record<string, unknown>) =>
+  !!config.test ||
+  !!(config.guided as GuidedConfig | null | undefined)?.steps?.some((s) => s.type === 'CHECKPOINT');

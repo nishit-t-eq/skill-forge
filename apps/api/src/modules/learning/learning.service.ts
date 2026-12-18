@@ -1,8 +1,17 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
   assetKindFromMime,
+  deckPercent,
+  deckSummary,
+  guidedPercent,
   progressKindFor,
+  stepStatuses,
   type ContentItem,
+  type FlashcardDeck,
+  type FlashcardState,
+  type FrozenGuidedStep,
+  type LearnerFlashcardSummary,
+  type LearnerGuidedStep,
   type FrozenTest,
   type LearnerAttemptSummary,
   type LearnerContentItem,
@@ -39,7 +48,29 @@ export interface EnrollmentRow {
     timeLimitMinutes: number | null;
     items: ContentItem[];
     test: FrozenTest | null;
+    /** Flashcards courses only. */
+    flashcards: FlashcardDeck | null;
+    /** Guided Learning courses only, with frozen checkpoint questions. */
+    steps: FrozenGuidedStep[] | null;
   };
+}
+
+/** A Guided Learning step's stored progress. */
+export interface StepRow {
+  stepKey: string;
+  status: 'IN_PROGRESS' | 'DONE';
+  completedAt: Date | null;
+  tries: number;
+  bestScore: number | null;
+  reflection: string | null;
+}
+
+/** What `settle` decided for an enrollment. */
+export interface Settled {
+  status: EnrollmentStatus;
+  progressPct: number;
+  /** True when this call passed the course. */
+  completed: boolean;
 }
 
 interface FileRow {
@@ -106,7 +137,12 @@ export class LearningService {
     if (lock) qb = qb.forUpdate('e');
     const r = await qb.executeTakeFirst();
     if (!r) throw AppError.notFound('Course');
-    const config = (r.config ?? {}) as { contentItems?: ContentItem[]; test?: FrozenTest | null };
+    const config = (r.config ?? {}) as {
+      contentItems?: ContentItem[];
+      test?: FrozenTest | null;
+      flashcards?: FlashcardDeck | null;
+      guided?: { steps?: FrozenGuidedStep[] } | null;
+    };
     return {
       id: r.id,
       tenantId: r.tenant_id,
@@ -126,6 +162,8 @@ export class LearningService {
         timeLimitMinutes: r.time_limit_minutes,
         items: Array.isArray(config.contentItems) ? config.contentItems : [],
         test: config.test && Array.isArray(config.test.questions) ? config.test : null,
+        flashcards: config.flashcards && Array.isArray(config.flashcards.cards) ? config.flashcards : null,
+        steps: config.guided && Array.isArray(config.guided.steps) ? config.guided.steps : null,
       },
     };
   }
@@ -143,6 +181,8 @@ export class LearningService {
       contentItems: items,
       test: e.version.test ? this.testInfo(e, items, attempts) : null,
       attempts,
+      flashcards: e.version.flashcards ? this.flashcardSummary(e, items, await this.cardStates(e.id, this.db)) : null,
+      steps: e.version.steps ? this.stepList(e, await this.stepRows(e.id, this.db)) : null,
     };
   }
 
@@ -150,53 +190,24 @@ export class LearningService {
   async report(actor: Actor, meta: RequestMeta, id: string, report: ProgressReport): Promise<ProgressResult> {
     return this.uow.run(toUowActor(actor), meta, async (ctx) => {
       const e = await this.enrollment(actor, id, ctx.tx, true);
+      if (report.stepKey) return this.reportStepFile(ctx, e, report, report.stepKey);
       const item = e.version.items.find((i) => i.assetId === report.assetId);
       if (!item) throw AppError.notFound('File');
-      const file = (await this.files([item.assetId], ctx.tx))[0];
-      if (!file) throw AppError.notFound('File');
-      if (progressKindFor(file.kind) !== report.kind) {
-        throw AppError.unprocessable('WRONG_PROGRESS_KIND', 'This kind of progress does not fit this file.');
-      }
+      const file = await this.fileFor(ctx.tx, item.assetId, report);
 
       const before = await this.items(e, ctx.tx);
-      const row = await ctx.tx
-        .selectFrom('asset_progress')
-        .selectAll()
-        .where('enrollment_id', '=', e.id)
-        .where('asset_id', '=', file.id)
-        .forUpdate()
-        .executeTakeFirst();
       const now = new Date();
-      const allowance = allowanceSeconds(row?.last_report_at ? new Date(row.last_report_at) : null, now);
-      const applied = applyReport((row?.units_seen ?? {}) as UnitsSeen, report, allowance, {
-        durationSeconds: file.durationSeconds,
-        pageCount: file.pageCount,
-        requiredSeconds: file.kind === 'MARKDOWN' ? markdownSeconds(file.sizeBytes) : 5,
-      });
-      // Percent never goes down: a viewer cannot undo progress by sending odd reports.
-      const percent = Math.max(Number(row?.percent ?? 0), applied.percent);
-      const values = {
-        seconds_credited: Number(row?.seconds_credited ?? 0) + Math.round(applied.credited),
-        units_seen: JSON.stringify(applied.units),
-        percent,
-        last_report_at: now,
-      };
-      if (row) {
-        await ctx.tx.updateTable('asset_progress').set(values).where('enrollment_id', '=', e.id).where('asset_id', '=', file.id).execute();
-      } else {
-        await ctx.tx
-          .insertInto('asset_progress')
-          .values({ enrollment_id: e.id, asset_id: file.id, ...values })
-          .execute();
-      }
-
+      const percent = await this.recordView(ctx.tx, e, file, report, now);
       const items = before.map((i) => (i.assetId === file.id ? { ...i, percent } : i));
       const wasDone = contentDone(before);
       const done = contentDone(items);
       const finished = e.status === 'PASSED' || e.status === 'FAILED';
       let status = e.status;
       let progressPct = e.progressPct;
-      if (!finished) {
+      if (e.version.flashcards) {
+        // The deck decides when a Flashcards course is passed; files only unlock it.
+        ({ status, progressPct } = await this.settle(ctx, e, now));
+      } else if (!finished) {
         progressPct = enrollmentPercent(items, !!e.version.test, false);
         status = 'IN_PROGRESS';
         if (!e.version.test && done) {
@@ -214,9 +225,216 @@ export class LearningService {
         item: items.find((i) => i.assetId === file.id)!,
         status,
         progressPct,
-        testUnlocked: !!e.version.test && done && !wasDone,
+        testUnlocked: (!!e.version.test || !!e.version.flashcards) && done && !wasDone,
       };
     });
+  }
+
+  /** Viewing of a Reading step's file. The step is done once the required share is reached (spec 5.1). */
+  private async reportStepFile(ctx: UowContext, e: EnrollmentRow, report: ProgressReport, stepKey: string): Promise<ProgressResult> {
+    const steps = e.version.steps ?? [];
+    const index = steps.findIndex((s) => s.key === stepKey);
+    const step = steps[index];
+    if (!step || step.type !== 'READING' || step.assetId !== report.assetId) throw AppError.notFound('File');
+    const rows = await this.stepRows(e.id, ctx.tx);
+    this.assertOpen(e, rows, index);
+    const file = await this.fileFor(ctx.tx, step.assetId, report);
+    const now = new Date();
+    const percent = await this.recordView(ctx.tx, e, file, report, now);
+    const row = rows.find((r) => r.stepKey === stepKey);
+    if (percent >= step.requiredPct && row?.status !== 'DONE') {
+      await this.markStepDone(ctx, e, step, now, {});
+    }
+    const settled = await this.settle(ctx, e, now);
+    return {
+      item: {
+        assetId: file.id,
+        name: file.name,
+        kind: file.kind,
+        role: 'PRIMARY',
+        requiredPct: step.requiredPct,
+        percent,
+        pageCount: file.pageCount,
+        durationSeconds: file.durationSeconds,
+      },
+      status: settled.status,
+      progressPct: settled.progressPct,
+      testUnlocked: false,
+    };
+  }
+
+  private async fileFor(db: Kysely<Database>, assetId: string, report: ProgressReport): Promise<FileRow> {
+    const file = (await this.files([assetId], db))[0];
+    if (!file) throw AppError.notFound('File');
+    if (progressKindFor(file.kind) !== report.kind) {
+      throw AppError.unprocessable('WRONG_PROGRESS_KIND', 'This kind of progress does not fit this file.');
+    }
+    return file;
+  }
+
+  /** Applies one viewing report to `asset_progress` and returns the file's percent, which never goes down. */
+  private async recordView(db: Kysely<Database>, e: EnrollmentRow, file: FileRow, report: ProgressReport, now: Date): Promise<number> {
+    const row = await db
+      .selectFrom('asset_progress')
+      .selectAll()
+      .where('enrollment_id', '=', e.id)
+      .where('asset_id', '=', file.id)
+      .forUpdate()
+      .executeTakeFirst();
+    const allowance = allowanceSeconds(row?.last_report_at ? new Date(row.last_report_at) : null, now);
+    const applied = applyReport((row?.units_seen ?? {}) as UnitsSeen, report, allowance, {
+      durationSeconds: file.durationSeconds,
+      pageCount: file.pageCount,
+      requiredSeconds: file.kind === 'MARKDOWN' ? markdownSeconds(file.sizeBytes) : 5,
+    });
+    // Percent never goes down: a viewer cannot undo progress by sending odd reports.
+    const percent = Math.max(Number(row?.percent ?? 0), applied.percent);
+    const values = {
+      seconds_credited: Number(row?.seconds_credited ?? 0) + Math.round(applied.credited),
+      units_seen: JSON.stringify(applied.units),
+      percent,
+      last_report_at: now,
+    };
+    if (row) {
+      await db.updateTable('asset_progress').set(values).where('enrollment_id', '=', e.id).where('asset_id', '=', file.id).execute();
+    } else {
+      await db
+        .insertInto('asset_progress')
+        .values({ enrollment_id: e.id, asset_id: file.id, ...values })
+        .execute();
+    }
+    return percent;
+  }
+
+  // ---- Flashcards and Guided Learning (ADR-017) ----
+
+  async cardStates(enrollmentId: string, db: Kysely<Database>, lock = false): Promise<Map<string, FlashcardState>> {
+    let qb = db.selectFrom('flashcard_progress').selectAll().where('enrollment_id', '=', enrollmentId);
+    if (lock) qb = qb.forUpdate();
+    const rows = await qb.execute();
+    return new Map(
+      rows.map((r) => [
+        r.card_key,
+        {
+          cardKey: r.card_key,
+          box: r.box,
+          streak: r.streak,
+          learned: !!r.learned,
+          timesAnswered: r.times_answered,
+          timesKnown: r.times_known,
+          lastAnswer: r.last_answer,
+          lastAnsweredAt: r.last_answered_at ? new Date(r.last_answered_at).toISOString() : null,
+        },
+      ]),
+    );
+  }
+
+  /** The deck's progress for the learner, with why a session cannot start yet if it cannot. */
+  flashcardSummary(e: EnrollmentRow, items: LearnerContentItem[], states: ReadonlyMap<string, FlashcardState>): LearnerFlashcardSummary {
+    const deck = e.version.flashcards!;
+    const learned = deck.cards.filter((c) => states.get(c.key)?.learned).length;
+    const left = items.filter((i) => i.role === 'PRIMARY' && i.percent < i.requiredPct);
+    return {
+      ...deckSummary(deck.cards.length, learned, deck.masteryPct),
+      cardsPerSession: deck.cardsPerSession,
+      masteryPct: deck.masteryPct,
+      lockedReason:
+        left.length > 0
+          ? `Finish the main content first: ${left.map((i) => `${i.name} (${i.percent}% of ${i.requiredPct}%)`).join(', ')}.`
+          : null,
+    };
+  }
+
+  async stepRows(enrollmentId: string, db: Kysely<Database>, lock = false): Promise<StepRow[]> {
+    let qb = db.selectFrom('guided_step_progress').selectAll().where('enrollment_id', '=', enrollmentId);
+    if (lock) qb = qb.forUpdate();
+    const rows = await qb.execute();
+    return rows.map((r) => ({
+      stepKey: r.step_key,
+      status: r.status,
+      completedAt: r.completed_at ? new Date(r.completed_at) : null,
+      tries: r.tries,
+      bestScore: r.best_score == null ? null : Number(r.best_score),
+      reflection: r.reflection_text,
+    }));
+  }
+
+  stepList(e: EnrollmentRow, rows: StepRow[]): LearnerGuidedStep[] {
+    const steps = e.version.steps ?? [];
+    const done = new Map(rows.filter((r) => r.status === 'DONE').map((r) => [r.stepKey, r]));
+    const statuses = stepStatuses(
+      steps.map((s) => s.key),
+      new Set(done.keys()),
+    );
+    return steps.map((s, i) => ({
+      key: s.key,
+      type: s.type,
+      title: s.title,
+      status: statuses[i]!,
+      completedAt: done.get(s.key)?.completedAt?.toISOString() ?? null,
+    }));
+  }
+
+  /** Refuses work on a step whose turn has not come (spec 5.1: the server enforces the order). */
+  assertOpen(e: EnrollmentRow, rows: StepRow[], index: number): void {
+    const status = this.stepList(e, rows)[index]?.status;
+    if (status === 'LOCKED') {
+      throw AppError.conflict('STEP_LOCKED', `Finish step ${index} first.`);
+    }
+  }
+
+  /** Records a step as done and audits it. `extra` adds checkpoint or reflection columns. */
+  async markStepDone(
+    ctx: UowContext,
+    e: EnrollmentRow,
+    step: FrozenGuidedStep,
+    now: Date,
+    extra: { reflection_text?: string },
+  ): Promise<void> {
+    await ctx.tx
+      .insertInto('guided_step_progress')
+      .values({ tenant_id: e.tenantId, enrollment_id: e.id, step_key: step.key, status: 'DONE', completed_at: now, ...extra })
+      .onDuplicateKeyUpdate({ status: 'DONE', completed_at: now, ...extra })
+      .execute();
+    await ctx.audit({
+      action: 'guided.step_done',
+      resourceType: 'enrollment',
+      resourceId: e.id,
+      details: { stepKey: step.key, stepTitle: step.title, stepType: step.type, courseId: e.course.id },
+    });
+  }
+
+  /**
+   * Works out the progress and status of a Flashcards or Guided Learning enrollment from what is stored,
+   * saves them, and runs the completion path the first time the course is passed.
+   */
+  async settle(ctx: UowContext, e: EnrollmentRow, now: Date): Promise<Settled> {
+    let percent = 0;
+    let passed = false;
+    if (e.version.flashcards) {
+      const items = await this.items(e, ctx.tx);
+      const summary = this.flashcardSummary(e, items, await this.cardStates(e.id, ctx.tx));
+      const deck = deckPercent(summary);
+      const hasMain = items.some((i) => i.role === 'PRIMARY');
+      // With main files, files are worth 20% and cards 80% (spec 4.2).
+      percent = hasMain ? Math.floor(enrollmentPercent(items, false, false) * 0.2 + deck * 0.8) : deck;
+      passed = summary.mastered && summary.lockedReason == null;
+    } else if (e.version.steps) {
+      const steps = this.stepList(e, await this.stepRows(e.id, ctx.tx));
+      const done = steps.filter((s) => s.status === 'DONE').length;
+      percent = guidedPercent(done, steps.length);
+      passed = steps.length > 0 && done === steps.length;
+    }
+    if (e.status === 'PASSED' || e.status === 'FAILED') return { status: e.status, progressPct: e.progressPct, completed: false };
+    const status: EnrollmentStatus = passed ? 'PASSED' : 'IN_PROGRESS';
+    const progressPct = passed ? 100 : Math.min(99, percent);
+    await ctx.tx
+      .updateTable('enrollments')
+      .set({ status, progress_pct: progressPct, ...(e.startedAt ? {} : { started_at: now }), ...(passed ? { completed_at: now } : {}) })
+      .where('id', '=', e.id)
+      .execute();
+    if (passed) await this.completed(ctx, e, null);
+    return { status, progressPct, completed: passed };
   }
 
   /**

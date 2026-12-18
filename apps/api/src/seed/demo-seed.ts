@@ -1,14 +1,27 @@
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
-import { DEFAULT_ROLE_PERMISSIONS, ROLE_CODES, ROLE_NAMES, type ContentItem, type RoleCode, type TestConfig } from '@skillforge/shared';
+import { AUTHORABLE_MODULE_TYPES, DEFAULT_ROLE_PERMISSIONS, ROLE_CODES, ROLE_NAMES, type ContentItem, type CourseConfig, type RoleCode } from '@skillforge/shared';
 import type { DB } from '../db/database';
 import { newId } from '../db/ids';
 import type { ModuleType, ResourceModel } from '../db/types';
 import { snapshotHash, type CourseSnapshot } from '../modules/content/course-snapshot';
+import { assetIdsOf } from '../modules/content/course.service';
 import type { FileStorage } from '../modules/content/storage/file-storage';
 import { loadBank, publishSnapshot } from '../modules/content/test-freeze';
 import { blockTypeFor, planCourseDays } from '../modules/delivery/assignment.service';
-import { CRM_QUESTIONS, SECURITY_HANDBOOK, SECURITY_QUESTIONS, SECURITY_TEST, crmTest, makeDemoPdf, type DemoQuestion } from './demo-tests';
+import {
+  CRM_QUESTIONS,
+  OBJECTION_DECK,
+  PITCH_GUIDE,
+  PITCH_QUESTIONS,
+  SECURITY_HANDBOOK,
+  SECURITY_QUESTIONS,
+  SECURITY_TEST,
+  crmTest,
+  makeDemoPdf,
+  pitchGuided,
+  type DemoQuestion,
+} from './demo-tests';
 
 /**
  * Demo data (spec Section 17) with made-up names (user decision 2026-12-16).
@@ -77,7 +90,8 @@ interface SeedCourse {
   title: string;
   category: string;
   moduleType: ModuleType;
-  passing: number;
+  /** Null for types without a test (Flashcards, Guided Learning). */
+  passing: number | null;
   config: Record<string, unknown>;
   proctored?: boolean;
   timeLimit?: number;
@@ -88,10 +102,10 @@ interface SeedCourse {
 const COURSES: SeedCourse[] = [
   { key: 'git', hours: 3, title: 'Git Fundamentals', category: 'Engineering', moduleType: 'SCORM_2004', passing: 70, config: { launch: 'index.html', questions: 5 } },
   { key: 'security', hours: 1.5, title: 'Security Awareness', category: 'Compliance', moduleType: 'ASSET_QUIZ', passing: 80, config: { assets: [], quiz: { question_ids: [], shuffle_questions: true, shuffle_options: true, show_explanations: true } } },
-  { key: 'objections', hours: 2, title: 'Sales Objection Terms', category: 'Sales', moduleType: 'FLASHCARDS', passing: 80, config: { cards_per_session: 10, mastery_threshold_pct: 80, algorithm: 'LEITNER' } },
+  { key: 'objections', hours: 2, title: 'Sales Objection Terms', category: 'Sales', moduleType: 'FLASHCARDS', passing: null, config: {} },
   { key: 'crm', hours: 2, title: 'CRM Scenarios', category: 'Sales', moduleType: 'PRACTICE_TEST', passing: 70, config: { question_ids: [], time_limit_minutes: null, allow_hints: true, unlimited_attempts: true, show_answers_after_submit: true } },
   { key: 'dataReflection', hours: 2, title: 'Data Handling Reflection', category: 'Compliance', moduleType: 'HOMEWORK_HELPER', passing: 70, config: { instructions_md: 'Describe how you classify and store customer data.', submission_type: 'TEXT_OR_FILE', allow_ai_hint_scaffold: false } },
-  { key: 'pitch', hours: 3, title: 'Product Pitch Mastery', category: 'Sales', moduleType: 'GUIDED_LEARNING', passing: 70, config: { steps: [] } },
+  { key: 'pitch', hours: 3, title: 'Product Pitch Mastery', category: 'Sales', moduleType: 'GUIDED_LEARNING', passing: null, config: {} },
   { key: 'consultative', hours: 1, title: 'Consultative Selling Exam', category: 'Sales', moduleType: 'DESCRIPTIVE_EXAM', passing: 70, config: { question_ids: [], grading_mode: 'RUBRIC_AUTO_OR_MANUAL', rubric_min_score_pct: 70, allow_llm_draft: false }, proctored: true, timeLimit: 30 },
   { key: 'aiTools', hours: 1.5, title: 'Responsible AI Tool Usage', category: 'Engineering', moduleType: 'ASSET_QUIZ', passing: 80, config: { assets: [], quiz: { question_ids: [], shuffle_questions: true, shuffle_options: true, show_explanations: true } } },
 ];
@@ -243,12 +257,13 @@ export async function seedDemo(db: DB, opts: SeedOptions = {}): Promise<{ tenant
     };
     await insertQuestions(SECURITY_QUESTIONS, 0);
     const crmQuestionIds = await insertQuestions(CRM_QUESTIONS, SECURITY_QUESTIONS.length);
+    const pitchQuestionIds = await insertQuestions(PITCH_QUESTIONS, SECURITY_QUESTIONS.length + CRM_QUESTIONS.length);
     const bank = await loadBank(tx, tenantId);
 
-    // The Security Awareness handbook (a PDF) when the seed has somewhere to store files.
-    const securityItems: ContentItem[] = [];
-    if (opts.storage) {
-      const pdf = makeDemoPdf(SECURITY_HANDBOOK);
+    // Demo PDFs (the Security Awareness handbook and the pitch guide) when the seed has somewhere to store files.
+    const storePdf = async (pages: string[][], filename: string): Promise<string | null> => {
+      if (!opts.storage) return null;
+      const pdf = makeDemoPdf(pages);
       const temp = await opts.storage.receive(Readable.from([pdf]), pdf.length + 1);
       const key = await opts.storage.commit(temp, tenantId);
       const assetId = newId();
@@ -259,22 +274,27 @@ export async function seedDemo(db: DB, opts: SeedOptions = {}): Promise<{ tenant
           tenant_id: tenantId,
           course_version_id: null,
           asset_role: 'PDF',
-          original_filename: 'security-awareness-handbook.pdf',
+          original_filename: filename,
           storage_key: key,
           mime_type: 'application/pdf',
           size_bytes: pdf.length,
           sha256: createHash('sha256').update(pdf).digest('hex'),
           duration_seconds: null,
-          page_count: SECURITY_HANDBOOK.length,
-          extracted_text: SECURITY_HANDBOOK.map((page) => page.join('\n')).join('\n\n'),
+          page_count: pages.length,
+          extracted_text: pages.map((page) => page.join('\n')).join('\n\n'),
           uploaded_by: lndId,
         })
         .execute();
-      securityItems.push({ assetId, role: 'PRIMARY', requiredPct: 100 });
-    }
-    const authoredConfig: Record<string, { contentItems: ContentItem[]; test: TestConfig | null }> = {
-      security: { contentItems: securityItems, test: SECURITY_TEST },
-      crm: { contentItems: [], test: crmTest(crmQuestionIds) },
+      return assetId;
+    };
+    const handbookId = await storePdf(SECURITY_HANDBOOK, 'security-awareness-handbook.pdf');
+    const pitchGuideId = await storePdf(PITCH_GUIDE, 'product-pitch-guide.pdf');
+    const securityItems: ContentItem[] = handbookId ? [{ assetId: handbookId, role: 'PRIMARY', requiredPct: 100 }] : [];
+    const authoredConfig: Record<string, CourseConfig> = {
+      security: { contentItems: securityItems, test: SECURITY_TEST, flashcards: null, guided: null },
+      crm: { contentItems: [], test: crmTest(crmQuestionIds), flashcards: null, guided: null },
+      objections: { contentItems: [], test: null, flashcards: OBJECTION_DECK, guided: null },
+      pitch: { contentItems: [], test: null, flashcards: null, guided: pitchGuided(pitchQuestionIds, pitchGuideId) },
     };
 
     const courseInfo: Record<string, { id: string; versionId: string; moduleType: ModuleType; title: string; maxAttempts: number | null }> = {};
@@ -283,12 +303,12 @@ export async function seedDemo(db: DB, opts: SeedOptions = {}): Promise<{ tenant
       const versionId = newId();
       // Authorable types use the Content Studio configuration shape; other types keep theirs until their
       // builders exist. The draft starts equal to the published version (ADR-012), with the same hash.
-      const authorable = c.moduleType === 'ASSET_QUIZ' || c.moduleType === 'PRACTICE_TEST';
+      const authorable = (AUTHORABLE_MODULE_TYPES as readonly string[]).includes(c.moduleType);
       const snapshot: CourseSnapshot = {
         moduleType: c.moduleType,
         estimatedHours: c.hours,
         passingScore: c.passing,
-        maxAttempts: c.moduleType === 'PRACTICE_TEST' ? null : 3,
+        maxAttempts: c.moduleType === 'ASSET_QUIZ' ? 3 : null,
         timeLimitMinutes: c.timeLimit ?? null,
         isProctored: c.proctored ?? false,
         config: authorable ? (authoredConfig[c.key] ?? { contentItems: [] }) : c.config,
@@ -335,9 +355,8 @@ export async function seedDemo(db: DB, opts: SeedOptions = {}): Promise<{ tenant
           updated_by: adminId,
         })
         .execute();
-      const items = authorable ? (snapshot.config as { contentItems: ContentItem[] }).contentItems : [];
-      for (const item of items) {
-        await tx.insertInto('course_version_assets').values({ course_version_id: versionId, asset_id: item.assetId }).execute();
+      for (const assetId of authorable ? assetIdsOf(snapshot.config) : []) {
+        await tx.insertInto('course_version_assets').values({ course_version_id: versionId, asset_id: assetId }).execute();
       }
       await tx.updateTable('courses').set({ current_version_id: versionId }).where('id', '=', id).execute();
       courseInfo[c.key] = { id, versionId, moduleType: c.moduleType, title: c.title, maxAttempts: snapshot.maxAttempts };

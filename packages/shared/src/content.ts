@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import type { BundleSummary } from './api-types';
+import { flashcardDeckSchema } from './flashcards';
+import { guidedConfigSchema } from './guided';
 import { testConfigSchema } from './tests';
 
 /** Content Studio shared definitions (spec 2026-12-16-content-studio-design, ADR-011/012). */
@@ -17,7 +19,7 @@ export const MODULE_TYPES = [
 export type ModuleTypeCode = (typeof MODULE_TYPES)[number];
 
 /** Module types that can be authored in Content Studio today. The others arrive in later parts. */
-export const AUTHORABLE_MODULE_TYPES = ['ASSET_QUIZ', 'PRACTICE_TEST'] as const satisfies readonly ModuleTypeCode[];
+export const AUTHORABLE_MODULE_TYPES = ['ASSET_QUIZ', 'PRACTICE_TEST', 'FLASHCARDS', 'GUIDED_LEARNING'] as const satisfies readonly ModuleTypeCode[];
 export type AuthorableModuleType = (typeof AUTHORABLE_MODULE_TYPES)[number];
 
 export const MODULE_TYPE_LABELS: Record<ModuleTypeCode, string> = {
@@ -83,10 +85,15 @@ export const contentItemSchema = z.object({
 });
 export type ContentItem = z.infer<typeof contentItemSchema>;
 
-/** Draft configuration: the files, and for a Quiz or Practice Test the test settings (null until set). */
+/**
+ * Draft configuration: the files; for a Quiz or Practice Test the test settings; for Flashcards the deck;
+ * for Guided Learning the steps. Parts that do not apply are null.
+ */
 export const courseConfigSchema = z.object({
   contentItems: z.array(contentItemSchema).max(30).default([]),
   test: testConfigSchema.nullable().default(null),
+  flashcards: flashcardDeckSchema.nullable().default(null),
+  guided: guidedConfigSchema.nullable().default(null),
 });
 export type CourseConfig = z.infer<typeof courseConfigSchema>;
 

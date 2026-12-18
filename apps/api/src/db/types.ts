@@ -298,6 +298,51 @@ export interface AssetProgressTable {
   updated_at: UpdatedAt;
 }
 
+export interface FlashcardProgressTable {
+  tenant_id: string;
+  enrollment_id: string;
+  card_key: string;
+  box: ColumnType<number, number | undefined, number>;
+  streak: ColumnType<number, number | undefined, number>;
+  learned: ColumnType<number, boolean | number | undefined, boolean | number>;
+  times_answered: ColumnType<number, number | undefined, number>;
+  times_known: ColumnType<number, number | undefined, number>;
+  last_answer: 'KNEW' | 'NOT_YET' | null;
+  last_answered_at: NullableDt;
+}
+
+export interface FlashcardSessionsTable {
+  id: string;
+  tenant_id: string;
+  enrollment_id: string;
+  card_count: number;
+  started_at: CreatedAt;
+}
+
+export interface GuidedStepProgressTable {
+  tenant_id: string;
+  enrollment_id: string;
+  step_key: string;
+  status: ColumnType<'IN_PROGRESS' | 'DONE', 'IN_PROGRESS' | 'DONE' | undefined, 'IN_PROGRESS' | 'DONE'>;
+  completed_at: NullableDt;
+  tries: ColumnType<number, number | undefined, number>;
+  best_score: ColumnType<number | null, number | null | undefined, number | null>;
+  reflection_text: string | null;
+  updated_at: UpdatedAt;
+}
+
+export interface GuidedCheckpointTriesTable {
+  id: string;
+  tenant_id: string;
+  enrollment_id: string;
+  step_key: string;
+  answers: Json<Record<string, string[]>>;
+  score: number;
+  passed: ColumnType<number, boolean | number, boolean | number>;
+  wrong_keys: Json<string[]>;
+  submitted_at: CreatedAt;
+}
+
 export interface IntegrityPoliciesTable {
   id: string;
   tenant_id: string;
@@ -394,6 +439,10 @@ export interface Database {
   attempts: AttemptsTable;
   attempt_events: AttemptEventsTable;
   asset_progress: AssetProgressTable;
+  flashcard_progress: FlashcardProgressTable;
+  flashcard_sessions: FlashcardSessionsTable;
+  guided_step_progress: GuidedStepProgressTable;
+  guided_checkpoint_tries: GuidedCheckpointTriesTable;
   integrity_policies: IntegrityPoliciesTable;
   domain_events: DomainEventsTable;
   audit_logs: AuditLogsTable;

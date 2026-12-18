@@ -1,4 +1,4 @@
-import type { Difficulty, QuestionType, TestConfig } from '@skillforge/shared';
+import type { Difficulty, FlashcardDeck, GuidedConfig, QuestionType, TestConfig } from '@skillforge/shared';
 
 /** A demo question for the question bank (made-up content, spec Section 17). */
 export interface DemoQuestion {
@@ -214,6 +214,95 @@ export const crmTest = (questionIds: string[]): TestConfig => ({
   revealRule: 'AFTER_EACH_ATTEMPT',
   hintsAllowed: true,
 });
+
+/** Product Pitch Mastery: the three checkpoint questions (Content Studio Part 3). */
+export const PITCH_QUESTIONS: DemoQuestion[] = [
+  single(
+    'What should the first minute of a product pitch focus on?',
+    ['A full feature list', 'The customer’s problem in their own words', 'The price', 'Our company history'],
+    1,
+    'Starting from the customer’s problem earns attention for everything after it.',
+    'EASY',
+    ['pitch'],
+  ),
+  tf('A good pitch ends with a clear, agreed next step.', true, 'Without a next step, interest fades.', 'EASY', ['pitch']),
+  single(
+    'A buyer says “we already use a competitor”. What is the best reply?',
+    ['Say the competitor is poor', 'Drop the pitch', 'Ask what works well for them today and what they would change', 'Offer a discount at once'],
+    2,
+    'Questions uncover gaps without attacking the buyer’s choice.',
+    'MEDIUM',
+    ['pitch'],
+  ),
+];
+
+/** Product Pitch Mastery: a written introduction, the pitch guide PDF when there is one, a checkpoint and a reflection. */
+export const pitchGuided = (questionIds: string[], guideAssetId: string | null): GuidedConfig => ({
+  steps: [
+    {
+      key: 'pitch-intro',
+      type: 'READING',
+      title: 'What makes a pitch work',
+      bodyMd:
+        '# What makes a pitch work\n\nA pitch is a conversation, not a speech. Start with the customer’s problem, show how we solve it with one short example, and agree a next step.\n\n- **Problem** in their words\n- **Proof** with one example\n- **Next step** with a date',
+      assetId: null,
+      requiredPct: 100,
+    },
+    ...(guideAssetId
+      ? [{ key: 'pitch-guide', type: 'READING' as const, title: 'The pitch guide', bodyMd: null, assetId: guideAssetId, requiredPct: 100 }]
+      : []),
+    { key: 'pitch-check', type: 'CHECKPOINT', title: 'Check your understanding', questionIds, passPct: 70 },
+    {
+      key: 'pitch-reflect',
+      type: 'REFLECTION',
+      title: 'Plan your next pitch',
+      prompt: 'Think of a customer you will meet soon. What problem will you open with, and what next step will you ask for?',
+      minChars: 120,
+    },
+  ],
+});
+
+/** Text of the Product Pitch guide PDF. */
+export const PITCH_GUIDE: string[][] = [
+  ['Product Pitch Guide', '', '1. Open with the problem', 'Repeat the customer problem in their own words before any feature.'],
+  ['2. Show one proof', 'One short customer example beats ten features.', '', '3. Agree the next step', 'Ask for a meeting, a trial or an introduction, with a date.'],
+];
+
+/** Sales Objection Terms: twenty made-up cards, 80% mastery, ten per session. */
+export const OBJECTION_DECK: FlashcardDeck = {
+  cardsPerSession: 10,
+  masteryPct: 80,
+  cards: (
+    [
+      ['Price objection', 'The buyer says it costs too much; ask what they compare the price with.'],
+      ['Timing objection', 'The buyer says “not now”; ask what would need to change for now to be right.'],
+      ['Authority objection', 'The buyer cannot decide alone; ask who else should join the next call.'],
+      ['Need objection', 'The buyer does not see the problem; ask about the cost of doing nothing.'],
+      ['Trust objection', 'The buyer doubts us; offer a reference customer of a similar size.'],
+      ['Status quo bias', 'Preferring the current way because change feels risky.'],
+      ['Feel, felt, found', 'I understand how you feel; others felt the same; here is what they found.'],
+      ['Isolating the objection', 'Asking “apart from this, is there anything else stopping you?”'],
+      ['Reframing', 'Turning an objection into a question the product answers.'],
+      ['Trial close', 'A question that tests readiness, such as “does this fit how your team works?”'],
+      ['Champion', 'A person inside the buyer’s company who wants our solution to win.'],
+      ['Decision criteria', 'The list the buyer uses to compare options.'],
+      ['Total cost of ownership', 'All costs over time: licences, set-up, training and support.'],
+      ['Return on investment', 'The gain from the purchase compared with its cost.'],
+      ['Stall', 'A vague delay such as “send me some information”, hiding the real objection.'],
+      ['Smoke screen', 'A stated objection that is not the real reason.'],
+      ['Boomerang', 'Showing that the reason given against buying is a reason to buy.'],
+      ['Social proof', 'Evidence that similar customers chose us and succeeded.'],
+      ['Mutual action plan', 'Agreed steps and dates for buyer and seller up to the decision.'],
+      ['Walk-away point', 'The terms below which we will not agree, set before the negotiation.'],
+    ] as const
+  ).map(([front, back], i) => ({
+    key: `objection-${String(i + 1).padStart(2, '0')}`,
+    front,
+    back,
+    hint: null,
+    imageAssetId: null,
+  })),
+};
 
 /** Text of the Security Awareness handbook, one array of lines per page. */
 export const SECURITY_HANDBOOK: string[][] = [
