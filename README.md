@@ -2,7 +2,7 @@
 
 Internal skill-up, training and assessment platform: managers see their team's week in the **Weekly Matrix Grid**, spot bench hours, and assign learning bundles; employees follow their assignments in **My Learning**.
 
-This repository currently contains the **foundations** (sign-in, roles, audit log, event outbox) and the **Weekly Matrix Grid** slice. Later phases (content studio, SCORM, exam runner and integrity engine, reports, certificates, retention) follow the roadmap in the master spec.
+This repository contains the **foundations** (sign-in, roles, audit log, event outbox), the **Weekly Matrix Grid**, **Content Studio** (quizzes, practice tests, flashcards, guided learning), **My Learning** and **certificates**. Later phases (SCORM, exam integrity engine, reports, retention) follow the roadmap in the master spec.
 
 ## Stack
 pnpm monorepo · Node 22 · TypeScript · NestJS + Kysely (API) · React 18 + Vite + Tailwind (web) · MySQL 8 · Redis 7.
@@ -35,7 +35,7 @@ Prerequisites: Node 22, pnpm 10, MySQL 8.0+ and Redis 7 running locally.
    ```bash
    cp apps/api/.env.example apps/api/.env
    ```
-   In `apps/api/.env`, set `JWT_SECRET` to a long random value (`openssl rand -base64 48`) and `AUTH_DEV_LOGIN=true` for local sign-in. If MySQL uses its default `caching_sha2_password` login without TLS, add `?allowPublicKeyRetrieval=true` to `DATABASE_URL` for local use.
+   In `apps/api/.env`, set `JWT_SECRET` to a long random value (`openssl rand -base64 48`) and `AUTH_DEV_LOGIN=true` for local sign-in. The example's fixed `CERT_SIGNING_SECRET` is fine for development; production needs its own. If MySQL uses its default `caching_sha2_password` login without TLS, add `?allowPublicKeyRetrieval=true` to `DATABASE_URL` for local use.
 3. Build, migrate and load demo data:
    ```bash
    pnpm build
@@ -48,6 +48,9 @@ Prerequisites: Node 22, pnpm 10, MySQL 8.0+ and Redis 7 running locally.
    writes the handbook to `FILE_STORAGE_DIR` from `.env`, the same folder the API reads files from.
    It also adds Sales Objection Terms (flashcards, 20 cards) and Product Pitch Mastery (guided learning:
    a reading, the pitch guide PDF, a checkpoint and a reflection), assigned to `sofia@`.
+   Three courses were already passed before the demo week, with certificates: `liam@` (Security Awareness,
+   valid for a year), `kiran@` (Responsible AI Tool Usage, does not expire) and `priya@` (the same course,
+   revoked by L&D).
 4. Run the API and the web app (two terminals):
    ```bash
    pnpm dev:api
@@ -93,6 +96,30 @@ default 2048). The library sends three files at a time and queues the rest; the 
 `UPLOAD_MAX_CONCURRENT_PER_USER` (default 3) per person. Deleted files still count toward the quota until the
 worker removes them from disk, `STORAGE_PURGE_AFTER_DAYS` (default 30) after deletion. Files that a published
 course version uses are never removed. Details: [runbook section 13](docs/operations-runbook.md#13-file-storage-limits-and-purge).
+
+## Features: Certificates
+Passing a course can give the employee a certificate (ADR-018).
+
+- **Setting per course.** On the course editor's **Details** tab, **Issue a certificate when passed** is on for a
+  new Quiz and off for the other types. A Practice Test cannot give one. **Valid for (months)** is 1 to 120, or
+  empty for a certificate that never expires. The setting is saved with each published version, and the
+  version's change summary names a change to it.
+- **Issued once, when the course is passed.** The certificate is created in the same step that marks the course
+  passed, at most once per course enrollment. It holds the person's name, the course and version, the dates,
+  the score and the company name, signed with `CERT_SIGNING_SECRET`. The email address is not in it.
+- **My Learning** has a **My certificates** section: each certificate with its status, **Download PDF** (A4, with a
+  QR code) and a link to its verification page.
+- **Certificates** page (L&D Admin, Super Admin, Auditor; managers see their own team): every certificate, with
+  filters for status, course and person, and **Download PDF**. L&D Admins and Super Admins can **Revoke** one:
+  they give a reason and type `REVOKE` to confirm. The reason goes to the audit log.
+- **Manager view**: the course details drawer on the Weekly Matrix shows the certificate of a passed course.
+- **Public check**: `https://<SERVER_NAME>/verify/<certificate number>` works without signing in. It shows the
+  name, course and version, issue date, expiry date, status (Valid, Expired or Revoked, with the revoke date),
+  the company name and whether the signature checks out. It never shows the email, employee code or score.
+
+New setting: `CERT_SIGNING_SECRET` (at least 32 characters, `openssl rand -base64 48`). The API and worker do not
+start in production without it. Do not change it later: certificates signed with the old value then show "The
+signature cannot be checked". Details: [runbook section 14](docs/operations-runbook.md#14-certificates).
 
 ## Tests
 ```bash
@@ -175,7 +202,7 @@ In `/etc/redis/redis.conf` set `requirepass <openssl rand -hex 32>` and keep `bi
 cp skillforge.env.example /etc/skillforge/skillforge.env   # from deploy/without-docker/ or the release's deploy/ folder
 chown root:skillforge /etc/skillforge/skillforge.env && chmod 640 /etc/skillforge/skillforge.env
 ```
-Fill in `SERVER_NAME`, `DATABASE_URL` (keep `?allowPublicKeyRetrieval=true` for MySQL on the same server; use `?ssl=true` for MySQL on another host), `REDIS_URL` (`redis://:<password>@127.0.0.1:6379`), `JWT_SECRET` and the `GOOGLE_*` values.
+Fill in `SERVER_NAME`, `DATABASE_URL` (keep `?allowPublicKeyRetrieval=true` for MySQL on the same server; use `?ssl=true` for MySQL on another host), `REDIS_URL` (`redis://:<password>@127.0.0.1:6379`), `JWT_SECRET`, `CERT_SIGNING_SECRET` (`openssl rand -base64 48`; signs certificates, never change it afterwards) and the `GOOGLE_*` values.
 Keep `FILE_STORAGE_DIR=/var/lib/skillforge/files`; if you choose another folder (for example on a larger disk), change
 `ReadWritePaths` in both systemd units to match, or uploads fail (the services may write only there).
 The storage limits (`STORAGE_MIN_FREE_MB`, `STORAGE_QUOTA_GB`, `STORAGE_PURGE_AFTER_DAYS`, `UPLOAD_MAX_CONCURRENT_PER_USER`)
@@ -201,7 +228,8 @@ systemctl daemon-reload && systemctl enable skillforge-api skillforge-worker
 ```bash
 activate-release.sh /root/skillforge-<version>.tar.gz
 ```
-It unpacks the release to `/opt/skillforge/releases/<name>`, runs the database migrations as the `skillforge` user,
+It unpacks the release to `/opt/skillforge/releases/<name>`, checks the settings file with the new release (a missing
+or wrong setting stops it here, before anything changes), runs the database migrations as the `skillforge` user,
 points `/opt/skillforge/current` at the new release (keeping the old one as `/opt/skillforge/previous`),
 restarts both services and waits until `/health` answers.
 
@@ -223,7 +251,7 @@ Run the same command again whenever the name changes (runbook: "Change the serve
 - Then create the first Super Admin with the setup command ([admin guide, step 6](docs/admin-deployment-guide.md#6-create-the-first-super-admin)).
 
 **Updates and rollback**
-- Update: build a new release, copy it over, run `activate-release.sh <new archive>`. Migrations run before the switch.
+- Update: build a new release, copy it over, run `activate-release.sh <new archive>`. The settings are checked and migrations run before the switch; if a setting is missing, nothing changes and the running release keeps working.
 - Roll back the code: `activate-release.sh --rollback` (swaps `current` and `previous`). Migrations are additive, so the previous release still works with the newer schema.
 - Old releases stay in `/opt/skillforge/releases/`; delete all but the last three from time to time.
 

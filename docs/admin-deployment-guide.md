@@ -45,6 +45,10 @@ sha256sum -c skillforge-<version>.tar.gz.sha256
 - `SERVER_NAME=skillforge.equest.solutions`
 - `DATABASE_URL`, `REDIS_URL` with the passwords from step 2
 - `JWT_SECRET`: `openssl rand -base64 48`
+- `CERT_SIGNING_SECRET`: `openssl rand -base64 48`. It signs the certificates people get for passed courses.
+  Keep a copy in the company password manager and **never change it**: certificates signed with an old value then
+  show "The signature cannot be checked" ([runbook section 14](operations-runbook.md#14-certificates)).
+  SkillForge does not start without it.
 - `GOOGLE_HOSTED_DOMAIN`: the company's Google Workspace domain. Leave `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` empty until step 7.
 - Leave `AUTH_PASSWORD_LOGIN=true`.
 - Optional file storage limits; leave them out to keep the defaults ([runbook section 13](operations-runbook.md#13-file-storage-limits-and-purge)):
@@ -104,13 +108,20 @@ Can be done on the same day or later; people use passwords until then.
 
 ### Install an update
 1. Build the new release file (step 3) and copy it with its `.sha256` file to the server. Check it with `sha256sum -c`.
-2. Outside working hours:
+2. Read the release notes for new settings, and add them to `/etc/skillforge/skillforge.env` first.
+   **The update that brings certificates needs `CERT_SIGNING_SECRET`** (see step 4):
+   ```bash
+   openssl rand -base64 48
+   ```
+   Add the line `CERT_SIGNING_SECRET=<the value>` and keep a copy in the company password manager.
+3. Outside working hours:
    ```bash
    activate-release.sh /root/skillforge-<new version>.tar.gz
    ```
-   It runs the database changes, switches to the new version, restarts and waits until `/health` answers.
-   If the database changes fail, it stops before switching and the old version keeps running. If the new version does not start, it says so: roll back (below) and send the output of `journalctl -u skillforge-api -n 100` to the developers.
-3. Check `/health` and sign in once.
+   It checks the settings, runs the database changes, switches to the new version, restarts and waits until `/health` answers.
+   If a setting is missing or wrong, it says which one and stops before changing anything; add it and run the command again.
+   If the new version does not start, it says so: roll back (below) and send the output of `journalctl -u skillforge-api -n 100` to the developers.
+4. Check `/health` and sign in once.
 
 ### Roll back an update
 ```bash
@@ -170,7 +181,7 @@ The settings stay in `/opt/skillforge/deploy/.env.prod`, outside the build folde
 **With Docker afterwards**
 | Task | Command (from `/opt/skillforge`) |
 |---|---|
-| Update | Build the new version's images, set `IMAGE_TAG=<new version>` in `deploy/.env.prod`, then `docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod run --rm migrate` and `... up -d` |
+| Update | Add any new settings to `deploy/.env.prod` first (Compose refuses to start without `CERT_SIGNING_SECRET`). Build the new version's images, set `IMAGE_TAG=<new version>` in `deploy/.env.prod`, then `docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod run --rm migrate` and `... up -d` |
 | Roll back | Set `IMAGE_TAG` back to the previous version, then `... up -d` (old images stay on the server) |
 | Change the server name | Edit `SERVER_NAME` in `deploy/.env.prod`, then `... up -d` (certificate, DNS and Google steps as above) |
 | First Super Admin or recovery | `docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod run --rm migrate node dist/setup/setup-cli.js first-admin ...` with the same options as step 6 |

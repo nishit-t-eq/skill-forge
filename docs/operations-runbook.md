@@ -73,7 +73,9 @@ Deploy outside working hours; the API restarts in a few seconds. Migrations are 
 still works with the newer schema. Never edit an applied migration (the runner refuses).
 - **With Docker**: unpack the new source code in `/opt/skillforge/build/<version>`, build there with `deploy/docker/build-images.sh`, set the new `IMAGE_TAG`, run `migrate`, then `up -d`. Roll back by setting the previous `IMAGE_TAG` and running `up -d`; older images stay on the server. Remove images older than the last three versions with `docker image rm skillforge-api:<old> skillforge-web:<old>`.
 - **Without Docker**: build with `deploy/without-docker/build-release.sh`, copy the archive and its `.sha256` file, check it with
-  `sha256sum -c`, then `activate-release.sh <archive>` (runs migrations, switches `/opt/skillforge/current`, restarts, waits for `/health`).
+  `sha256sum -c`, then `activate-release.sh <archive>` (checks the settings file with the new code, runs migrations, switches `/opt/skillforge/current`, restarts, waits for `/health`).
+  A missing or wrong setting stops it before anything changes; the message names the setting. To check the settings by hand:
+  `sudo -u skillforge bash -c 'set -a; . /etc/skillforge/skillforge.env; set +a; cd /opt/skillforge/current/apps/api && node dist/config/check-config-cli.js'`.
   Roll back with `activate-release.sh --rollback`. Keep the last three releases in `/opt/skillforge/releases/`.
 
 ## 6. Backups and restore
@@ -272,3 +274,46 @@ file (without Docker) or `deploy/.env.prod` (Docker); restart the API and worker
 people normally never see this. Uploads in flight live in Redis (`sf:uploads:inflight:<user id>`, one entry per
 upload). An entry left by an API process that stopped mid-upload lapses on its own after an hour.
 
+## 14. Certificates
+A person who passes a course whose setting **Issue a certificate when passed** is on gets one certificate for that
+enrollment (ADR-018). It is created in the same database transaction that marks the enrollment passed.
+
+**Setting** `CERT_SIGNING_SECRET` (required in production, at least 32 characters, `openssl rand -base64 48`).
+- Without it the API and worker refuse to start ("CERT_SIGNING_SECRET is required in production"),
+  `activate-release.sh` stops before switching, and Docker Compose refuses to start.
+- Each certificate is signed with HMAC-SHA256 over its content in canonical JSON. The row stores
+  `signing_key_id`: the first 16 hex characters of the SHA-256 of the secret, never the secret itself.
+- Keep a copy in the company password manager and in the backups of the settings file.
+
+**Lost or changed secret.** Certificates signed with another value cannot be checked any more: the verification
+page shows "The signature cannot be checked", while their status (Valid, Expired, Revoked) still shows. They cannot
+be signed again. **Never change the secret unless it leaked.** If it leaked:
+1. Generate a new one, put it in the settings file and restart the API and worker.
+2. New certificates use the new value. Old ones now show "cannot be checked".
+3. Tell L&D, so they can answer questions about older certificates.
+A certificate whose stored content was changed in the database shows "The signature does not match".
+
+**Check a certificate** (anyone, no sign-in): `https://<SERVER_NAME>/verify/<certificate number>`. The number is
+on the PDF, next to "Certificate number". The page reads `GET /api/v1/public/certificates/<number>`, limited to
+`AUTH_RATE_LIMIT_PER_MINUTE` requests a minute per address. It shows the name, course and version, issue and
+expiry dates, status with the revoke date (not the reason), the company name and the signature check. An unknown
+number shows "We could not find this certificate".
+- From the database: `SELECT id, user_id, issued_at, expires_at, revoked_at, revoke_reason, signing_key_id FROM certificates WHERE credential_uuid = '<number>';`
+
+**PDF**: `GET /api/v1/certificates/<id>/pdf` (A4 landscape, QR code to the verification page). The owner, L&D
+Admins, Super Admins, Auditors and the person's managers can download it. The QR code uses the server name in
+effect when the PDF is made. After a [server name change](#10-change-the-server-name), the signed content still
+holds the old address; the verification page works on the new name by certificate number.
+
+**Revoke**: L&D Admin or Super Admin, on the **Certificates** page: **Revoke**, give a reason (5 to 255
+characters) and type `REVOKE`. A revoke cannot be undone in the app; if it was a mistake, the person passes the
+course again in a new enrollment.
+
+**Audit and events**
+| What | Audit action | Event |
+|---|---|---|
+| Certificate issued | `certificate.issue` (details: credential number, course, version, expiry) | `certificate.issued` |
+| Certificate revoked | `certificate.revoke` (details: reason, status before) | `certificate.revoked` |
+
+**Demo data**: `seed:demo` adds three certificates (Liam, Kiran and Priya; Priya's is revoked), signed with the
+secret of the environment it runs in.
