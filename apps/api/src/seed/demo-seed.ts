@@ -1,9 +1,12 @@
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { AUTHORABLE_MODULE_TYPES, DEFAULT_ROLE_PERMISSIONS, ROLE_CODES, ROLE_NAMES, type ContentItem, type CourseConfig, type RoleCode } from '@skillforge/shared';
+import { DEV_CERT_SIGNING_SECRET } from '../config/config';
+import type { UowContext } from '../common/unit-of-work';
 import type { DB } from '../db/database';
 import { newId } from '../db/ids';
 import type { ModuleType, ResourceModel } from '../db/types';
+import { CertificateIssuer } from '../modules/certificates/certificate-issuer';
 import { snapshotHash, type CourseSnapshot } from '../modules/content/course-snapshot';
 import { assetIdsOf } from '../modules/content/course.service';
 import type { FileStorage } from '../modules/content/storage/file-storage';
@@ -140,6 +143,10 @@ export interface SeedOptions {
    * Security Awareness quiz has its test only.
    */
   storage?: FileStorage;
+  /** Signs the demo certificates; the development secret when not given (ADR-018). */
+  certSigningSecret?: string;
+  /** The app address for the certificates' verification links. */
+  appBaseUrl?: string;
 }
 
 export async function seedDemo(db: DB, opts: SeedOptions = {}): Promise<{ tenantId: string; users: Record<string, string> }> {
@@ -291,10 +298,12 @@ export async function seedDemo(db: DB, opts: SeedOptions = {}): Promise<{ tenant
     const pitchGuideId = await storePdf(PITCH_GUIDE, 'product-pitch-guide.pdf');
     const securityItems: ContentItem[] = handbookId ? [{ assetId: handbookId, role: 'PRIMARY', requiredPct: 100 }] : [];
     const authoredConfig: Record<string, CourseConfig> = {
-      security: { contentItems: securityItems, test: SECURITY_TEST, flashcards: null, guided: null },
-      crm: { contentItems: [], test: crmTest(crmQuestionIds), flashcards: null, guided: null },
-      objections: { contentItems: [], test: null, flashcards: OBJECTION_DECK, guided: null },
-      pitch: { contentItems: [], test: null, flashcards: null, guided: pitchGuided(pitchQuestionIds, pitchGuideId) },
+      // Quizzes issue a certificate when passed (ADR-018): Security Awareness for a year, the AI quiz for good.
+      security: { contentItems: securityItems, test: SECURITY_TEST, flashcards: null, guided: null, certificate: { enabled: true, validMonths: 12 } },
+      crm: { contentItems: [], test: crmTest(crmQuestionIds), flashcards: null, guided: null, certificate: null },
+      objections: { contentItems: [], test: null, flashcards: OBJECTION_DECK, guided: null, certificate: null },
+      pitch: { contentItems: [], test: null, flashcards: null, guided: pitchGuided(pitchQuestionIds, pitchGuideId), certificate: null },
+      aiTools: { contentItems: [], test: null, flashcards: null, guided: null, certificate: { enabled: true, validMonths: null } },
     };
 
     const courseInfo: Record<string, { id: string; versionId: string; moduleType: ModuleType; title: string; maxAttempts: number | null }> = {};
@@ -440,6 +449,57 @@ export async function seedDemo(db: DB, opts: SeedOptions = {}): Promise<{ tenant
     await assign({ user: 'omar', by: 'mgrEng', bundle: 'ENG-ONBOARD-01', reason: 'BENCH', days: [...DEMO_WEEK], start: '2026-12-14', due: '2026-12-18', hours: 4, completedThrough: '2026-12-15', progress: 60 });
     await assign({ user: 'sofia', by: 'mgrSales', bundle: 'SALES-CERT-01', reason: 'BENCH', days: [...DEMO_WEEK], start: '2026-12-14', due: '2026-12-18', hours: 3, completedThrough: '2026-12-14', progress: 40 });
     await assign({ user: 'nina', by: 'mgrEng', bundle: 'SECURITY-MANDATORY', reason: 'SKILL_GAP', days: ['2026-12-09', '2026-12-10', '2026-12-11'], start: '2026-12-09', due: '2026-12-11', hours: 2, progress: 30 });
+
+    // Courses passed before the demo week, with their certificates (ADR-018). The seed writes no audit
+    // entries, so the issuer's audit and event calls do nothing here.
+    const issuer = new CertificateIssuer({
+      secret: opts.certSigningSecret ?? DEV_CERT_SIGNING_SECRET,
+      appBaseUrl: opts.appBaseUrl ?? 'http://localhost:5173',
+    });
+    const seedCtx: UowContext = { tx, audit: async () => {}, emit: async () => {} };
+    const passed = async (p: { user: string; by: string; bundle: string; reason: 'SKILL_GAP' | 'MANDATORY'; start: string; due: string; passedAt: string; passedCourses: string[] }) => {
+      const b = BUNDLES.find((x) => x.key === p.bundle)!;
+      const assignmentId = newId();
+      const allPassed = b.courses.every((k) => p.passedCourses.includes(k));
+      await tx
+        .insertInto('assignments')
+        .values({ id: assignmentId, tenant_id: tenantId, assignee_id: userIds[p.user]!, assigned_by_id: userIds[p.by]!, bundle_id: bundleIds[p.bundle]!, reason: p.reason, start_date: p.start, due_date: p.due, scheduled_hours_per_day: null, status: allPassed ? 'COMPLETED' : 'ACTIVE' })
+        .execute();
+      const certificates: string[] = [];
+      for (const key of b.courses) {
+        const c = courseInfo[key]!;
+        const done = p.passedCourses.includes(key);
+        const enrollmentId = newId();
+        const at = new Date(p.passedAt);
+        await tx
+          .insertInto('enrollments')
+          .values({ id: enrollmentId, assignment_id: assignmentId, course_id: c.id, course_version_id: c.versionId, allowed_attempts: c.maxAttempts, status: done ? 'PASSED' : 'NOT_STARTED', progress_pct: done ? 100 : 0, started_at: done ? at : null, completed_at: done ? at : null })
+          .execute();
+        if (!done) continue;
+        const course = COURSES.find((x) => x.key === key)!;
+        const issued = await issuer.issue(seedCtx, {
+          enrollmentId,
+          tenantId,
+          userId: userIds[p.user]!,
+          course: { id: c.id, title: c.title },
+          version: { id: c.versionId, number: 1, moduleType: c.moduleType, passingScore: course.passing, estimatedHours: course.hours, certificate: authoredConfig[key]?.certificate ?? null },
+          attemptId: null,
+          now: at,
+        });
+        if (issued) certificates.push(issued.id);
+      }
+      return certificates;
+    };
+    await passed({ user: 'kiran', by: 'mgrEng', bundle: 'AI-TOOL-USAGE', reason: 'SKILL_GAP', start: '2026-12-02', due: '2026-12-04', passedAt: '2026-12-03T14:20:00Z', passedCourses: ['aiTools'] });
+    await passed({ user: 'liam', by: 'mgrSales', bundle: 'SECURITY-MANDATORY', reason: 'MANDATORY', start: '2026-12-02', due: '2026-12-31', passedAt: '2026-12-04T10:05:00Z', passedCourses: ['security'] });
+    const [revoked] = await passed({ user: 'priya', by: 'mgrEng', bundle: 'AI-TOOL-USAGE', reason: 'SKILL_GAP', start: '2026-12-02', due: '2026-12-04', passedAt: '2026-12-02T16:45:00Z', passedCourses: ['aiTools'] });
+    if (revoked) {
+      await tx
+        .updateTable('certificates')
+        .set({ revoked_at: new Date('2026-12-07T09:30:00Z'), revoked_by: lndId, revoke_reason: 'Passed on a shared computer; retake requested.' })
+        .where('id', '=', revoked)
+        .execute();
+    }
 
     return { tenantId, users: userIds };
   });

@@ -13,6 +13,9 @@ x-api-env: &api-env
   DATABASE_URL: mysql://skillforge:${MYSQL_PASSWORD}@mysql:3306/skillforge?allowPublicKeyRetrieval=true
   REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
   JWT_SECRET: ${JWT_SECRET}
+  # Signs certificates (ADR-018). Compose refuses to run anything while it is empty, so an update
+  # without it stops before the running containers are replaced.
+  CERT_SIGNING_SECRET: ${CERT_SIGNING_SECRET:?CERT_SIGNING_SECRET is missing in deploy/.env.prod - generate one with openssl rand -base64 48}
   # The app address and the Google redirect address are worked out from SERVER_NAME.
   SERVER_NAME: ${SERVER_NAME}
   GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}

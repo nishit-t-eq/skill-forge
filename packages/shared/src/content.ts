@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { BundleSummary } from './api-types';
+import { certificateConfigSchema } from './certificates';
 import { flashcardDeckSchema } from './flashcards';
 import { guidedConfigSchema } from './guided';
 import { testConfigSchema } from './tests';
@@ -87,13 +88,15 @@ export type ContentItem = z.infer<typeof contentItemSchema>;
 
 /**
  * Draft configuration: the files; for a Quiz or Practice Test the test settings; for Flashcards the deck;
- * for Guided Learning the steps. Parts that do not apply are null.
+ * for Guided Learning the steps; whether passing issues a certificate (ADR-018). Parts that do not apply
+ * are null; a certificate that is off is null too.
  */
 export const courseConfigSchema = z.object({
   contentItems: z.array(contentItemSchema).max(30).default([]),
   test: testConfigSchema.nullable().default(null),
   flashcards: flashcardDeckSchema.nullable().default(null),
   guided: guidedConfigSchema.nullable().default(null),
+  certificate: certificateConfigSchema.nullable().default(null),
 });
 export type CourseConfig = z.infer<typeof courseConfigSchema>;
 

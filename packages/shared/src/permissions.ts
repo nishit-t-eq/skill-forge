@@ -32,6 +32,8 @@ export const PERMISSIONS = [
   'report:read',
   'report:export',
   'certificate:read',
+  /** The certificate register: everyone's certificates in the viewer's scope (ADR-018). */
+  'certificate:register',
   'certificate:revoke',
   'retention:purge',
   'integration:manage',
@@ -64,6 +66,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<RoleCode, Permission[]> = {
     'report:read',
     'report:export',
     'certificate:read',
+    'certificate:register',
   ],
   EMPLOYEE: ['learning:self', 'course:read', 'certificate:read'],
   AUDITOR: [
@@ -77,6 +80,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<RoleCode, Permission[]> = {
     'report:read',
     'report:export',
     'certificate:read',
+    'certificate:register',
   ],
 };
 

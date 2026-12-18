@@ -415,6 +415,27 @@ export interface WorkPatternsTable {
   created_at: CreatedAt;
 }
 
+/** Certificates (ADR-018): one per passed enrollment, with a signed payload. */
+export interface CertificatesTable {
+  id: string;
+  tenant_id: string;
+  user_id: string;
+  course_id: string;
+  course_version_id: string;
+  enrollment_id: string;
+  issued_at: ColumnType<Date, Date | string, Date | string>;
+  expires_at: NullableDt;
+  format: ColumnType<'INTERNAL_PDF' | 'OPEN_BADGE_V2' | 'OPEN_BADGE_V3', 'INTERNAL_PDF' | 'OPEN_BADGE_V2' | 'OPEN_BADGE_V3' | undefined, never>;
+  credential_uuid: string;
+  payload_json: Json<Record<string, unknown>>;
+  signature_hash: string;
+  signing_key_id: string;
+  verification_url: string;
+  revoked_at: NullableDt;
+  revoked_by: ColumnType<string | null, string | null | undefined, string | null>;
+  revoke_reason: ColumnType<string | null, string | null | undefined, string | null>;
+}
+
 export interface SchemaMigrationsTable {
   name: string;
   checksum: string;
@@ -451,6 +472,7 @@ export interface Database {
   resource_allocations: ResourceAllocationsTable;
   public_holidays: PublicHolidaysTable;
   work_patterns: WorkPatternsTable;
+  certificates: CertificatesTable;
   schema_migrations: SchemaMigrationsTable;
 }
 

@@ -38,6 +38,14 @@ tar -C "$BASE/releases" -xzf "$tarball"
 chown -R root:skillforge "$BASE/releases/$name"
 chmod -R g+rX,o-rwx "$BASE/releases/$name"
 
+# Check the settings with the new release before anything changes. A missing or wrong setting (for example
+# CERT_SIGNING_SECRET, required from the certificates release on) stops here and the running release keeps working.
+if ! runuser -u skillforge -- env -i PATH="$PATH" bash -c "set -a; . '$ENV_FILE'; set +a; cd '$BASE/releases/$name/api' && node dist/config/check-config-cli.js"; then
+  echo "The settings in $ENV_FILE are not valid for this release (see the message above)." >&2
+  echo "Nothing was changed; the running release keeps working. Fix the settings and run this again." >&2
+  exit 1
+fi
+
 # Migrations are append-only; run them before switching code.
 runuser -u skillforge -- env -i PATH="$PATH" bash -c "set -a; . '$ENV_FILE'; set +a; cd '$BASE/releases/$name/api' && node dist/db/migrate-cli.js"
 

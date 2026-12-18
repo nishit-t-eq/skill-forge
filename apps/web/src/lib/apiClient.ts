@@ -107,6 +107,8 @@ export interface RequestOptions {
   signal?: AbortSignal;
   /** Skip the refresh-and-retry dance (used by auth endpoints themselves). */
   noRetry?: boolean;
+  /** Extra request headers, e.g. Accept for a file download. */
+  headers?: Record<string, string>;
 }
 
 function buildUrl(path: string, query?: Record<string, string | undefined>): string {
@@ -119,7 +121,7 @@ function buildUrl(path: string, query?: Record<string, string | undefined>): str
 }
 
 async function send(path: string, opts: RequestOptions): Promise<Response> {
-  const headers: Record<string, string> = { Accept: 'application/json' };
+  const headers: Record<string, string> = { Accept: 'application/json', ...opts.headers };
   const token = useAuthStore.getState().accessToken;
   if (token) headers.Authorization = `Bearer ${token}`;
   if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
@@ -151,3 +153,24 @@ export const api = {
   put: <T>(path: string, body?: unknown) => apiRequest<T>(path, { method: 'PUT', body }),
   delete: <T = void>(path: string) => apiRequest<T>(path, { method: 'DELETE' }),
 };
+
+/** Downloads a file from `/api/v1` with the session (refreshing once on a 401) and saves it in the browser. */
+export async function downloadFile(path: string, fallbackName: string): Promise<void> {
+  let res = await send(path, { headers: { Accept: '*/*' } });
+  if (res.status === 401) {
+    const session = await refreshSession();
+    if (session) res = await send(path, { headers: { Accept: '*/*' } });
+  }
+  if (!res.ok) throw await toApiError(res);
+  const blob = await res.blob();
+  const disposition = res.headers.get('content-disposition') ?? '';
+  const name = /filename="([^"]+)"/.exec(disposition)?.[1] ?? fallbackName;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

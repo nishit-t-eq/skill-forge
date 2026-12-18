@@ -1,5 +1,6 @@
 import type { Permission } from '@skillforge/shared';
 import {
+  Award,
   CalendarDays,
   ChartBar,
   ClipboardCheck,
@@ -74,6 +75,14 @@ export const NAV_ITEMS: NavItem[] = [
     subtitle: 'Dashboards and scheduled exports',
     icon: ChartBar,
     permission: 'report:read',
+  },
+  {
+    key: 'certificates',
+    path: '/certificates',
+    label: 'Certificates',
+    subtitle: 'Certificates issued when people pass courses: download, check and revoke',
+    icon: Award,
+    permission: 'certificate:register',
   },
   {
     key: 'holidays',

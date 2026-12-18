@@ -8,6 +8,7 @@ import { Pill, type PillTone } from '@/components/ui/Pill';
 import { StateMessage } from '@/components/ui/StateMessage';
 import { ModuleTypeIcon } from '@/components/ModuleTypeIcon';
 import { api } from '@/lib/apiClient';
+import { MyCertificates } from '../certificates/MyCertificates';
 import { learningKeys } from './learningApi';
 import { daysBetween, formatLongDate, humanize, todayIso } from '@/lib/formatters';
 import { ProgressRing } from './ProgressRing';
@@ -146,6 +147,7 @@ export function MyLearningPage() {
           ))}
         </div>
       )}
+      <MyCertificates />
     </div>
   );
 }

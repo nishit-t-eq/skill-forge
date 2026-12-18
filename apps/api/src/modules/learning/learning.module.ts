@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { CertificatesModule } from '../certificates/certificates.module';
 import { AttemptLimitService } from './attempt-limit.service';
 import { AttemptService } from './attempt.service';
 import { EnrollmentController } from './enrollment.controller';
@@ -9,5 +10,5 @@ import { LearningController } from './learning.controller';
 import { LearningService } from './learning.service';
 
 /** My Learning: course players, viewing progress, test attempts (ADR-013), flashcards and guided steps (ADR-017). */
-@Module({ controllers: [LearningController, EnrollmentController], providers: [LearningService, AttemptService, AttemptLimitService, FlashcardService, GuidedService, LearningRecordService], exports: [LearningService, AttemptService] })
+@Module({ imports: [CertificatesModule], controllers: [LearningController, EnrollmentController], providers: [LearningService, AttemptService, AttemptLimitService, FlashcardService, GuidedService, LearningRecordService], exports: [LearningService, AttemptService] })
 export class LearningModule {}

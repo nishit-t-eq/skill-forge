@@ -1,5 +1,5 @@
 import type { NestExpressApplication } from '@nestjs/platform-express';
-import type { CourseDetail, QuestionItem, TestConfig } from '@skillforge/shared';
+import type { CertificateConfig, CourseDetail, QuestionItem, TestConfig } from '@skillforge/shared';
 import request from 'supertest';
 import type { DB } from '../db/database';
 import { newId } from '../db/ids';
@@ -22,6 +22,7 @@ export interface CourseSpec {
   passingScore?: number | null;
   maxAttempts?: number | null;
   timeLimitMinutes?: number | null;
+  certificate?: CertificateConfig | null;
 }
 
 export interface PublishedCourse {
@@ -72,6 +73,7 @@ export async function publishCourse(app: NestExpressApplication, token: string, 
           requiredPct: f.requiredPct ?? (f.role === 'SUPPLEMENTAL' ? 0 : 90),
         })),
         test,
+        certificate: spec.certificate ?? null,
       },
       estimatedHours: 1,
       passingScore: spec.passingScore === undefined ? 70 : spec.passingScore,

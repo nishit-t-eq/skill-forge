@@ -5,9 +5,10 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DB } from '../db/database';
 import { verifyChain } from '../modules/learning/attempt-events';
+import { CertificateIssuer } from '../modules/certificates/certificate-issuer';
 import { autoSubmitter } from '../modules/learning/attempt.service';
 import { pdf } from './fixtures/files';
-import { bootApp, login, resetDatabase, TEST_FILE_DIR } from './helpers';
+import { bootApp, login, resetDatabase, TEST_FILE_DIR, testConfig } from './helpers';
 import { enroll, mcq, publishCourse, type PublishedCourse } from './learning-fixtures';
 
 /** Anything that would give an answer away before the reveal rule allows it. */
@@ -189,8 +190,8 @@ describe('test attempts', () => {
     await db.updateTable('attempts').set({ deadline_at: new Date(Date.now() - 6_000) }).where('id', '=', a.id).execute();
     expect((await save('tomas', a.id, a.questions[1]!.key, ['a']).expect(409)).body.error.code).toBe('ATTEMPT_TIME_UP');
 
-    expect(await autoSubmitter(db).submitExpired()).toBe(1);
-    expect(await autoSubmitter(db).submitExpired()).toBe(0);
+    expect(await autoSubmitter(db, CertificateIssuer.fromConfig(testConfig())).submitExpired()).toBe(1);
+    expect(await autoSubmitter(db, CertificateIssuer.fromConfig(testConfig())).submitExpired()).toBe(0);
     const res = (await http().get(`/api/v1/my/attempts/${a.id}`).set(as('tomas')).expect(200)).body as LearnerAttempt;
     expect(res).toMatchObject({ status: 'FAILED', autoSubmitted: true });
     expect(await verifyChain(db, a.id)).toBeNull();

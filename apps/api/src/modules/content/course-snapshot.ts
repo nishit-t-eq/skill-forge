@@ -1,5 +1,7 @@
 import {
+  certificateSettingLabel,
   GUIDED_STEP_LABELS,
+  type CertificateConfig,
   REVEAL_RULE_LABELS,
   type FlashcardDeck,
   type GuidedStep,
@@ -101,6 +103,9 @@ export function diffSnapshots(
   out.push(...diffTests(testOf(prev.config), testOf(next.config)));
   out.push(...diffFlashcards(deckOf(prev.config), deckOf(next.config)));
   out.push(...diffGuided(stepsOf(prev.config), stepsOf(next.config)));
+  const cert = (config: Record<string, unknown>) => certificateSettingLabel(config.certificate as CertificateConfig | null | undefined);
+  if (cert(prev.config) !== cert(next.config))
+    out.push({ field: 'certificate', label: 'Certificate when passed', before: cert(prev.config), after: cert(next.config) });
   return out;
 }
 

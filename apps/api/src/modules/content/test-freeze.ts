@@ -1,5 +1,6 @@
 import {
   QUESTION_TYPES,
+  type CertificateConfig,
   type FrozenGuidedStep,
   type GuidedConfig,
   type Difficulty,
@@ -171,16 +172,18 @@ export function freezeGuided(
 /**
  * The snapshot a draft would publish: the test settings and checkpoints with their frozen questions.
  * Parts that are null or missing (test, flashcards, guided) are left out, so versions published before
- * those parts existed keep the same hash.
+ * those parts existed keep the same hash. The certificate setting is kept only when it is on (ADR-018),
+ * for the same reason.
  */
 export function publishSnapshot(
   draft: CourseSnapshot,
   bank: BankQuestion[],
 ): { snapshot: CourseSnapshot; problems: PublishProblem[] } {
-  const { test, flashcards, guided, ...rest } = draft.config as Record<string, unknown> & {
+  const { test, flashcards, guided, certificate, ...rest } = draft.config as Record<string, unknown> & {
     test?: TestConfig | null;
     flashcards?: unknown;
     guided?: GuidedConfig | null;
+    certificate?: CertificateConfig | null;
   };
   const config: Record<string, unknown> = { ...rest };
   const problems: PublishProblem[] = [];
@@ -190,6 +193,7 @@ export function publishSnapshot(
     problems.push(...out.problems);
   }
   if (flashcards) config.flashcards = flashcards;
+  if (certificate?.enabled) config.certificate = { enabled: true, validMonths: certificate.validMonths ?? null };
   if (guided) {
     const out = freezeGuided(guided, bank);
     config.guided = out.guided;

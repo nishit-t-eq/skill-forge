@@ -1,5 +1,9 @@
 import {
   ASSET_KIND_LABELS,
+  canIssueCertificate,
+  certificateSettingLabel,
+  CERTIFICATE_MAX_MONTHS,
+  CERTIFICATE_MIN_MONTHS,
   GUIDED_STEP_LABELS,
   MODULE_TYPE_LABELS,
   updateCourseDetailsSchema,
@@ -57,6 +61,9 @@ interface Form {
   test: TestConfig | null;
   flashcards: FlashcardDeck | null;
   guided: GuidedConfig | null;
+  certificateOn: boolean;
+  /** Empty: never expires. */
+  certificateMonths: string;
 }
 
 const text = (n: number | null) => (n == null ? '' : String(n));
@@ -78,6 +85,8 @@ function fromDetail(c: CourseDetail): Form {
     test: c.draft.config.test ?? null,
     flashcards: c.draft.config.flashcards ?? null,
     guided: c.draft.config.guided ?? null,
+    certificateOn: !!c.draft.config.certificate?.enabled,
+    certificateMonths: text(c.draft.config.certificate?.validMonths ?? null),
   };
 }
 
@@ -92,7 +101,13 @@ const detailsOf = (f: Form) => ({
 });
 
 const draftOf = (f: Form) => ({
-  config: { contentItems: f.items, test: f.test, flashcards: f.flashcards, guided: f.guided },
+  config: {
+    contentItems: f.items,
+    test: f.test,
+    flashcards: f.flashcards,
+    guided: f.guided,
+    certificate: f.certificateOn ? { enabled: true, validMonths: num(f.certificateMonths) } : null,
+  },
   estimatedHours: num(f.estimatedHours),
   passingScore: num(f.passingScore),
   maxAttempts: f.unlimitedAttempts ? null : num(f.maxAttempts),
@@ -173,6 +188,8 @@ export function CourseEditorPage() {
     attempts: useId(),
     time: useId(),
     add: useId(),
+    certificate: useId(),
+    certificateMonths: useId(),
   };
 
   const course = useQuery({
@@ -284,6 +301,10 @@ export function CourseEditorPage() {
       );
     if (!r.success) {
       const issue = r.error.issues[0];
+      if (issue && issue.path[0] === 'config' && issue.path[1] === 'certificate')
+        return setFormError(
+          `Check the certificate: it can be valid for ${CERTIFICATE_MIN_MONTHS} to ${CERTIFICATE_MAX_MONTHS} months, or leave the months empty if it never expires.`,
+        );
       if (
         issue &&
         issue.path[0] === 'config' &&
@@ -483,6 +504,47 @@ export function CourseEditorPage() {
                   onChange={(e) => set({ estimatedHours: e.target.value })}
                 />
               </Field>
+              <fieldset className="space-y-2 rounded-md border border-border-subtle p-3">
+                <legend className="px-1 text-sm font-medium text-fg">Certificate</legend>
+                <label htmlFor={ids.certificate} className="flex items-center gap-2 text-sm text-fg">
+                  <input
+                    id={ids.certificate}
+                    type="checkbox"
+                    checked={form.certificateOn}
+                    disabled={!canIssueCertificate(course.data!.draft.moduleType)}
+                    onChange={(e) => set({ certificateOn: e.target.checked })}
+                  />
+                  Issue a certificate when passed
+                </label>
+                {!canIssueCertificate(course.data!.draft.moduleType) ? (
+                  <p className="text-xs text-fg-secondary">
+                    A Practice Test is for practice only, so it does not give a certificate.
+                  </p>
+                ) : (
+                  form.certificateOn && (
+                    <Field
+                      id={ids.certificateMonths}
+                      label="Valid for (months)"
+                      hint={`${CERTIFICATE_MIN_MONTHS} to ${CERTIFICATE_MAX_MONTHS} months. Leave empty if it never expires.`}
+                    >
+                      <input
+                        id={ids.certificateMonths}
+                        type="number"
+                        min={CERTIFICATE_MIN_MONTHS}
+                        max={CERTIFICATE_MAX_MONTHS}
+                        step={1}
+                        className={`${inputClass} max-w-32`}
+                        value={form.certificateMonths}
+                        onChange={(e) => set({ certificateMonths: e.target.value })}
+                      />
+                    </Field>
+                  )
+                )}
+                <p className="text-xs text-fg-secondary">
+                  Saved with each published version. Changing it later does not change certificates
+                  already issued.
+                </p>
+              </fieldset>
             </div>
           )}
 
@@ -786,6 +848,8 @@ export function CourseEditorPage() {
                 </dd>
               </>
             )}
+            <dt className="text-fg-secondary">Certificate</dt>
+            <dd className="text-fg">{certificateSettingLabel(versionDetail.data.config.certificate)}</dd>
             {!versionDetail.data.config.flashcards && !versionDetail.data.config.guided && (
               <>
                 <dt className="text-fg-secondary">Pass mark</dt>

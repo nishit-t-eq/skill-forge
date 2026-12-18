@@ -22,6 +22,7 @@ import { toUowActor, UnitOfWork, type UowActor, type UowContext } from '../../co
 import { DB } from '../../db/database';
 import { newId } from '../../db/ids';
 import type { Database } from '../../db/types';
+import type { CertificateIssuer } from '../certificates/certificate-issuer';
 import { appendEvent } from './attempt-events';
 import { LearningService, type EnrollmentRow } from './learning.service';
 import { contentDone } from './progress';
@@ -378,7 +379,7 @@ export class AttemptService {
 }
 
 /** For the worker process, which runs without Nest: submits expired attempts. */
-export function autoSubmitter(db: DB): AttemptService {
+export function autoSubmitter(db: DB, certificates: CertificateIssuer): AttemptService {
   const uow = new UnitOfWork(db);
-  return new AttemptService(db, uow, new LearningService(db, uow), null);
+  return new AttemptService(db, uow, new LearningService(db, uow, certificates), null);
 }

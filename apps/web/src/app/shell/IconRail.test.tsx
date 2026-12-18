@@ -41,6 +41,7 @@ describe('useCan and the icon rail', () => {
     renderRail();
     expect(screen.getByRole('link', { name: 'Weekly Matrix Grid' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Review & Grading Queue' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Certificates' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Users & Roles' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Content Studio' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Integrations & Retention' })).not.toBeInTheDocument();
@@ -49,6 +50,6 @@ describe('useCan and the icon rail', () => {
   it('shows every item to a super admin', () => {
     useAuthStore.getState().setSession('t', makeUser('SUPER_ADMIN'));
     renderRail();
-    expect(screen.getAllByRole('link')).toHaveLength(10);
+    expect(screen.getAllByRole('link')).toHaveLength(11);
   });
 });

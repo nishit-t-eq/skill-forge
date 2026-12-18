@@ -2,6 +2,9 @@ import { Inject, Injectable } from '@nestjs/common';
 import {
   assetKindFromMime,
   AUTHORABLE_MODULE_TYPES,
+  canIssueCertificate,
+  defaultCertificateFor,
+  type CertificateConfig,
   emptyDeck,
   FLASHCARD_IMAGE_KINDS,
   GUIDED_FILE_KINDS,
@@ -84,12 +87,19 @@ export const guidedSettingsOf = (config: Record<string, unknown>): GuidedConfig 
   };
 };
 
+/** The certificate setting of a stored config; off (null) when missing or switched off (ADR-018). */
+export const certificateOf = (config: Record<string, unknown>): CertificateConfig | null => {
+  const c = config.certificate as CertificateConfig | null | undefined;
+  return c?.enabled ? { enabled: true, validMonths: c.validMonths ?? null } : null;
+};
+
 /** A stored config as the editor sees it: no frozen questions anywhere. */
 export const editableConfigOf = (config: Record<string, unknown>): CourseConfig => ({
   contentItems: itemsOf(config),
   test: testSettingsOf(config),
   flashcards: deckOf(config),
   guided: guidedSettingsOf(config),
+  certificate: certificateOf(config),
 });
 
 /** Every library file a config uses: course files, card images and step files, without repeats. */
@@ -110,6 +120,7 @@ const configForType = (moduleType: string, config: CourseConfig): CourseConfig =
   test: moduleType === 'ASSET_QUIZ' || moduleType === 'PRACTICE_TEST' ? config.test : null,
   flashcards: moduleType === 'FLASHCARDS' ? (config.flashcards ?? emptyDeck()) : null,
   guided: moduleType === 'GUIDED_LEARNING' ? (config.guided ?? { steps: [] }) : null,
+  certificate: certificateOf(config),
 });
 
 /** Course types without a test: no pass mark, attempts, time limit or proctoring. */
@@ -250,13 +261,15 @@ export class CourseService {
           course_id: id,
           tenant_id: actor.tenantId,
           module_type: input.moduleType,
-          config: JSON.stringify(
-            input.moduleType === 'FLASHCARDS'
+          // A new Quiz issues a certificate when passed; other types start without one (ADR-018).
+          config: JSON.stringify({
+            ...(input.moduleType === 'FLASHCARDS'
               ? { contentItems: [], flashcards: emptyDeck() }
               : input.moduleType === 'GUIDED_LEARNING'
                 ? { contentItems: [], guided: { steps: [] } }
-                : { contentItems: [] },
-          ),
+                : { contentItems: [] }),
+            ...(defaultCertificateFor(input.moduleType) ? { certificate: defaultCertificateFor(input.moduleType) } : {}),
+          }),
           estimated_hours: null,
           passing_score: null,
           // Quizzes default to three attempts (spec 5.4); Practice Tests are unlimited; Flashcards and
@@ -338,6 +351,8 @@ export class CourseService {
       .where('c.deleted_at', 'is', null)
       .executeTakeFirst();
     if (!draftType) throw AppError.notFound('Course');
+    if (input.config.certificate?.enabled && !canIssueCertificate(draftType.module_type))
+      throw AppError.unprocessable('CERTIFICATE_NOT_ALLOWED', 'A Practice Test is for practice only and cannot issue a certificate.');
     const config = configForType(draftType.module_type, input.config);
     const noTest = hasNoTest(draftType.module_type);
     const settings = {

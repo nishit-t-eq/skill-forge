@@ -5,6 +5,7 @@ import { CoreModule } from './common/core.module';
 import type { AppConfig } from './config/config';
 import { AuditController } from './modules/audit/audit.controller';
 import { ContentModule } from './modules/content/content.module';
+import { CertificatesModule } from './modules/certificates/certificates.module';
 import { CalendarModule } from './modules/calendar/calendar.module';
 import { DeliveryModule } from './modules/delivery/delivery.module';
 import { HealthController } from './modules/health/health.controller';
@@ -19,7 +20,7 @@ export class AppModule {
   static forConfig(config: AppConfig): DynamicModule {
     return {
       module: AppModule,
-      imports: [CoreModule.forConfig(config), IamModule, CalendarModule, MatrixModule, DeliveryModule, ContentModule, LearningModule],
+      imports: [CoreModule.forConfig(config), IamModule, CalendarModule, MatrixModule, DeliveryModule, ContentModule, LearningModule, CertificatesModule],
       controllers: [HealthController, OrgController, AuditController],
       providers: [
         { provide: APP_FILTER, useClass: AllExceptionsFilter },

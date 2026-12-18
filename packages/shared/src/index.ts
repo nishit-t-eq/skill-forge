@@ -9,3 +9,4 @@ export * from './test-engine';
 export * from './passwords';
 export * from './flashcards';
 export * from './guided';
+export * from './certificates';

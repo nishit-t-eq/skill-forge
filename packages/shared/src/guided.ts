@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { itemKeySchema } from './flashcards';
+import type { CertificateItem } from './certificates';
 import type { AttemptAnswers, FrozenQuestion, LearnerQuestion } from './tests';
 import { isCorrect } from './test-engine';
 
@@ -230,4 +231,6 @@ export interface LearningRecord {
       reflection: string | null;
     }[];
   } | null;
+  /** The certificate this enrollment earned, if any (ADR-018). */
+  certificate: CertificateItem | null;
 }

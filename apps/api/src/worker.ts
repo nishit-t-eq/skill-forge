@@ -4,6 +4,7 @@ import { loadConfig } from './config/config';
 import { createDatabase } from './db/database';
 import { purgeDeletedFiles } from './modules/content/storage/asset-purge';
 import { LocalDiskStorage } from './modules/content/storage/local-disk.storage';
+import { CertificateIssuer } from './modules/certificates/certificate-issuer';
 import { autoSubmitter } from './modules/learning/attempt.service';
 import { relayBatch, type EventHandler } from './worker/outbox-relay';
 
@@ -58,7 +59,7 @@ async function main() {
   void purge();
   const purgeTimer = setInterval(() => void purge(), PURGE_EVERY_MS);
   purgeTimer.unref();
-  const attempts = autoSubmitter(db);
+  const attempts = autoSubmitter(db, CertificateIssuer.fromConfig(config));
   const submitExpired = async () => {
     try {
       const n = await attempts.submitExpired();

@@ -1,6 +1,8 @@
 import type { Permission } from '@skillforge/shared';
 import { createBrowserRouter, Navigate, Outlet, type RouteObject } from 'react-router-dom';
 import { AuditLogPage } from '@/features/audit-log/AuditLogPage';
+import { CertificatesPage } from '@/features/certificates/CertificatesPage';
+import { VerifyPage } from '@/features/certificates/VerifyPage';
 import { ContentStudioPage } from '@/features/content-studio/ContentStudioPage';
 import { AuthCallbackPage } from '@/features/auth/AuthCallbackPage';
 import { HomeRedirect, NoAccess, RequireAuth, RequirePermission, SessionBootstrap } from '@/features/auth/guards';
@@ -19,6 +21,7 @@ const BUILT: Record<string, JSX.Element> = {
   holidays: <HolidaysPage />,
   users: <UsersPage />,
   audit: <AuditLogPage />,
+  certificates: <CertificatesPage />,
   content: <ContentStudioPage />,
 };
 
@@ -27,6 +30,8 @@ function guarded(permission: Permission, element: JSX.Element): JSX.Element {
 }
 
 export const routes: RouteObject[] = [
+  // Public certificate check (ADR-018): no sign-in and no session restore.
+  { path: '/verify/:uuid', element: <VerifyPage /> },
   {
     element: (
       <SessionBootstrap>

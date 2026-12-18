@@ -9,6 +9,7 @@ import { Drawer } from '@/components/ui/Drawer';
 import { StateMessage } from '@/components/ui/StateMessage';
 import { toast } from '@/components/ui/Toast';
 import { useCan } from '@/lib/permissions';
+import { CertificateActions, certificateDate, CertificateStatusPill, validityText } from '../certificates/CertificateParts';
 import { attemptsText } from '../my-learning/CoursePlayerPage';
 import { courseDetailsApi, courseDetailsKeys } from './courseDetailsApi';
 import { matrixKeys } from './matrixApi';
@@ -180,6 +181,21 @@ function LimitForm({
   );
 }
 
+/** The certificate a passed course earned (ADR-018): status, dates, Download and the verification page. */
+function CertificateRecord({ c }: { c: NonNullable<LearningRecord['certificate']> }) {
+  return (
+    <section aria-label="Certificate" className="flex flex-col gap-2 rounded-md border border-border p-3">
+      <h3 className="flex items-center gap-2 text-sm font-semibold text-fg">
+        Certificate <CertificateStatusPill status={c.status} />
+      </h3>
+      <p className="text-sm text-fg-secondary">
+        Issued on {certificateDate(c.issuedAt)} · {validityText(c)}
+      </p>
+      <CertificateActions certificate={c} />
+    </section>
+  );
+}
+
 const STEP_STATUS: Record<string, string> = {
   DONE: 'Done',
   OPEN: 'Current step',
@@ -309,6 +325,7 @@ export function CourseDetailsDrawer({ enrollmentId, onClose }: CourseDetailsDraw
               </>
             )}
           </dl>
+          {record?.certificate && <CertificateRecord c={record.certificate} />}
           {record?.flashcards && <FlashcardRecord r={record.flashcards} />}
           {record?.guided && <GuidedRecord r={record.guided} />}
           {!noTest && (

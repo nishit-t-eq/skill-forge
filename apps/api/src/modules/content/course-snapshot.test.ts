@@ -8,6 +8,7 @@ import {
   snapshotHash,
   type CourseSnapshot,
 } from './course-snapshot';
+import { publishSnapshot } from './test-freeze';
 
 const A = '00000000-0000-7000-8000-00000000000a';
 const B = '00000000-0000-7000-8000-00000000000b';
@@ -158,5 +159,23 @@ describe('diffGuided', () => {
     ]);
     expect(diffGuided(prev, prev)).toEqual([]);
     expect(diffGuided(null, null)).toEqual([]);
+  });
+
+  it('keeps the hash of a version published before certificates existed (ADR-018)', () => {
+    const old = publishSnapshot(base, []).snapshot;
+    const withOff = publishSnapshot({ ...base, config: { ...base.config, certificate: null } }, []).snapshot;
+    const withDisabled = publishSnapshot({ ...base, config: { ...base.config, certificate: { enabled: false, validMonths: 6 } } }, []).snapshot;
+    expect(snapshotHash(withOff)).toBe(snapshotHash(old));
+    expect(snapshotHash(withDisabled)).toBe(snapshotHash(old));
+    const on = publishSnapshot({ ...base, config: { ...base.config, certificate: { enabled: true, validMonths: 12 } } }, []).snapshot;
+    expect(on.config.certificate).toEqual({ enabled: true, validMonths: 12 });
+    expect(snapshotHash(on)).not.toBe(snapshotHash(old));
+  });
+
+  it('names a change to the certificate setting', () => {
+    const on = { ...base, config: { ...base.config, certificate: { enabled: true, validMonths: null } } };
+    expect(diffSnapshots(base, on, names)).toEqual([
+      { field: 'certificate', label: 'Certificate when passed', before: 'Off', after: 'On, never expires' },
+    ]);
   });
 });

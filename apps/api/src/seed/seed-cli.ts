@@ -6,7 +6,7 @@ import { DEMO_DOMAIN, seedDemo } from './demo-seed';
 
 /** `pnpm seed:demo [--reset]` — loads demo data. `--reset` wipes all data first. Refused in production. */
 async function main() {
-  const { DATABASE_URL, NODE_ENV, FILE_STORAGE_DIR } = loadConfigForTools();
+  const { DATABASE_URL, NODE_ENV, FILE_STORAGE_DIR, CERT_SIGNING_SECRET, APP_BASE_URL } = loadConfigForTools();
   const reset = process.argv.includes('--reset');
   const db = createDatabase(DATABASE_URL, 2);
   try {
@@ -27,7 +27,7 @@ async function main() {
       console.log(JSON.stringify({ msg: 'demo tenant already present; use --reset to reload', tenantId: existing.id }));
       return;
     }
-    const { tenantId } = await seedDemo(db, { storage: new LocalDiskStorage(FILE_STORAGE_DIR) });
+    const { tenantId } = await seedDemo(db, { storage: new LocalDiskStorage(FILE_STORAGE_DIR), certSigningSecret: CERT_SIGNING_SECRET, appBaseUrl: APP_BASE_URL });
     console.log(JSON.stringify({ msg: 'demo data loaded', tenantId, domain: DEMO_DOMAIN }));
   } finally {
     await db.destroy();

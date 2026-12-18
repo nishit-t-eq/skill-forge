@@ -13,6 +13,9 @@ const schema = z.object({
   REDIS_URL: z.string().default('redis://127.0.0.1:6379'),
   REDIS_KEY_PREFIX: z.string().default('sf:'),
   JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters'),
+  // Signs certificates (ADR-018). Required in production; never change it unless it leaked, because
+  // certificates signed with the old value can then no longer be checked.
+  CERT_SIGNING_SECRET: z.string().min(32, 'CERT_SIGNING_SECRET must be at least 32 characters').optional(),
   ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().min(60).max(3600).default(900),
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(14),
   // The server's host name, e.g. skillforge.equest.solutions. When set, the app's address and the Google
@@ -49,8 +52,15 @@ const schema = z.object({
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
 });
 
-export type AppConfig = Omit<z.infer<typeof schema>, 'APP_BASE_URL'> & {
+/**
+ * Fixed certificate signing secret for development and tests only. Production refuses to start
+ * without its own CERT_SIGNING_SECRET.
+ */
+export const DEV_CERT_SIGNING_SECRET = 'development-only-certificate-signing-secret';
+
+export type AppConfig = Omit<z.infer<typeof schema>, 'APP_BASE_URL' | 'CERT_SIGNING_SECRET'> & {
   APP_BASE_URL: string;
+  CERT_SIGNING_SECRET: string;
   googleEnabled: boolean;
   cookieSecure: boolean;
 };
@@ -71,11 +81,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   if (c.AUTH_DEV_LOGIN && c.NODE_ENV === 'production') {
     throw new Error('AUTH_DEV_LOGIN is only allowed when NODE_ENV is explicitly development or test');
   }
+  if (!c.CERT_SIGNING_SECRET && c.NODE_ENV === 'production') {
+    throw new Error('Invalid configuration: CERT_SIGNING_SECRET is required in production (at least 32 characters; generate with: openssl rand -base64 48)');
+  }
   // An explicit APP_BASE_URL or GOOGLE_REDIRECT_URI still wins, for setups that need a different address.
   const appBaseUrl = (c.APP_BASE_URL ?? (c.SERVER_NAME ? `https://${c.SERVER_NAME}` : 'http://localhost:5173')).replace(/\/+$/, '');
   const googleRedirectUri = c.GOOGLE_REDIRECT_URI ?? `${appBaseUrl}/api/v1/auth/google/callback`;
   const googleEnabled = Boolean(c.GOOGLE_CLIENT_ID && c.GOOGLE_CLIENT_SECRET);
   // Secure cookies unless the app itself is served over plain http (local development).
   const cookieSecure = cleaned.COOKIE_SECURE === undefined ? !appBaseUrl.startsWith('http://') : c.COOKIE_SECURE;
-  return { ...c, APP_BASE_URL: appBaseUrl, GOOGLE_REDIRECT_URI: googleRedirectUri, googleEnabled, cookieSecure };
+  const certSecret = c.CERT_SIGNING_SECRET ?? DEV_CERT_SIGNING_SECRET;
+  return { ...c, CERT_SIGNING_SECRET: certSecret, APP_BASE_URL: appBaseUrl, GOOGLE_REDIRECT_URI: googleRedirectUri, googleEnabled, cookieSecure };
 }

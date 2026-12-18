@@ -153,6 +153,40 @@ describe('courses', () => {
     expect(await screen.findByText('Turn off Proctored to publish.')).toBeInTheDocument();
   });
 
+  it('saves the certificate setting from the Details tab', async () => {
+    const withCert = detail({ draft: { ...detail().draft, config: { ...detail().draft.config, certificate: { enabled: true, validMonths: null } } } });
+    const fetchMock = renderAt('/content/courses/c1', () => json(withCert));
+    const box = await screen.findByLabelText('Issue a certificate when passed');
+    expect(box).toBeChecked();
+    const months = screen.getByLabelText('Valid for (months)');
+    await userEvent.type(months, '200');
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(screen.getByRole('alert')).toHaveTextContent(/certificate: it can be valid for 1 to 120 months/);
+    expect(fetchMock.mock.calls.some(([, i]) => i?.method === 'PUT')).toBe(false);
+    await userEvent.clear(months);
+    await userEvent.type(months, '24');
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await vi.waitFor(() => expect(bodyOf(fetchMock, 'PUT', '/courses/c1/draft')).toBeDefined());
+    expect(bodyOf(fetchMock, 'PUT', '/courses/c1/draft').config.certificate).toEqual({ enabled: true, validMonths: 24 });
+  });
+
+  it('turns the certificate off', async () => {
+    const fetchMock = renderAt('/content/courses/c1', () =>
+      json(detail({ draft: { ...detail().draft, config: { ...detail().draft.config, certificate: { enabled: true, validMonths: 12 } } } })),
+    );
+    await userEvent.click(await screen.findByLabelText('Issue a certificate when passed'));
+    expect(screen.queryByLabelText('Valid for (months)')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await vi.waitFor(() => expect(bodyOf(fetchMock, 'PUT', '/courses/c1/draft')).toBeDefined());
+    expect(bodyOf(fetchMock, 'PUT', '/courses/c1/draft').config.certificate).toBeNull();
+  });
+
+  it('keeps the certificate off for a Practice Test', async () => {
+    renderAt('/content/courses/c1', () => json(detail({ draft: { ...detail().draft, moduleType: 'PRACTICE_TEST' } })));
+    expect(await screen.findByLabelText('Issue a certificate when passed')).toBeDisabled();
+    expect(screen.getByText(/A Practice Test is for practice only/)).toBeInTheDocument();
+  });
+
   it('stops invalid hours before sending them', async () => {
     const fetchMock = renderAt('/content/courses/c1', () => json(detail()));
     const hours = await screen.findByLabelText('Estimated hours');

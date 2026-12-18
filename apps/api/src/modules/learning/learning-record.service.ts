@@ -3,6 +3,7 @@ import { deckSummary, stepStatuses, type LearningRecord } from '@skillforge/shar
 import type { Actor } from '../../common/actor';
 import { AppError } from '../../common/errors';
 import { DB } from '../../db/database';
+import { CertificateService } from '../certificates/certificate.service';
 import { ScopeService } from '../iam/scope.service';
 import { LearningService } from './learning.service';
 
@@ -17,6 +18,7 @@ export class LearningRecordService {
     @Inject(DB) private readonly db: DB,
     private readonly scope: ScopeService,
     private readonly learning: LearningService,
+    private readonly certificates: CertificateService,
   ) {}
 
   async record(actor: Actor, enrollmentId: string): Promise<LearningRecord> {
@@ -96,6 +98,7 @@ export class LearningRecordService {
         }),
       };
     }
-    return { enrollmentId: e.id, moduleType: e.version.moduleType, flashcards, guided };
+    const certificate = await this.certificates.forEnrollment(e.id);
+    return { enrollmentId: e.id, moduleType: e.version.moduleType, flashcards, guided, certificate };
   }
 }

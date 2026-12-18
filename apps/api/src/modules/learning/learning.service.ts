@@ -19,6 +19,7 @@ import {
   type LearnerTestInfo,
   type ProgressReport,
   type ProgressResult,
+  type CertificateConfig,
 } from '@skillforge/shared';
 import type { Kysely } from 'kysely';
 import type { Actor, RequestMeta } from '../../common/actor';
@@ -26,6 +27,7 @@ import { AppError } from '../../common/errors';
 import { toUowActor, UnitOfWork, type UowContext } from '../../common/unit-of-work';
 import { DB } from '../../db/database';
 import type { Database, EnrollmentStatus } from '../../db/types';
+import { CertificateIssuer } from '../certificates/certificate-issuer';
 import { allowanceSeconds, applyReport, contentDone, enrollmentPercent, markdownSeconds, type UnitsSeen } from './progress';
 
 /** An enrollment as the learning screens need it, always one of the signed-in employee's own. */
@@ -52,6 +54,8 @@ export interface EnrollmentRow {
     flashcards: FlashcardDeck | null;
     /** Guided Learning courses only, with frozen checkpoint questions. */
     steps: FrozenGuidedStep[] | null;
+    /** Whether passing issues a certificate, as frozen at publish (ADR-018). */
+    certificate: CertificateConfig | null;
   };
 }
 
@@ -94,6 +98,7 @@ export class LearningService {
   constructor(
     @Inject(DB) private readonly db: DB,
     private readonly uow: UnitOfWork,
+    private readonly certificates: CertificateIssuer,
   ) {}
 
   /**
@@ -142,6 +147,7 @@ export class LearningService {
       test?: FrozenTest | null;
       flashcards?: FlashcardDeck | null;
       guided?: { steps?: FrozenGuidedStep[] } | null;
+      certificate?: CertificateConfig | null;
     };
     return {
       id: r.id,
@@ -164,6 +170,7 @@ export class LearningService {
         test: config.test && Array.isArray(config.test.questions) ? config.test : null,
         flashcards: config.flashcards && Array.isArray(config.flashcards.cards) ? config.flashcards : null,
         steps: config.guided && Array.isArray(config.guided.steps) ? config.guided.steps : null,
+        certificate: config.certificate?.enabled ? config.certificate : null,
       },
     };
   }
@@ -438,8 +445,8 @@ export class LearningService {
   }
 
   /**
-   * Called when an enrollment is passed: audits it, and completes the assignment once every one of
-   * its enrollments is passed.
+   * Called when an enrollment is passed: audits it, issues its certificate when the version has one
+   * (ADR-018), and completes the assignment once every one of its enrollments is passed.
    */
   async completed(ctx: UowContext, e: EnrollmentRow, attemptId: string | null): Promise<void> {
     await ctx.audit({
@@ -449,6 +456,22 @@ export class LearningService {
       details: { courseId: e.course.id, courseTitle: e.course.title, versionNumber: e.version.number, attemptId },
     });
     await ctx.emit({ aggregateType: 'enrollment', aggregateId: e.id, eventType: 'enrollment.completed', payload: { enrollmentId: e.id, courseId: e.course.id } });
+    await this.certificates.issue(ctx, {
+      enrollmentId: e.id,
+      tenantId: e.tenantId,
+      userId: e.userId,
+      course: { id: e.course.id, title: e.course.title },
+      version: {
+        id: e.version.id,
+        number: e.version.number,
+        moduleType: e.version.moduleType,
+        passingScore: e.version.passingScore,
+        estimatedHours: e.version.estimatedHours,
+        certificate: e.version.certificate,
+      },
+      attemptId,
+      now: new Date(),
+    });
     const open = await ctx.tx
       .selectFrom('enrollments')
       .select('id')

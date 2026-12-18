@@ -1,11 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { loadConfig } from './config';
+import { DEV_CERT_SIGNING_SECRET, loadConfig } from './config';
 
-const base = { JWT_SECRET: 'x'.repeat(40) };
+const base = { JWT_SECRET: 'x'.repeat(40), CERT_SIGNING_SECRET: 'c'.repeat(40) };
 
 describe('loadConfig', () => {
   it('refuses development login in production', () => {
     expect(() => loadConfig({ ...base, NODE_ENV: 'production', AUTH_DEV_LOGIN: 'true' })).toThrow(/AUTH_DEV_LOGIN/);
+  });
+
+  it('refuses to start in production without a certificate signing secret', () => {
+    expect(() => loadConfig({ JWT_SECRET: 'x'.repeat(40) })).toThrow(/CERT_SIGNING_SECRET is required/);
+    expect(() => loadConfig({ ...base, CERT_SIGNING_SECRET: 'short' })).toThrow(/CERT_SIGNING_SECRET must be at least 32/);
+    expect(loadConfig(base).CERT_SIGNING_SECRET).toBe('c'.repeat(40));
+  });
+
+  it('uses a fixed development signing secret outside production', () => {
+    expect(loadConfig({ JWT_SECRET: 'x'.repeat(40), NODE_ENV: 'development' }).CERT_SIGNING_SECRET).toBe(DEV_CERT_SIGNING_SECRET);
   });
 
   it('requires a long JWT secret', () => {

@@ -2,6 +2,7 @@ import type { AttemptHistory, LearningRecord, MatrixBlock } from '@skillforge/sh
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { Toaster } from '@/components/ui/Toast';
 import { useAuthStore } from '@/lib/authStore';
 import { makeUser } from '@/test/session';
@@ -45,13 +46,15 @@ function Harness({ block }: { block: MatrixBlock }) {
   const [open, setOpen] = useState<string | null>(null);
   const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }));
   return (
-    <QueryClientProvider client={client}>
-      <OpenCourseContext.Provider value={setOpen}>
-        <DayCellBlock blocks={[block]} />
-      </OpenCourseContext.Provider>
-      <CourseDetailsDrawer enrollmentId={open} onClose={() => setOpen(null)} />
-      <Toaster />
-    </QueryClientProvider>
+    <MemoryRouter>
+      <QueryClientProvider client={client}>
+        <OpenCourseContext.Provider value={setOpen}>
+          <DayCellBlock blocks={[block]} />
+        </OpenCourseContext.Provider>
+        <CourseDetailsDrawer enrollmentId={open} onClose={() => setOpen(null)} />
+        <Toaster />
+      </QueryClientProvider>
+    </MemoryRouter>
   );
 }
 
@@ -159,6 +162,7 @@ describe('CourseDetailsDrawer', () => {
           { key: 'step-think', type: 'REFLECTION', title: 'Reflect', status: 'OPEN', completedAt: null, tries: [], reflection: null },
         ],
       },
+      certificate: null,
     };
     vi.stubGlobal(
       'fetch',
@@ -184,6 +188,7 @@ describe('CourseDetailsDrawer', () => {
       moduleType: 'FLASHCARDS',
       flashcards: { total: 20, learned: 12, needed: 16, sessions: 3, totalAnswers: 41, lastActivityAt: '2026-12-16T09:00:00.000Z' },
       guided: null,
+      certificate: null,
     };
     vi.stubGlobal(
       'fetch',
@@ -194,5 +199,39 @@ describe('CourseDetailsDrawer', () => {
     expect(await screen.findByText('12 of 20 (16 needed)')).toBeInTheDocument();
     expect(screen.getByText('41')).toBeInTheDocument();
     expect(screen.getByText('3')).toBeInTheDocument();
+  });
+
+  it('shows the certificate of a passed course with Download and the verification page', async () => {
+    useAuthStore.getState().setSession('tok', makeUser('MANAGER'));
+    const record: LearningRecord = {
+      enrollmentId: ENROLLMENT,
+      moduleType: 'ASSET_QUIZ',
+      flashcards: null,
+      guided: null,
+      certificate: {
+        id: 'cert-1',
+        credentialUuid: '6f1c1f5e-1c55-4a3e-9d55-0d1f3b1f2a11',
+        recipient: { id: 'u1', fullName: 'Ravi Kumar' },
+        course: { id: 'c1', title: 'Security Awareness' },
+        versionNumber: 2,
+        issuedAt: '2026-12-16T10:00:00.000Z',
+        expiresAt: '2027-12-16T10:00:00.000Z',
+        status: 'VALID',
+        revokedAt: null,
+        revokeReason: null,
+        verifyPath: '/verify/6f1c1f5e-1c55-4a3e-9d55-0d1f3b1f2a11',
+      },
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async (input) => (String(input).endsWith('/learning-record') ? json(record) : json({ ...history, status: 'PASSED', entries: [] }))),
+    );
+    render(<Harness block={learningBlock} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Course details: Security Awareness' }));
+    const section = await screen.findByRole('region', { name: 'Certificate' });
+    expect(section).toHaveTextContent('Valid');
+    expect(section).toHaveTextContent('Issued on Dec 16, 2026 · Valid until Dec 16, 2027');
+    expect(screen.getByRole('button', { name: /Download PDF/ })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Verification page/ })).toHaveAttribute('href', '/verify/6f1c1f5e-1c55-4a3e-9d55-0d1f3b1f2a11');
   });
 });
