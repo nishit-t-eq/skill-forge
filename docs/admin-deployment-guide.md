@@ -20,6 +20,7 @@ Commands run as root (or with `sudo`) on the server unless a step says otherwise
 | TLS certificate covering `skillforge.equest.solutions` (`fullchain.pem`, `privkey.pem`) | IT, or Let's Encrypt | Step 5 |
 | The company's Google Workspace domain (the part after `@` in work email addresses) | IT | Steps 4 and 6 |
 | Google sign-in client ID and secret | Google Workspace admin ([Google sign-in](#7-set-up-google-sign-in)) | Step 7; not needed to go live, people can use passwords until then |
+| Optional: an SMTP relay and a sender address for emails | Google Workspace admin or the mail admin ([Turn email on](#turn-email-on)) | Emails about training; SkillForge works without them, email simply stays off |
 
 ## First installation (without Docker)
 
@@ -56,6 +57,7 @@ sha256sum -c skillforge-<version>.tar.gz.sha256
   - `STORAGE_QUOTA_GB=50`: space each company's files may take; `0` for no limit.
   - `STORAGE_PURGE_AFTER_DAYS=30`: deleted files are removed from disk after this many days, unless a published course uses them.
   - `UPLOAD_MAX_CONCURRENT_PER_USER=3`: uploads one person may run at once.
+- Optional email settings; leave `SMTP_HOST` empty to keep email off for now ([Turn email on](#turn-email-on)).
 
 ### 5. Install, start and connect nginx
 1. [README: steps 6 and 7](../README.md#deploy-without-docker): install the two services and activate the release:
@@ -159,6 +161,44 @@ limit, edit it in `/etc/skillforge/skillforge.env` (Docker: `deploy/.env.prod`),
 
 ### Turn password sign-in off or on
 Set `AUTH_PASSWORD_LOGIN=false` (or `true`) in `/etc/skillforge/skillforge.env`, then `systemctl restart skillforge-api`. Stored passwords are kept. More: [runbook section 11](operations-runbook.md#11-password-sign-in-fallback-to-google).
+
+### Turn email on
+SkillForge emails people about new training, due dates, overdue training (with a copy to the manager) and
+certificates. Email is off until `SMTP_HOST` is set; nothing else depends on it. More:
+[runbook section 17](operations-runbook.md#17-email-notifications).
+
+**1. Ask the Google Workspace admin for the SMTP relay** (Admin console → Apps → Google Workspace → Gmail →
+Routing → **SMTP relay service**). Send them this request:
+> Please add an SMTP relay entry for SkillForge: allowed senders "Only addresses in my domains"; authentication
+> "Only accept mail from the specified IP addresses" with the server's public IP address `<server public IP>`;
+> encryption "Require TLS encryption". Sender address: `skillforge@<your company domain>` (a real mailbox or a group
+> that people can reply to).
+
+Find the server's public IP address with `curl -s https://ifconfig.me` from the server (or ask IT if outgoing
+traffic goes through a gateway). If the company uses another mail server, ask its admin for the host name, port,
+whether a sign-in is needed, and an allowed sender address.
+
+**2. Add the settings** to `/etc/skillforge/skillforge.env` (Docker: `deploy/.env.prod`). Placeholders only; use the
+values you were given:
+```
+SMTP_HOST=smtp-relay.gmail.com
+SMTP_PORT=587
+SMTP_SECURE=false
+# Only if the relay asks for a sign-in (an IP-allowed Google relay does not):
+#SMTP_USER=
+#SMTP_PASSWORD=
+MAIL_FROM="SkillForge <skillforge@your-company.example>"
+#MAIL_MAX_PER_MINUTE=20
+```
+Keep the double quotes around `MAIL_FROM`: the value has spaces and `<` `>`, and the update scripts read the file
+with the shell. Keep the file at mode 600 if it holds `SMTP_PASSWORD`.
+
+**3. Restart and test.** `systemctl restart skillforge-api skillforge-worker` (Docker: `docker compose ... up -d`).
+The worker log shows `email notifications on`. Sign in as a Super Admin, open **Integrations & Retention** and press
+**Send test email to me**. If it fails, the reason is on screen; the runbook lists the usual ones (wrong port,
+sign-in refused, relay does not accept the server's IP address).
+
+To turn email off again, empty `SMTP_HOST` and restart. Waiting emails are then marked skipped, not sent later.
 
 ## Later: move to Docker
 Plan it once the setup without Docker has run well for a while. Uploaded files stay in the same folder.

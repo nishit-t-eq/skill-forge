@@ -16,7 +16,7 @@ API and worker containers). A server can move from the setup without Docker to D
 |---|---|---|---|---|
 | web | `skillforge-web` image | `nginx` package, `/etc/nginx/conf.d/skillforge.conf` | TLS, static app, proxies `/api` | `https://<host>/health` |
 | api | `skillforge-api` image | `skillforge-api` systemd service | REST API, file uploads and downloads | `GET /health` → `{status, checks:{mysql,redis,files}, details:{filesDiskSpace}}` (503 when degraded) |
-| worker | `skillforge-api` image (`node dist/worker.js`) | `skillforge-worker` systemd service | Outbox relay; removes unfinished uploads older than 24 hours; every 6 hours removes files deleted more than 30 days ago (section 13); later exports, emails, webhooks | logs `worker started` |
+| worker | `skillforge-api` image (`node dist/worker.js`) | `skillforge-worker` systemd service | Outbox relay; removes unfinished uploads older than 24 hours; every 6 hours removes files deleted more than 30 days ago (section 13); email notifications (section 17); later exports and webhooks | logs `worker started` |
 | mysql | `mysql:8.4` image | `mysql` service | Primary database, binary logs on (14 days) | `mysqladmin ping` |
 | redis | `redis:7-alpine` image | `redis-server` service | Sessions (refresh tokens), rate limits, sign-in state | `redis-cli ping` |
 
@@ -101,6 +101,7 @@ still works with the newer schema. Never edit an applied migration (the runner r
 | Google sign-in fails for everyone | API logs `GOOGLE_*` errors | Check client secret, redirect URI, server clock (`timedatectl`). Meanwhile people can sign in with a password (section 11) |
 | "Too many wrong passwords" for one person | Audit log, actions `auth.sign_in_failed` and `auth.account_locked` | Confirm with the person that the tries were theirs, then **Unlock** on Users & Roles; if not theirs, set a new temporary password instead |
 | Outbox count growing | worker logs | Restart worker; if one event keeps failing, the log shows its id |
+| Emails do not arrive | Email panel on Integrations & Retention; `last_error` | See section 17, "Common failures" |
 | Uploads fail with "The server is short of disk space" (`STORAGE_FULL`) | `df -h /var/lib/skillforge/files`; `/health` `details.filesDiskSpace` | See section 13, "Disk full" |
 | Uploads fail with "Your company has used its … GB of file space" (`QUOTA_EXCEEDED`) | Asset library line "x GB of y GB used" | See section 13, "Quota reached" |
 | Uploads fail with "Wait for your other uploads to finish" (`TOO_MANY_UPLOADS`) | Nothing to fix | The person has 3 uploads running; the app queues the rest. See section 13 |
@@ -440,3 +441,78 @@ the audit log. People with no change get no entry. To see imports, then everythi
 **Locking**: while an apply runs, the company's user rows are locked (`SELECT … FOR UPDATE`), so sign-ins that
 update `last_login_at` and other edits to people wait. With 2,000 rows this takes a few seconds at most. Avoid
 running a large import at the start of the working day.
+
+## 17. Email notifications
+The worker emails people about their training over SMTP (ADR-021). Email is **off** until `SMTP_HOST` is set; the
+API and the rest of the worker work the same either way.
+
+**Settings** (settings file; restart the API and the worker after a change)
+| Setting | Default | Notes |
+|---|---|---|
+| `SMTP_HOST` | empty = email off | Google Workspace relay: `smtp-relay.gmail.com`. Or the company mail server |
+| `SMTP_PORT` | `587` | 587 with STARTTLS is the usual choice; 465 needs `SMTP_SECURE=true`; 25 is often blocked by the network |
+| `SMTP_SECURE` | `false` | `true` only for port 465 (TLS from the start) |
+| `SMTP_USER`, `SMTP_PASSWORD` | empty | Only if the relay asks for a sign-in. Never logged, never shown on screen, removed from stored error text. Put a password with `$`, spaces or quotes in single quotes |
+| `MAIL_FROM` | empty | Required when `SMTP_HOST` is set, or the API and worker refuse to start. For example `"SkillForge <skillforge@your-company.example>"`, in double quotes in the settings file; the address must be one the relay accepts as a sender |
+| `MAIL_MAX_PER_MINUTE` | `20` | Most tries per minute across the whole server. Google's relay allows far more; keep it low on a shared mail server |
+
+At start the worker logs `email notifications on` with host, port and limit, or `email notifications off`.
+
+**How it works**
+- Events from the outbox (`assignment.created`, `certificate.issued`) and an hourly due-date check become rows in
+  `email_notifications`, one per dedupe key (`assignment.created:<assignment>`, `certificate.issued:<certificate>`,
+  `due-soon:<assignment>`, `overdue:<assignment>`, `overdue-manager:<assignment>`). A restart or a replayed event
+  never queues a second email.
+- Due soon: the due date is 1 to 3 days away (UTC dates), the assignment is active, at least one course is not
+  passed, and it was not assigned today. Overdue: the due date was 1 to 7 days ago with courses still unfinished;
+  the learner and the manager each get one.
+- Every 15 seconds the worker sends waiting emails that are due, within `MAIL_MAX_PER_MINUTE`. A failed try waits
+  1, 5, 15 and 40 minutes; after the 5th failure the email is **FAILED**. An email being sent is held for 10
+  minutes, so if the worker stops mid-send it is tried again (rarely, the person may get it twice).
+- Just before sending, the person is checked again: offboarded, suspended, deleted, no email address or turned
+  emails off means **SKIPPED** with the reason.
+
+**Statuses**
+| Status | Meaning |
+|---|---|
+| `PENDING` (Waiting) | Queued, or waiting for the next try after a failure |
+| `SENT` | The mail server accepted it. It does not prove the email reached the inbox |
+| `FAILED` | Five tries failed. `last_error` has the server's reply. It is not tried again |
+| `SKIPPED` | Not sent on purpose. `skip_reason`: `EMAIL_OFF` (no `SMTP_HOST`, also for emails waiting when email was turned off), `OPTED_OUT` (the person turned off "Email me about my training"), `INACTIVE` (offboarded, suspended or deleted), `NO_EMAIL` |
+
+Skipped emails are never sent later, so turning email on does not send a pile of old emails.
+
+**Check delivery**
+1. Sign in as a Super Admin, open **Integrations & Retention**. The **Email** panel shows on or off, the server, the
+   sender, counts for 7 days and the last 50 emails. Press **Send test email to me**: it is sent at once, the result
+   shows on screen and the attempt goes in the audit log (`email.test`).
+2. In the database:
+   `SELECT status, skip_reason, COUNT(*) FROM email_notifications WHERE created_at > NOW() - INTERVAL 1 DAY GROUP BY 1, 2;`
+   `SELECT created_at, template, tries, last_error FROM email_notifications WHERE status = 'FAILED' ORDER BY created_at DESC LIMIT 20;`
+3. Worker logs: `tried to send queued emails` with the count, `queued due-date emails`, or `sending emails failed`.
+
+**Common failures** (the reply is in `last_error` and on the Email panel)
+| Reply | Cause | Fix |
+|---|---|---|
+| `ECONNECTION` / `ETIMEDOUT` / `ECONNREFUSED` | Wrong host or port, or a firewall blocks outgoing mail | Check `SMTP_HOST` and `SMTP_PORT`; from the server, `nc -vz <host> 587`. Ask the network team to allow outgoing 587 |
+| `ESOCKET` with "wrong version number" | TLS setting does not match the port | Port 587 or 25: `SMTP_SECURE=false`. Port 465: `SMTP_SECURE=true` |
+| `EAUTH 535` | Wrong user name or password, or the relay does not take a sign-in | Fix `SMTP_USER`/`SMTP_PASSWORD`; for an IP-allowed relay leave both empty |
+| `550` / `5.7.1` "Invalid credentials for relay" / "relay access denied" | The relay does not accept this server | Google Workspace: the admin adds the server's public IP address to the SMTP relay service (admin guide). Company server: ask the mail admin to allow the IP |
+| `553` / "sender address rejected" | `MAIL_FROM` is not an address the relay allows | Use an address on the company's domain |
+| `421` / `450` / `4.7.0` "try again later" | The relay is limiting the server | Nothing to do: emails are tried again. Lower `MAIL_MAX_PER_MINUTE` if it happens often |
+| Everything `SKIPPED` with `EMAIL_OFF` | `SMTP_HOST` empty, or the worker was not restarted | Set the settings and restart the API and the worker |
+
+To send a FAILED email again after fixing the cause (the dedupe key keeps it from being queued twice):
+`UPDATE email_notifications SET status = 'PENDING', tries = 0, next_attempt_at = NOW() WHERE status = 'FAILED' AND created_at > NOW() - INTERVAL 2 DAY;`
+
+**Audit**
+| What | Audit action | Details |
+|---|---|---|
+| A person turns their training emails off or on | `user.notification_settings` | `emailTraining: { before, after }` |
+| A Super Admin sends a test email | `email.test` | `status` (SENT or FAILED) and the short error |
+
+Sending an email is a system action and is not audited; `email_notifications` is the record. The table grows by a
+few rows per assignment; no clean-up is needed at this size (later: the retention console).
+
+**Routes**: `GET /api/v1/admin/email` and `POST /api/v1/admin/email/test` (Super Admin, `integration:manage`; the test
+is limited to 5 a minute), `GET` and `PUT /api/v1/my/notification-settings` (anyone signed in, own setting only).

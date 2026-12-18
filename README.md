@@ -182,6 +182,46 @@ Google directory sync is built, and works on its own.
   person and a `user.update` entry (old and new value of each changed field) for each changed person, all linked by
   the same import ID, plus the usual `work_pattern.set` entry for each person whose hours changed. Details: [runbook section 16](docs/operations-runbook.md#16-people-import-from-a-csv-file).
 
+## Features: Email notifications
+SkillForge can email people about their training over SMTP (ADR-021), for example through the Google Workspace
+SMTP relay or the company mail server. **Email is off until `SMTP_HOST` is set**: nothing is sent, the app works as
+usual, and each email is recorded as **Skipped (email is off)**.
+
+| Email | Goes to | When |
+|---|---|---|
+| New training assigned | the learner | when a manager or admin assigns a bundle: what was assigned, the courses, start and due date, a link to My Learning |
+| Training due soon | the learner | once, 1 to 3 days before the due date, if courses are still unfinished (not for training assigned the same day) |
+| Training overdue | the learner, and a separate copy to their manager | once, the day after the due date (caught up for up to 7 days if the worker was stopped) |
+| Certificate issued | the learner | when a certificate is issued, with the link anyone can use to check it |
+
+- Emails are short plain text with a simple HTML version. Links use the server's address (`SERVER_NAME`). There are
+  no images and no tracking.
+- **Who gets email**: only active people with an email address. Offboarded and suspended people never get one.
+- **Turning emails off**: everyone has **Notifications** at the top of the page, next to **Change password**, with
+  **Email me about my training** (on by default). Managers' overdue copies follow the manager's own choice. The
+  change is recorded in the audit log (`user.notification_settings`).
+- **Email panel** (Super Admin, on **Integrations & Retention**): email on or off, the mail server, sender and limit
+  (never the user name or password), counts for the last 7 days, the last 50 emails with their status (Waiting,
+  Sent, Failed, Skipped and why) and **Send test email to me** (audited as `email.test`).
+- **Delivery**: the worker sends the emails, at most `MAIL_MAX_PER_MINUTE` a minute (20 by default). A failed email
+  is tried again after 1, 5, 15 and 40 minutes, then marked Failed. Each email is queued once, even if the worker
+  restarts. Sending an email is not written to the audit log; the email list is the record.
+- Not built yet: emails for exam review, finished exports and data purges (those features do not exist yet).
+
+Settings (all optional; empty `SMTP_HOST` = email off):
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `SMTP_HOST` | empty | mail server or relay, for example `smtp-relay.gmail.com` |
+| `SMTP_PORT` | `587` | `587` (STARTTLS), `465` (with `SMTP_SECURE=true`) or `25` |
+| `SMTP_SECURE` | `false` | `true` = TLS from the start (port 465); `false` = STARTTLS |
+| `SMTP_USER`, `SMTP_PASSWORD` | empty | sign-in for the mail server; leave empty when the relay allows the server by IP address |
+| `MAIL_FROM` | empty | sender, needed when `SMTP_HOST` is set, for example `"SkillForge <skillforge@your-company.example>"` (keep the double quotes in the settings file) |
+| `MAIL_MAX_PER_MINUTE` | `20` | most emails tried per minute |
+
+Details: [runbook section 17](docs/operations-runbook.md#17-email-notifications) and the
+[admin guide](docs/admin-deployment-guide.md#turn-email-on).
+
 ## Tests
 ```bash
 pnpm lint && pnpm typecheck && pnpm test
