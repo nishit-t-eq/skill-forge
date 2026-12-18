@@ -16,6 +16,8 @@ export function useProgressReporter(
   enrollmentId: string,
   item: LearnerContentItem | null,
   onResult?: (r: ProgressResult) => void,
+  /** Set for the file of a Guided Learning step. */
+  stepKey?: string,
 ): ViewerProgress {
   const queryClient = useQueryClient();
   const page = useRef(1);
@@ -32,13 +34,13 @@ export function useProgressReporter(
     async (opening = false) => {
       if (!assetId || !kind) return;
       let report: ProgressReport;
-      if (kind === 'PDF') report = { kind, assetId, page: page.current };
+      if (kind === 'PDF') report = { kind, assetId, stepKey, page: page.current };
       else if (kind === 'VIDEO') {
         const now = video.current?.currentTime ?? 0;
         const from = opening || !video.current || video.current.paused ? now : videoFrom.current;
-        report = { kind, assetId, from, to: now };
+        report = { kind, assetId, stepKey, from, to: now };
         videoFrom.current = now;
-      } else report = { kind, assetId, reachedEnd: reachedEnd.current };
+      } else report = { kind, assetId, stepKey, reachedEnd: reachedEnd.current };
       try {
         const result = await learningApi.report(enrollmentId, report);
         queryClient.setQueryData<LearnerEnrollment>(learningKeys.enrollment(enrollmentId), (old) =>
@@ -59,7 +61,7 @@ export function useProgressReporter(
         // A missed report only delays credit; the next one carries on.
       }
     },
-    [assetId, kind, enrollmentId, queryClient],
+    [assetId, kind, enrollmentId, queryClient, stepKey],
   );
 
   useEffect(() => {

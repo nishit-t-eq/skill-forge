@@ -1,4 +1,4 @@
-import type { AttemptHistory, MatrixBlock } from '@skillforge/shared';
+import type { AttemptHistory, LearningRecord, MatrixBlock } from '@skillforge/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
@@ -133,5 +133,66 @@ describe('CourseDetailsDrawer', () => {
 
     render(<Harness block={{ kind: 'PROJECT', title: 'Client portal', hours: 4 }} />);
     expect(screen.getByText('Client portal').closest('li')?.querySelector('button')).toBeNull();
+  });
+
+  it('shows flashcard progress, or each guided step with its tries and reflection, instead of attempts', async () => {
+    useAuthStore.getState().setSession('tok', makeUser('MANAGER'));
+    const guided: LearningRecord = {
+      enrollmentId: ENROLLMENT,
+      moduleType: 'GUIDED_LEARNING',
+      flashcards: null,
+      guided: {
+        steps: [
+          { key: 'step-read', type: 'READING', title: 'Basics', status: 'DONE', completedAt: '2026-12-15T09:00:00.000Z', tries: [], reflection: null },
+          {
+            key: 'step-check',
+            type: 'CHECKPOINT',
+            title: 'Check',
+            status: 'DONE',
+            completedAt: '2026-12-15T10:00:00.000Z',
+            tries: [
+              { score: 33.33, passed: false, at: '2026-12-15T09:30:00.000Z' },
+              { score: 100, passed: true, at: '2026-12-15T10:00:00.000Z' },
+            ],
+            reflection: null,
+          },
+          { key: 'step-think', type: 'REFLECTION', title: 'Reflect', status: 'OPEN', completedAt: null, tries: [], reflection: null },
+        ],
+      },
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async (input) =>
+        String(input).endsWith('/learning-record') ? json(guided) : json({ ...history, course: { id: 'c2', title: 'Product Pitch Mastery' }, status: 'IN_PROGRESS', entries: [] }),
+      ),
+    );
+    render(<Harness block={{ ...learningBlock, title: 'Product Pitch Mastery' }} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Course details: Product Pitch Mastery' }));
+    expect(await screen.findByText('1. Basics')).toBeInTheDocument();
+    expect(screen.getByText(/Checkpoint questions · Done/)).toBeInTheDocument();
+    expect(screen.getByText(/Try 1: 33.33% · Not passed/)).toBeInTheDocument();
+    expect(screen.getByText(/Try 2: 100% · Passed/)).toBeInTheDocument();
+    expect(screen.getByText(/Reflection · Current step/)).toBeInTheDocument();
+    expect(screen.queryByText(/attempts used/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('form', { name: 'Change attempt limit' })).not.toBeInTheDocument();
+  });
+
+  it('shows deck progress for a Flashcards course', async () => {
+    useAuthStore.getState().setSession('tok', makeUser('MANAGER'));
+    const deck: LearningRecord = {
+      enrollmentId: ENROLLMENT,
+      moduleType: 'FLASHCARDS',
+      flashcards: { total: 20, learned: 12, needed: 16, sessions: 3, totalAnswers: 41, lastActivityAt: '2026-12-16T09:00:00.000Z' },
+      guided: null,
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async (input) => (String(input).endsWith('/learning-record') ? json(deck) : json({ ...history, status: 'IN_PROGRESS', entries: [] }))),
+    );
+    render(<Harness block={learningBlock} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Course details: Security Awareness' }));
+    expect(await screen.findByText('12 of 20 (16 needed)')).toBeInTheDocument();
+    expect(screen.getByText('41')).toBeInTheDocument();
+    expect(screen.getByText('3')).toBeInTheDocument();
   });
 });

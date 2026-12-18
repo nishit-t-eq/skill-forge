@@ -1,5 +1,6 @@
 import {
   ASSET_KIND_LABELS,
+  GUIDED_STEP_LABELS,
   MODULE_TYPE_LABELS,
   updateCourseDetailsSchema,
   updateDraftSchema,
@@ -7,6 +8,9 @@ import {
   type ChangeSummaryEntry,
   type ContentItem,
   type AuthorableModuleType,
+  type FlashcardDeck,
+  type GuidedConfig,
+  type ModuleTypeCode,
   type TestConfig,
   type CourseDetail,
   type PublishProblem,
@@ -22,8 +26,10 @@ import { Drawer } from '@/components/ui/Drawer';
 import { StateMessage } from '@/components/ui/StateMessage';
 import { toast } from '@/components/ui/Toast';
 import { api, ApiError } from '@/lib/apiClient';
+import { CardsTab } from './CardsTab';
 import { CourseStatus } from './CoursesPage';
 import { courseApi, courseKeys } from './courseApi';
+import { StepsTab } from './StepsTab';
 import { TestTab } from './TestTab';
 
 const inputClass =
@@ -49,6 +55,8 @@ interface Form {
   isProctored: boolean;
   items: ContentItem[];
   test: TestConfig | null;
+  flashcards: FlashcardDeck | null;
+  guided: GuidedConfig | null;
 }
 
 const text = (n: number | null) => (n == null ? '' : String(n));
@@ -68,6 +76,8 @@ function fromDetail(c: CourseDetail): Form {
     isProctored: c.draft.isProctored,
     items: c.draft.config.contentItems,
     test: c.draft.config.test ?? null,
+    flashcards: c.draft.config.flashcards ?? null,
+    guided: c.draft.config.guided ?? null,
   };
 }
 
@@ -82,7 +92,7 @@ const detailsOf = (f: Form) => ({
 });
 
 const draftOf = (f: Form) => ({
-  config: { contentItems: f.items, test: f.test },
+  config: { contentItems: f.items, test: f.test, flashcards: f.flashcards, guided: f.guided },
   estimatedHours: num(f.estimatedHours),
   passingScore: num(f.passingScore),
   maxAttempts: f.unlimitedAttempts ? null : num(f.maxAttempts),
@@ -90,8 +100,15 @@ const draftOf = (f: Form) => ({
   isProctored: f.isProctored,
 });
 
-const TABS = ['Details', 'Content', 'Test', 'Settings', 'Versions'] as const;
-type Tab = (typeof TABS)[number];
+type Tab = 'Details' | 'Content' | 'Test' | 'Settings' | 'Cards' | 'Steps' | 'Versions';
+
+/** The tabs a course type uses (spec Part 3 section 9): tabs that do not apply are hidden. */
+export const tabsFor = (moduleType: ModuleTypeCode): Tab[] =>
+  moduleType === 'FLASHCARDS'
+    ? ['Details', 'Content', 'Cards', 'Versions']
+    : moduleType === 'GUIDED_LEARNING'
+      ? ['Details', 'Steps', 'Versions']
+      : ['Details', 'Content', 'Test', 'Settings', 'Versions'];
 
 function Field({
   label,
@@ -165,7 +182,7 @@ export function CourseEditorPage() {
   const library = useQuery({
     queryKey: ['assets', '', ''],
     queryFn: ({ signal }) => api.get<AssetItem[]>('/assets', undefined, signal),
-    enabled: tab === 'Content',
+    enabled: tab === 'Content' || tab === 'Cards' || tab === 'Steps',
   });
   const versions = useQuery({
     queryKey: courseKeys.versions(courseId),
@@ -266,6 +283,23 @@ export function CourseEditorPage() {
         'Check the details: the title needs at least 3 characters, tags up to 40 characters each.',
       );
     if (!r.success) {
+      const issue = r.error.issues[0];
+      if (
+        issue &&
+        issue.path[0] === 'config' &&
+        (issue.path[1] === 'flashcards' || issue.path[1] === 'guided')
+      ) {
+        const n = typeof issue.path[3] === 'number' ? issue.path[3] + 1 : null;
+        const what =
+          issue.path[1] === 'flashcards'
+            ? n
+              ? `card ${n}`
+              : 'the deck settings'
+            : n
+              ? `step ${n}`
+              : 'the steps';
+        return setFormError(`Check ${what}: ${issue.message}.`);
+      }
       return setFormError(
         'Check the settings: hours from 0.5 to 200 in steps of 0.5, pass mark from 0 to 100, attempts from 1 to 100, time limit from 1 to 600 minutes.',
       );
@@ -375,7 +409,7 @@ export function CourseEditorPage() {
           aria-label="Course editor"
           className="flex gap-1 border-b border-border-subtle px-4"
         >
-          {TABS.map((t) => (
+          {tabsFor(c.draft.moduleType).map((t) => (
             <button
               key={t}
               role="tab"
@@ -575,6 +609,24 @@ export function CourseEditorPage() {
             />
           )}
 
+          {tab === 'Cards' && form.flashcards && (
+            <CardsTab
+              deck={form.flashcards}
+              library={library.data ?? []}
+              names={names}
+              onChange={(flashcards) => set({ flashcards })}
+            />
+          )}
+
+          {tab === 'Steps' && form.guided && (
+            <StepsTab
+              guided={form.guided}
+              library={library.data ?? []}
+              names={names}
+              onChange={(guided) => set({ guided })}
+            />
+          )}
+
           {tab === 'Settings' && (
             <div className="grid max-w-2xl gap-4">
               <Field
@@ -710,16 +762,44 @@ export function CourseEditorPage() {
           <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
             <dt className="text-fg-secondary">Estimated hours</dt>
             <dd className="text-fg">{versionDetail.data.estimatedHours}</dd>
-            <dt className="text-fg-secondary">Pass mark</dt>
-            <dd className="text-fg">{versionDetail.data.passingScore ?? '—'}</dd>
-            <dt className="text-fg-secondary">Allowed attempts</dt>
-            <dd className="text-fg">{versionDetail.data.maxAttempts ?? 'Unlimited'}</dd>
-            <dt className="text-fg-secondary">Time limit</dt>
-            <dd className="text-fg">
-              {versionDetail.data.timeLimitMinutes
-                ? `${versionDetail.data.timeLimitMinutes} minutes`
-                : 'None'}
-            </dd>
+            {versionDetail.data.config.flashcards && (
+              <>
+                <dt className="text-fg-secondary">Cards</dt>
+                <dd className="text-fg">
+                  {versionDetail.data.config.flashcards.cards.length},{' '}
+                  {versionDetail.data.config.flashcards.cardsPerSession} per session,{' '}
+                  {versionDetail.data.config.flashcards.masteryPct}% to learn
+                </dd>
+              </>
+            )}
+            {versionDetail.data.config.guided && (
+              <>
+                <dt className="text-fg-secondary">Steps</dt>
+                <dd className="text-fg">
+                  <ol className="list-decimal pl-5">
+                    {versionDetail.data.config.guided.steps.map((st) => (
+                      <li key={st.key}>
+                        {st.title} ({GUIDED_STEP_LABELS[st.type]})
+                      </li>
+                    ))}
+                  </ol>
+                </dd>
+              </>
+            )}
+            {!versionDetail.data.config.flashcards && !versionDetail.data.config.guided && (
+              <>
+                <dt className="text-fg-secondary">Pass mark</dt>
+                <dd className="text-fg">{versionDetail.data.passingScore ?? '—'}</dd>
+                <dt className="text-fg-secondary">Allowed attempts</dt>
+                <dd className="text-fg">{versionDetail.data.maxAttempts ?? 'Unlimited'}</dd>
+                <dt className="text-fg-secondary">Time limit</dt>
+                <dd className="text-fg">
+                  {versionDetail.data.timeLimitMinutes
+                    ? `${versionDetail.data.timeLimitMinutes} minutes`
+                    : 'None'}
+                </dd>
+              </>
+            )}
             <dt className="text-fg-secondary">Files</dt>
             <dd className="text-fg">
               {versionDetail.data.config.contentItems.length === 0

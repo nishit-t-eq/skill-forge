@@ -12,16 +12,33 @@ import { toast } from '@/components/ui/Toast';
 import { AssetViewer } from '@/features/content-studio/viewer/AssetViewer';
 import { ApiError } from '@/lib/apiClient';
 import { humanize } from '@/lib/formatters';
+import { FlashcardSession, FlashcardsCard, useFlashcardSession } from './FlashcardPlayer';
+import { GuidedPlayer } from './GuidedPlayer';
 import { learningApi, learningKeys } from './learningApi';
 import { useProgressReporter } from './useProgressReporter';
 
 /** "2 of 3 attempts used", or with no limit "2 attempts used, no limit" (spec 5.6). */
 export const attemptsText = (used: number, allowed: number | null) =>
-  allowed == null ? `${used} attempt${used === 1 ? '' : 's'} used, no limit` : `${used} of ${allowed} attempts used`;
+  allowed == null
+    ? `${used} attempt${used === 1 ? '' : 's'} used, no limit`
+    : `${used} of ${allowed} attempts used`;
 
-const dateTime = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const dateTime = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+});
 
-function ItemRow({ item, active, onOpen }: { item: LearnerContentItem; active: boolean; onOpen: () => void }) {
+function ItemRow({
+  item,
+  active,
+  onOpen,
+}: {
+  item: LearnerContentItem;
+  active: boolean;
+  onOpen: () => void;
+}) {
   const main = item.role === 'PRIMARY';
   const done = main ? item.percent >= item.requiredPct : item.percent > 0;
   return (
@@ -30,12 +47,21 @@ function ItemRow({ item, active, onOpen }: { item: LearnerContentItem; active: b
         type="button"
         onClick={onOpen}
         aria-current={active ? 'true' : undefined}
-        className={cx('flex w-full items-center gap-3 rounded-md px-3 py-2 text-left', active ? 'bg-brand-soft' : 'hover:bg-surface-hover')}
+        className={cx(
+          'flex w-full items-center gap-3 rounded-md px-3 py-2 text-left',
+          active ? 'bg-brand-soft' : 'hover:bg-surface-hover',
+        )}
       >
-        {done ? <CircleCheck size={16} className="text-brand" aria-label="Done" /> : <Play size={16} className="text-fg-secondary" aria-hidden="true" />}
+        {done ? (
+          <CircleCheck size={16} className="text-brand" aria-label="Done" />
+        ) : (
+          <Play size={16} className="text-fg-secondary" aria-hidden="true" />
+        )}
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-medium text-fg">{item.name}</span>
-          <span className="block text-xs text-fg-secondary">{main ? `Main, ${item.requiredPct}% needed` : 'Extra reading'}</span>
+          <span className="block text-xs text-fg-secondary">
+            {main ? `Main, ${item.requiredPct}% needed` : 'Extra reading'}
+          </span>
         </span>
         <span className="text-xs text-fg-secondary">{item.percent}%</span>
       </button>
@@ -48,7 +74,13 @@ function Viewer({ enrollmentId, item }: { enrollmentId: string; item: LearnerCon
     if (r.testUnlocked) toast.success('The test is open now.');
     else if (r.status === 'PASSED') toast.success('Course complete. Well done!');
   });
-  return <AssetViewer key={item.assetId} asset={{ id: item.assetId, name: item.name, kind: item.kind as AssetKind }} progress={progress} />;
+  return (
+    <AssetViewer
+      key={item.assetId}
+      asset={{ id: item.assetId, name: item.name, kind: item.kind as AssetKind }}
+      progress={progress}
+    />
+  );
 }
 
 function TestCard({ e }: { e: LearnerEnrollment }) {
@@ -62,7 +94,10 @@ function TestCard({ e }: { e: LearnerEnrollment }) {
       void queryClient.invalidateQueries({ queryKey: learningKeys.enrollment(e.id) });
       navigate(`attempts/${attempt.id}`);
     },
-    onError: (err) => toast.error(err instanceof ApiError ? err.message : 'Could not start the test. Please try again.'),
+    onError: (err) =>
+      toast.error(
+        err instanceof ApiError ? err.message : 'Could not start the test. Please try again.',
+      ),
   });
   const practice = e.course.moduleType === 'PRACTICE_TEST';
   return (
@@ -77,7 +112,9 @@ function TestCard({ e }: { e: LearnerEnrollment }) {
         <dt className="text-fg-secondary">Pass mark</dt>
         <dd className="text-fg">{test.passingScore}%</dd>
         <dt className="text-fg-secondary">Time limit</dt>
-        <dd className="text-fg">{test.timeLimitMinutes ? `${test.timeLimitMinutes} minutes` : 'None'}</dd>
+        <dd className="text-fg">
+          {test.timeLimitMinutes ? `${test.timeLimitMinutes} minutes` : 'None'}
+        </dd>
         <dt className="text-fg-secondary">Attempts</dt>
         <dd className="text-fg">{attemptsText(test.attemptsUsed, test.allowedAttempts)}</dd>
       </dl>
@@ -92,24 +129,35 @@ function TestCard({ e }: { e: LearnerEnrollment }) {
         </p>
       ) : (
         <Button variant="primary" disabled={start.isPending} onClick={() => start.mutate()}>
-          <Play size={14} aria-hidden="true" /> {test.attemptsUsed > 0 ? 'Try again' : 'Start the test'}
+          <Play size={14} aria-hidden="true" />{' '}
+          {test.attemptsUsed > 0 ? 'Try again' : 'Start the test'}
         </Button>
       )}
       {e.attempts.length > 0 && (
-        <ul aria-label="Your attempts" className="divide-y divide-border-subtle rounded-md border border-border-subtle text-sm">
+        <ul
+          aria-label="Your attempts"
+          className="divide-y divide-border-subtle rounded-md border border-border-subtle text-sm"
+        >
           {e.attempts.map((a) => (
             <li key={a.id}>
-              <Link to={`attempts/${a.id}`} className="flex items-center gap-3 px-3 py-2 hover:bg-surface-hover">
+              <Link
+                to={`attempts/${a.id}`}
+                className="flex items-center gap-3 px-3 py-2 hover:bg-surface-hover"
+              >
                 <span className="flex-1 text-fg">
                   Attempt {a.attemptNumber}
-                  <span className="block text-xs text-fg-secondary">{dateTime.format(new Date(a.startedAt))}</span>
+                  <span className="block text-xs text-fg-secondary">
+                    {dateTime.format(new Date(a.startedAt))}
+                  </span>
                 </span>
                 {a.status === 'IN_PROGRESS' ? (
                   <Pill tone="brand">In progress</Pill>
                 ) : (
                   <>
                     <span className="text-fg">{a.score}%</span>
-                    <Pill tone={a.passed ? 'dedicated' : 'review'}>{a.passed ? 'Passed' : 'Not passed'}</Pill>
+                    <Pill tone={a.passed ? 'dedicated' : 'review'}>
+                      {a.passed ? 'Passed' : 'Not passed'}
+                    </Pill>
                   </>
                 )}
               </Link>
@@ -121,57 +169,121 @@ function TestCard({ e }: { e: LearnerEnrollment }) {
   );
 }
 
-/** Course player (spec 5.4): the files with their progress, then the test once the main files are done. */
+/**
+ * Course player (spec 5.4): the files with their progress, then the test once the main files are done.
+ * Flashcards courses show the deck after the files; Guided Learning courses show their steps (Part 3).
+ */
 export function CoursePlayerPage() {
   const { enrollmentId = '' } = useParams();
-  const query = useQuery({ queryKey: learningKeys.enrollment(enrollmentId), queryFn: ({ signal }) => learningApi.enrollment(enrollmentId, signal) });
+  const query = useQuery({
+    queryKey: learningKeys.enrollment(enrollmentId),
+    queryFn: ({ signal }) => learningApi.enrollment(enrollmentId, signal),
+  });
   const [openId, setOpenId] = useState<string | null>(null);
 
-  if (query.isPending) return <div role="status" aria-label="Loading the course" className="skeleton h-96" />;
+  if (query.isPending)
+    return <div role="status" aria-label="Loading the course" className="skeleton h-96" />;
   if (query.isError) {
     return (
       <Card>
-        <StateMessage role="alert" icon={TriangleAlert} title="Could not open this course" body={query.error.message} action={<Link to="/my-learning">Back to My Learning</Link>} />
+        <StateMessage
+          role="alert"
+          icon={TriangleAlert}
+          title="Could not open this course"
+          body={query.error.message}
+          action={<Link to="/my-learning">Back to My Learning</Link>}
+        />
       </Card>
     );
   }
-  const e = query.data;
-  const firstOpen = e.contentItems.find((i) => i.role === 'PRIMARY' && i.percent < i.requiredPct) ?? e.contentItems[0] ?? null;
+  return <CourseView e={query.data} openId={openId} setOpenId={setOpenId} />;
+}
+
+function CourseView({
+  e,
+  openId,
+  setOpenId,
+}: {
+  e: LearnerEnrollment;
+  openId: string | null;
+  setOpenId: (id: string) => void;
+}) {
+  const session = useFlashcardSession(e);
+  const firstOpen =
+    e.contentItems.find((i) => i.role === 'PRIMARY' && i.percent < i.requiredPct) ??
+    e.contentItems[0] ??
+    null;
   const active = e.contentItems.find((i) => i.assetId === openId) ?? firstOpen;
 
   return (
     <div className="space-y-4">
-      <Link to="/my-learning" className="inline-flex items-center gap-1 text-sm text-brand hover:underline">
+      <Link
+        to="/my-learning"
+        className="inline-flex items-center gap-1 text-sm text-brand hover:underline"
+      >
         <ArrowLeft size={14} aria-hidden="true" /> My Learning
       </Link>
       <header className="flex flex-wrap items-center gap-3">
         <h1 className="text-2xl font-semibold text-fg">{e.course.title}</h1>
-        <Pill tone={e.status === 'PASSED' ? 'dedicated' : e.status === 'FAILED' ? 'review' : 'brand'}>{humanize(e.status)}</Pill>
+        <Pill
+          tone={e.status === 'PASSED' ? 'dedicated' : e.status === 'FAILED' ? 'review' : 'brand'}
+        >
+          {humanize(e.status)}
+        </Pill>
         <span className="text-sm text-fg-secondary">{e.progressPct}% done</span>
       </header>
-      {e.course.description && <p className="max-w-3xl text-sm text-fg-secondary">{e.course.description}</p>}
-      <div className="grid gap-4 lg:grid-cols-[18rem_1fr]">
-        <div className="space-y-4">
-          {e.contentItems.length > 0 && (
-            <Card className="p-2">
-              <h2 className="px-3 py-2 text-sm font-semibold text-fg">Content</h2>
-              <ul aria-label="Course files" className="space-y-1">
-                {e.contentItems.map((i) => (
-                  <ItemRow key={i.assetId} item={i} active={i.assetId === active?.assetId} onOpen={() => setOpenId(i.assetId)} />
-                ))}
-              </ul>
-            </Card>
-          )}
-          {e.test && <TestCard e={e} />}
+      {e.course.description && (
+        <p className="max-w-3xl text-sm text-fg-secondary">{e.course.description}</p>
+      )}
+      {e.steps ? (
+        <GuidedPlayer e={e} />
+      ) : (
+        <div className="grid gap-4 lg:grid-cols-[18rem_1fr]">
+          <div className="space-y-4">
+            {e.contentItems.length > 0 && (
+              <Card className="p-2">
+                <h2 className="px-3 py-2 text-sm font-semibold text-fg">Content</h2>
+                <ul aria-label="Course files" className="space-y-1">
+                  {e.contentItems.map((i) => (
+                    <ItemRow
+                      key={i.assetId}
+                      item={i}
+                      active={i.assetId === active?.assetId}
+                      onOpen={() => setOpenId(i.assetId)}
+                    />
+                  ))}
+                </ul>
+              </Card>
+            )}
+            {e.test && <TestCard e={e} />}
+            {e.flashcards && (
+              <FlashcardsCard e={e} onStart={session.start} starting={session.starting} />
+            )}
+          </div>
+          <Card className="min-h-72 p-4">
+            {session.cards ? (
+              <FlashcardSession
+                key={session.cards.map((c) => c.key).join()}
+                e={e}
+                cards={session.cards}
+                onClose={session.close}
+              />
+            ) : active ? (
+              <Viewer enrollmentId={e.id} item={active} />
+            ) : (
+              <StateMessage
+                icon={ClipboardCheck}
+                title="No files to read"
+                body={
+                  e.flashcards
+                    ? 'Start a flashcard session when you are ready.'
+                    : 'This course is only a test. Start it when you are ready.'
+                }
+              />
+            )}
+          </Card>
         </div>
-        <Card className="min-h-72 p-4">
-          {active ? (
-            <Viewer enrollmentId={e.id} item={active} />
-          ) : (
-            <StateMessage icon={ClipboardCheck} title="No files to read" body="This course is only a test. Start it when you are ready." />
-          )}
-        </Card>
-      </div>
+      )}
     </div>
   );
 }

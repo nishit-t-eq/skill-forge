@@ -1,10 +1,22 @@
-import type { LearnerAttempt, LearnerEnrollment, ProgressReport, ProgressResult } from '@skillforge/shared';
+import type {
+  CheckpointTryInput,
+  FlashcardAnswer,
+  FlashcardAnswerResult,
+  FlashcardSessionResponse,
+  LearnerAttempt,
+  LearnerEnrollment,
+  LearnerStepDetail,
+  ProgressReport,
+  ProgressResult,
+  StepResult,
+} from '@skillforge/shared';
 import { api } from '@/lib/apiClient';
 
 export const learningKeys = {
   assignments: ['my-assignments'] as const,
   enrollment: (id: string) => ['my-enrollment', id] as const,
   attempt: (id: string) => ['my-attempt', id] as const,
+  step: (enrollmentId: string, key: string) => ['my-step', enrollmentId, key] as const,
 };
 
 export const learningApi = {
@@ -15,4 +27,11 @@ export const learningApi = {
   saveAnswer: (attemptId: string, questionKey: string, optionIds: string[]) =>
     api.put<{ savedAt: string }>(`/my/attempts/${attemptId}/answers/${questionKey}`, { optionIds }),
   submit: (attemptId: string) => api.post<LearnerAttempt>(`/my/attempts/${attemptId}/submit`),
+  flashcardSession: (id: string) => api.post<FlashcardSessionResponse>(`/my/enrollments/${id}/flashcards/session`),
+  flashcardAnswer: (id: string, cardKey: string, answer: FlashcardAnswer) =>
+    api.post<FlashcardAnswerResult>(`/my/enrollments/${id}/flashcards/answers`, { cardKey, answer }),
+  step: (id: string, key: string, signal?: AbortSignal) => api.get<LearnerStepDetail>(`/my/enrollments/${id}/steps/${key}`, undefined, signal),
+  stepDone: (id: string, key: string) => api.post<StepResult>(`/my/enrollments/${id}/steps/${key}/done`),
+  checkpoint: (id: string, key: string, input: CheckpointTryInput) => api.post<StepResult>(`/my/enrollments/${id}/steps/${key}/checkpoint`, input),
+  reflection: (id: string, key: string, text: string) => api.post<StepResult>(`/my/enrollments/${id}/steps/${key}/reflection`, { text }),
 };
