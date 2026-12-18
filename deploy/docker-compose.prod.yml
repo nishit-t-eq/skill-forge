@@ -21,6 +21,11 @@ x-api-env: &api-env
   AUTH_PASSWORD_LOGIN: ${AUTH_PASSWORD_LOGIN:-true}
   LOG_LEVEL: info
   FILE_STORAGE_DIR: /var/lib/skillforge/files
+  # Storage limits and purge (runbook section 13); empty means the built-in default.
+  STORAGE_MIN_FREE_MB: ${STORAGE_MIN_FREE_MB:-}
+  STORAGE_QUOTA_GB: ${STORAGE_QUOTA_GB:-}
+  STORAGE_PURGE_AFTER_DAYS: ${STORAGE_PURGE_AFTER_DAYS:-}
+  UPLOAD_MAX_CONCURRENT_PER_USER: ${UPLOAD_MAX_CONCURRENT_PER_USER:-}
 
 # Uploaded files live in a folder on the server (ADR-011), not in a Docker volume, so the same
 # folder works with and without Docker and the nightly backup copies it the same way.

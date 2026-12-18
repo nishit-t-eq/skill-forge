@@ -180,6 +180,33 @@ export interface UploadAssetResponse {
   duplicateOf: { id: string; name: string } | null;
 }
 
+/** Space the company's files take on the server, against its quota (null = no quota). */
+export interface AssetStorageUsage {
+  usedBytes: number;
+  quotaBytes: number | null;
+}
+
+const GB = 1024 ** 3;
+
+/** Whether adding `incomingBytes` would take the company past its quota. A null or zero quota means no limit. */
+export function exceedsQuota(usedBytes: number, incomingBytes: number, quotaBytes: number | null): boolean {
+  if (!quotaBytes || quotaBytes <= 0) return false;
+  return usedBytes + incomingBytes > quotaBytes;
+}
+
+function gb(bytes: number): string {
+  const v = bytes / GB;
+  if (v === 0) return '0';
+  if (v < 0.1) return '< 0.1';
+  return v >= 100 ? String(Math.round(v)) : String(Math.round(v * 10) / 10);
+}
+
+/** "12.4 GB of 50 GB used", or "12.4 GB used" without a quota. */
+export function storageUsageLabel(usage: AssetStorageUsage): string {
+  if (!usage.quotaBytes) return `${gb(usage.usedBytes)} GB used`;
+  return `${gb(usage.usedBytes)} GB of ${gb(usage.quotaBytes)} GB used`;
+}
+
 export interface CourseListItem {
   id: string;
   title: string;

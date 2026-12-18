@@ -81,6 +81,13 @@ describe('LocalDiskStorage', () => {
   });
   afterAll(() => rm(root, { recursive: true, force: true }));
 
+  it('reports the free space of the volume, and removing a missing file is not an error', async () => {
+    const free = await storage.freeBytes();
+    expect(Number.isSafeInteger(free)).toBe(true);
+    expect(free).toBeGreaterThan(0);
+    await expect(storage.remove(`tenants/${TENANT}/assets/2026/01/${TENANT}`)).resolves.toBeUndefined();
+  });
+
   it('receives, hashes, commits under a generated key and reads ranges back', async () => {
     const data = Buffer.from('0123456789abcdef');
     const temp = await storage.receive(Readable.from([data.subarray(0, 5), data.subarray(5)]), 1000);

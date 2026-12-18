@@ -1,5 +1,6 @@
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import Redis from 'ioredis';
 import { generateKeyPair, SignJWT, exportJWK, createLocalJWKSet, type JWK } from 'jose';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { sql } from 'kysely';
@@ -12,6 +13,25 @@ import { newId } from '../db/ids';
 import { addDays } from '@skillforge/shared';
 import { DEMO_DOMAIN, seedDemo } from '../seed/demo-seed';
 
+export const TEST_REDIS_URL = process.env.TEST_REDIS_URL ?? 'redis://127.0.0.1:6379/1';
+const TEST_REDIS_PREFIX = 'sftest:';
+
+/**
+ * Clears per-minute rate-limit windows and upload counters, so one test file's uploads and sign-ins
+ * do not count against the next file run in the same minute.
+ */
+async function resetRedisCounters(): Promise<void> {
+  const redis = new Redis(TEST_REDIS_URL, { maxRetriesPerRequest: 2 });
+  try {
+    for (const pattern of [`${TEST_REDIS_PREFIX}rl:*`, `${TEST_REDIS_PREFIX}uploads:*`]) {
+      const keys = await redis.keys(pattern);
+      if (keys.length > 0) await redis.del(...keys);
+    }
+  } finally {
+    redis.disconnect();
+  }
+}
+
 export const TEST_DB_URL = process.env.TEST_DATABASE_URL ?? 'mysql://skillforge:skillforge@127.0.0.1:3306/skillforge_test';
 export const GOOGLE_CLIENT = 'test-client.apps.googleusercontent.com';
 
@@ -22,8 +42,8 @@ export function testConfig(overrides: Record<string, string> = {}): AppConfig {
   return loadConfig({
     NODE_ENV: 'test',
     DATABASE_URL: TEST_DB_URL,
-    REDIS_URL: process.env.TEST_REDIS_URL ?? 'redis://127.0.0.1:6379/1',
-    REDIS_KEY_PREFIX: 'sftest:',
+    REDIS_URL: TEST_REDIS_URL,
+    REDIS_KEY_PREFIX: TEST_REDIS_PREFIX,
     JWT_SECRET: 'test-secret-that-is-long-enough-for-hs256-signing',
     APP_BASE_URL: 'http://localhost:5173',
     AUTH_DEV_LOGIN: 'true',
@@ -32,6 +52,8 @@ export function testConfig(overrides: Record<string, string> = {}): AppConfig {
     GOOGLE_CLIENT_SECRET: 'test-secret',
     GOOGLE_REDIRECT_URI: 'http://localhost:3000/api/v1/auth/google/callback',
     FILE_STORAGE_DIR: TEST_FILE_DIR,
+    // A small floor, so tests do not depend on how full the machine's disk is.
+    STORAGE_MIN_FREE_MB: '16',
     ...overrides,
   });
 }
@@ -48,6 +70,7 @@ export async function resetDatabase(): Promise<{ db: DB; users: Record<string, s
     await sql`SET FOREIGN_KEY_CHECKS = 1`.execute(conn);
   });
   await runMigrations(TEST_DB_URL);
+  await resetRedisCounters();
   const seeded = await seedDemo(db);
   return { db, ...seeded };
 }

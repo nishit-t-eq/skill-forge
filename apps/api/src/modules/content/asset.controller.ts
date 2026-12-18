@@ -1,8 +1,9 @@
 import { Controller, Delete, Get, HttpCode, Inject, Param, ParseUUIDPipe, Post, Query, Req, Res } from '@nestjs/common';
-import { listQuerySchema, type AssetItem, type UploadAssetResponse } from '@skillforge/shared';
+import { listQuerySchema, type AssetItem, type AssetStorageUsage, type UploadAssetResponse } from '@skillforge/shared';
 import type { Request, Response } from 'express';
 import type { Actor, RequestMeta } from '../../common/actor';
 import { NoAuditNeeded } from '../../common/audit-context';
+import { AppError } from '../../common/errors';
 import {
   AllowFileSessionCookie,
   Authenticated,
@@ -16,10 +17,11 @@ import {
 import { parse } from '../../common/zod';
 import { CONFIG, type AppConfig } from '../../config/config';
 import { FILE_SESSION_TTL_SECONDS, TokenService } from '../iam/token.service';
-import { AssetService } from './asset.service';
+import { AssetService, TOO_MANY_UPLOADS_MESSAGE } from './asset.service';
 import { parseRange } from './http-range';
 import { singleFile } from './multipart';
 import { FILE_STORAGE, type FileStorage } from './storage/file-storage';
+import { UploadLimiter } from './upload-limiter';
 
 @Controller('assets')
 export class AssetController {
@@ -28,13 +30,35 @@ export class AssetController {
     private readonly tokens: TokenService,
     @Inject(FILE_STORAGE) private readonly storage: FileStorage,
     @Inject(CONFIG) private readonly config: AppConfig,
+    private readonly limiter: UploadLimiter,
   ) {}
 
   @RequirePermission('content:manage')
   @RateLimited('upload')
   @Post()
-  upload(@CurrentActor() actor: Actor, @ReqMeta() meta: RequestMeta, @Req() req: Request): Promise<UploadAssetResponse> {
-    return singleFile(req, (file) => this.assets.upload(actor, meta, file)) as Promise<UploadAssetResponse>;
+  async upload(@CurrentActor() actor: Actor, @ReqMeta() meta: RequestMeta, @Req() req: Request): Promise<UploadAssetResponse> {
+    // At most UPLOAD_MAX_CONCURRENT_PER_USER uploads in flight per person, across API processes.
+    const slot = await this.limiter.acquire(actor.userId);
+    if (!slot) {
+      req.resume(); // drop the body, so the client receives the answer
+      await this.assets.refuseUpload(actor, meta, 'too_many_uploads');
+      throw new AppError(429, 'TOO_MANY_UPLOADS', TOO_MANY_UPLOADS_MESSAGE);
+    }
+    try {
+      const declared = Number(req.get('content-length') ?? 0);
+      return (await singleFile(req, (file) =>
+        this.assets.upload(actor, meta, file, Number.isFinite(declared) && declared > 0 ? declared : 0),
+      )) as UploadAssetResponse;
+    } finally {
+      await this.limiter.release(actor.userId, slot).catch(() => undefined);
+    }
+  }
+
+  /** Space the company's files take, against its quota (shown on the asset library). */
+  @RequirePermission('content:manage')
+  @Get('storage')
+  storageUsage(@CurrentActor() actor: Actor): Promise<AssetStorageUsage> {
+    return this.assets.storageUsage(actor.tenantId);
   }
 
   @RequirePermission('content:manage')

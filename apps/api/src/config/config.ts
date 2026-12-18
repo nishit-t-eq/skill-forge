@@ -39,6 +39,13 @@ const schema = z.object({
   TRUST_PROXY: z.string().default('loopback, linklocal, uniquelocal'),
   // Uploaded files (ADR-011). Same folder with and without Docker.
   FILE_STORAGE_DIR: z.string().default('/var/lib/skillforge/files'),
+  // Storage limits and purge (ADR-011 addendum). Uploads are refused when the disk would drop below
+  // STORAGE_MIN_FREE_MB, or a company would pass STORAGE_QUOTA_GB (0 = no quota).
+  STORAGE_MIN_FREE_MB: z.coerce.number().int().min(0).default(2048),
+  STORAGE_QUOTA_GB: z.coerce.number().min(0).default(50),
+  // Files of deleted assets are removed from disk this many days after deletion, unless a published version uses them.
+  STORAGE_PURGE_AFTER_DAYS: z.coerce.number().int().min(1).default(30),
+  UPLOAD_MAX_CONCURRENT_PER_USER: z.coerce.number().int().min(1).max(50).default(3),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
 });
 

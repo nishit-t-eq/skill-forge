@@ -155,6 +155,8 @@ export interface ContentAssetsTable {
   extracted_text: string | null;
   uploaded_by: string;
   deleted_at: NullableDt;
+  /** When the purge job removed the file from disk (ADR-011 addendum). The row stays for history. */
+  purged_at: NullableDt;
   created_at: CreatedAt;
 }
 

@@ -15,8 +15,8 @@ API and worker containers). A server can move from the setup without Docker to D
 | Service | With Docker | Without Docker | Purpose | Health |
 |---|---|---|---|---|
 | web | `skillforge-web` image | `nginx` package, `/etc/nginx/conf.d/skillforge.conf` | TLS, static app, proxies `/api` | `https://<host>/health` |
-| api | `skillforge-api` image | `skillforge-api` systemd service | REST API, file uploads and downloads | `GET /health` → `{status, checks:{mysql,redis,files}}` (503 when degraded) |
-| worker | `skillforge-api` image (`node dist/worker.js`) | `skillforge-worker` systemd service | Outbox relay; removes unfinished uploads older than 24 hours; later exports, emails, webhooks | logs `worker started` |
+| api | `skillforge-api` image | `skillforge-api` systemd service | REST API, file uploads and downloads | `GET /health` → `{status, checks:{mysql,redis,files}, details:{filesDiskSpace}}` (503 when degraded) |
+| worker | `skillforge-api` image (`node dist/worker.js`) | `skillforge-worker` systemd service | Outbox relay; removes unfinished uploads older than 24 hours; every 6 hours removes files deleted more than 30 days ago (section 13); later exports, emails, webhooks | logs `worker started` |
 | mysql | `mysql:8.4` image | `mysql` service | Primary database, binary logs on (14 days) | `mysqladmin ping` |
 | redis | `redis:7-alpine` image | `redis-server` service | Sessions (refresh tokens), rate limits, sign-in state | `redis-cli ping` |
 
@@ -41,6 +41,8 @@ Where to look, by deployment:
 - **Uptime monitor** (any HTTP checker the company uses) on `https://<host>/health`: alert after 3 failed checks in a row.
 - **Disk**: alert at 80% on the disks that hold MySQL data (the Docker volume, or `/var/lib/mysql` without Docker) and uploaded files
   (`/var/lib/skillforge/files`, up to 250 MB per file); binary logs grow daily.
+  `/health` also reports `details.filesDiskSpace`: `low` means free space on the files disk is under
+  `STORAGE_MIN_FREE_MB` and uploads are being refused (section 13). It does not fail the health check.
 - **Logs**: API and worker write JSON logs to stdout (see the table in section 1 for each deployment). Each request has `x-request-id`; error responses include `requestId` so a user report can be matched to a log line. Tokens and cookies are redacted.
 - **Outbox lag**: `SELECT COUNT(*) FROM domain_events WHERE published_at IS NULL;` should stay near 0. Alert if over 500 for 10 minutes (worker stuck).
 
@@ -97,6 +99,9 @@ still works with the newer schema. Never edit an applied migration (the runner r
 | Google sign-in fails for everyone | API logs `GOOGLE_*` errors | Check client secret, redirect URI, server clock (`timedatectl`). Meanwhile people can sign in with a password (section 11) |
 | "Too many wrong passwords" for one person | Audit log, actions `auth.sign_in_failed` and `auth.account_locked` | Confirm with the person that the tries were theirs, then **Unlock** on Users & Roles; if not theirs, set a new temporary password instead |
 | Outbox count growing | worker logs | Restart worker; if one event keeps failing, the log shows its id |
+| Uploads fail with "The server is short of disk space" (`STORAGE_FULL`) | `df -h /var/lib/skillforge/files`; `/health` `details.filesDiskSpace` | See section 13, "Disk full" |
+| Uploads fail with "Your company has used its … GB of file space" (`QUOTA_EXCEEDED`) | Asset library line "x GB of y GB used" | See section 13, "Quota reached" |
+| Uploads fail with "Wait for your other uploads to finish" (`TOO_MANY_UPLOADS`) | Nothing to fix | The person has 3 uploads running; the app queues the rest. See section 13 |
 
 ## 8. Yearly maintenance
 - Before 2028: split the `pmax` partition of `attempt_events` into yearly partitions (`ALTER TABLE attempt_events REORGANIZE PARTITION pmax INTO (...)`).
@@ -217,3 +222,53 @@ course result (`enrollment.completed`) is, as for every course.
 
 **Known limit**: the file of a step that is still locked can be downloaded if the learner knows its link. Only the
 step's progress is guarded; the file is part of a course the learner is assigned anyway.
+
+## 13. File storage limits and purge
+Added by migration `0010_asset_purge.sql` (ADR-011 addendum, 2026-12-19). Settings, all optional, in the settings
+file (without Docker) or `deploy/.env.prod` (Docker); restart the API and worker after a change.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `STORAGE_MIN_FREE_MB` | `2048` | Uploads are refused (`507 STORAGE_FULL`) when free space on the disk that holds `FILE_STORAGE_DIR` would drop below this |
+| `STORAGE_QUOTA_GB` | `50` | Space each company's files may take. `0` means no quota. Refused uploads get `409 QUOTA_EXCEEDED` |
+| `STORAGE_PURGE_AFTER_DAYS` | `30` | Files of deleted assets are removed from disk this many days after deletion |
+| `UPLOAD_MAX_CONCURRENT_PER_USER` | `3` | Uploads one person may have running at once, across all API processes (`429 TOO_MANY_UPLOADS`) |
+
+**How space is counted**
+- The quota counts every file of the company that is still on disk: files in the library and deleted files
+  that are not purged yet. Deleting a file frees its quota space only when the purge removes it.
+- The checks run before an upload starts (using the request size) and again when the file has arrived.
+  Two uploads at the same moment can pass the quota by up to one file.
+- Every refused upload is in the audit log as `asset.upload_rejected` with reason `storage_full`,
+  `quota_exceeded` or `too_many_uploads`.
+
+**Purge job** (worker, at start and every 6 hours)
+- Removes the file of each asset deleted more than `STORAGE_PURGE_AFTER_DAYS` ago that **no course version uses**
+  (`course_version_assets`). Files of published versions are kept forever, even when deleted from the library.
+- Sets `content_assets.purged_at`; the row stays for history. Audit action `asset.purge` with actor "System" and
+  details `name`, `sizeBytes`, `deletedAt`, `fileWasMissing`.
+- At most 2,000 files per run, in batches of 100. A file already missing from disk counts as purged. Running it
+  twice, or on two workers, is safe.
+- Log line `purged files of deleted assets` with `purged`, `alreadyMissing`, `bytes` and `failed`. A file it could
+  not remove logs `could not purge a deleted file` with the asset id, and is tried again next run.
+- To see what the next run will remove:
+  `SELECT id, original_filename, size_bytes, deleted_at FROM content_assets a WHERE purged_at IS NULL AND deleted_at < NOW() - INTERVAL 30 DAY AND NOT EXISTS (SELECT 1 FROM course_version_assets c WHERE c.asset_id = a.id);`
+- A purged file cannot be brought back from the app. To restore one, copy it from a backup taken before the
+  purge to the path in `storage_key` under `FILE_STORAGE_DIR`, then set `purged_at` and `deleted_at` back to NULL.
+
+**Disk full** (`STORAGE_FULL`)
+1. `df -h /var/lib/skillforge/files`. Check what else fills the disk (MySQL binary logs, backups, Docker images:
+   `docker system df`).
+2. Free space or grow the disk. Uploads work again at once; nothing needs restarting.
+3. Only if the floor is too high for a small disk, lower `STORAGE_MIN_FREE_MB` (never below about 1024: MySQL
+   needs room too).
+
+**Quota reached** (`QUOTA_EXCEEDED`)
+1. Ask the content team to delete files they no longer need. Space comes back after `STORAGE_PURGE_AFTER_DAYS`.
+2. If the company needs more now, raise `STORAGE_QUOTA_GB` (check the disk has the room), then restart the API.
+3. Space per company: `SELECT tenant_id, ROUND(SUM(size_bytes)/POW(1024,3),1) AS gb FROM content_assets WHERE purged_at IS NULL GROUP BY tenant_id;`
+
+**Too many uploads** (`TOO_MANY_UPLOADS`): the app sends at most three files at a time and queues the rest, so
+people normally never see this. Uploads in flight live in Redis (`sf:uploads:inflight:<user id>`, one entry per
+upload). An entry left by an API process that stopped mid-upload lapses on its own after an hour.
+

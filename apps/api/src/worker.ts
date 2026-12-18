@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import pino from 'pino';
 import { loadConfig } from './config/config';
 import { createDatabase } from './db/database';
+import { purgeDeletedFiles } from './modules/content/storage/asset-purge';
 import { LocalDiskStorage } from './modules/content/storage/local-disk.storage';
 import { autoSubmitter } from './modules/learning/attempt.service';
 import { relayBatch, type EventHandler } from './worker/outbox-relay';
@@ -9,10 +10,12 @@ import { relayBatch, type EventHandler } from './worker/outbox-relay';
 const TEMP_SWEEP_EVERY_MS = 60 * 60 * 1000;
 const TEMP_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const AUTO_SUBMIT_EVERY_MS = 60 * 1000;
+const PURGE_EVERY_MS = 6 * 60 * 60 * 1000;
 
 /**
- * Background worker process: outbox relay, the hourly sweep of abandoned upload files (ADR-011) and,
- * every minute, submitting test attempts whose time is up (ADR-013).
+ * Background worker process: outbox relay, the hourly sweep of abandoned upload files (ADR-011),
+ * every six hours the purge of files deleted more than STORAGE_PURGE_AFTER_DAYS ago (ADR-011 addendum)
+ * and, every minute, submitting test attempts whose time is up (ADR-013).
  */
 async function main() {
   const config = loadConfig();
@@ -39,6 +42,22 @@ async function main() {
   void sweepTemp();
   const sweepTimer = setInterval(() => void sweepTemp(), TEMP_SWEEP_EVERY_MS);
   sweepTimer.unref();
+  const purge = async () => {
+    try {
+      const r = await purgeDeletedFiles(db, storage, {
+        afterDays: config.STORAGE_PURGE_AFTER_DAYS,
+        onError: (err, assetId) => log.error({ err, assetId }, 'could not purge a deleted file'),
+      });
+      if (r.purged > 0 || r.failed > 0) {
+        log.info({ ...r, afterDays: config.STORAGE_PURGE_AFTER_DAYS }, 'purged files of deleted assets');
+      }
+    } catch (err) {
+      log.error({ err }, 'deleted file purge failed');
+    }
+  };
+  void purge();
+  const purgeTimer = setInterval(() => void purge(), PURGE_EVERY_MS);
+  purgeTimer.unref();
   const attempts = autoSubmitter(db);
   const submitExpired = async () => {
     try {
@@ -61,6 +80,7 @@ async function main() {
     }
   }
   clearInterval(sweepTimer);
+  clearInterval(purgeTimer);
   clearInterval(submitTimer);
   await db.destroy();
   log.info('worker stopped');

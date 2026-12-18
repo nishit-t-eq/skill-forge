@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { constants, createReadStream, createWriteStream } from 'node:fs';
-import { access, mkdir, readdir, rename, rm, stat, unlink } from 'node:fs/promises';
+import { access, mkdir, readdir, rename, rm, stat, statfs, unlink } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import type { Readable } from 'node:stream';
 import { Transform } from 'node:stream';
@@ -98,6 +98,12 @@ export class LocalDiskStorage implements FileStorage {
     } catch {
       return false;
     }
+  }
+
+  async freeBytes(): Promise<number> {
+    await mkdir(this.root, { recursive: true, mode: 0o750 });
+    const s = await statfs(this.root);
+    return Number(s.bavail) * Number(s.bsize);
   }
 
   async cleanTemp(maxAgeMs: number): Promise<number> {

@@ -25,8 +25,15 @@ const asset = (id: string, name: string, extra: object = {}) => ({
   ...extra,
 });
 
-function renderPage(fetchImpl: (url: string, init?: RequestInit) => Response) {
-  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => fetchImpl(url, init));
+const GB = 1024 ** 3;
+
+function renderPage(
+  fetchImpl: (url: string, init?: RequestInit) => Response,
+  storage: { usedBytes: number; quotaBytes: number | null } = { usedBytes: 12.4 * GB, quotaBytes: 50 * GB },
+) {
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) =>
+    String(url).includes('/assets/storage') ? json(storage) : fetchImpl(url, init),
+  );
   vi.stubGlobal('fetch', fetchMock);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -105,6 +112,32 @@ describe('AssetLibraryPage', () => {
     await userEvent.upload(screen.getByLabelText('Choose files to upload'), big);
     expect(uploadMock).not.toHaveBeenCalled();
     expect(screen.getByRole('alert')).toHaveTextContent('Files can be up to 250 MB.');
+  });
+
+  it('shows the space the company uses against its quota', async () => {
+    renderPage(() => json([]));
+    expect(await screen.findByText('12.4 GB of 50 GB used')).toBeInTheDocument();
+  });
+
+  it('sends three files at a time and queues the rest', async () => {
+    const finishers: ((v: unknown) => void)[] = [];
+    uploadMock.mockImplementation((file: File) => ({
+      promise: new Promise((r) => finishers.push(() => r({ asset: asset(file.name, file.name), duplicateOf: null }))),
+      cancel: vi.fn(),
+    }));
+    renderPage(() => json([]));
+    await screen.findByText('No files yet');
+    const files = ['a.pdf', 'b.pdf', 'c.pdf', 'd.pdf', 'e.pdf'].map((n) => new File(['%PDF-1.4'], n, { type: 'application/pdf' }));
+    await userEvent.upload(screen.getByLabelText('Choose files to upload'), files);
+    await vi.waitFor(() => expect(uploadMock).toHaveBeenCalledTimes(3));
+    expect(screen.getAllByText('Waiting for the other uploads to finish')).toHaveLength(2);
+
+    // Cancelling a waiting file removes it without sending it.
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel upload of e.pdf' }));
+    finishers[0]!(undefined);
+    await vi.waitFor(() => expect(uploadMock).toHaveBeenCalledTimes(4));
+    expect(uploadMock.mock.calls.map(([f]) => (f as File).name)).toEqual(['a.pdf', 'b.pdf', 'c.pdf', 'd.pdf']);
+    expect(screen.queryByText('Waiting for the other uploads to finish')).toBeNull();
   });
 
   it('previews Markdown as text without running embedded HTML', async () => {

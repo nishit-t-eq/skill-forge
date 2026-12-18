@@ -47,6 +47,11 @@ sha256sum -c skillforge-<version>.tar.gz.sha256
 - `JWT_SECRET`: `openssl rand -base64 48`
 - `GOOGLE_HOSTED_DOMAIN`: the company's Google Workspace domain. Leave `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` empty until step 7.
 - Leave `AUTH_PASSWORD_LOGIN=true`.
+- Optional file storage limits; leave them out to keep the defaults ([runbook section 13](operations-runbook.md#13-file-storage-limits-and-purge)):
+  - `STORAGE_MIN_FREE_MB=2048`: uploads stop when the files disk would have less than this free.
+  - `STORAGE_QUOTA_GB=50`: space each company's files may take; `0` for no limit.
+  - `STORAGE_PURGE_AFTER_DAYS=30`: deleted files are removed from disk after this many days, unless a published course uses them.
+  - `UPLOAD_MAX_CONCURRENT_PER_USER=3`: uploads one person may run at once.
 
 ### 5. Install, start and connect nginx
 1. [README: steps 6 and 7](../README.md#deploy-without-docker): install the two services and activate the release:
@@ -133,6 +138,13 @@ For example, Google is down and every admin forgot their password or is locked o
 /opt/skillforge/current/deploy/skillforge-setup.sh first-admin --domain <google domain> --email <admin address> --new-password
 ```
 It prints a new temporary password for that admin and unlocks the account. The change is recorded in the audit log as done from the server console.
+
+### Disk space and file limits
+Uploads stop with "The server is short of disk space" when the files disk would have less than
+`STORAGE_MIN_FREE_MB` free, and with "Your company has used its … GB of file space" at the quota. To change a
+limit, edit it in `/etc/skillforge/skillforge.env` (Docker: `deploy/.env.prod`), then
+`systemctl restart skillforge-api skillforge-worker` (Docker: `docker compose ... up -d`). What to check first:
+[runbook section 13](operations-runbook.md#13-file-storage-limits-and-purge).
 
 ### Turn password sign-in off or on
 Set `AUTH_PASSWORD_LOGIN=false` (or `true`) in `/etc/skillforge/skillforge.env`, then `systemctl restart skillforge-api`. Stored passwords are kept. More: [runbook section 11](operations-runbook.md#11-password-sign-in-fallback-to-google).

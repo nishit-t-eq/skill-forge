@@ -30,6 +30,8 @@ export interface FileStorage {
   /** Local path of a received or committed file, for metadata readers. */
   localPath(keyOrTemp: string | TempFile): string;
   healthy(): Promise<boolean>;
+  /** Bytes free for this process on the volume that holds the files. */
+  freeBytes(): Promise<number>;
   /** Deletes temporary files older than `maxAgeMs`; returns how many. */
   cleanTemp(maxAgeMs: number): Promise<number>;
 }

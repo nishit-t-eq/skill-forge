@@ -2,6 +2,8 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
   ASSET_KIND_MIME,
   assetKindFromMime,
+  exceedsQuota,
+  type AssetStorageUsage,
   MAX_UPLOAD_BYTES,
   type AssetItem,
   type AssetKind,
@@ -12,6 +14,7 @@ import type { Readable } from 'node:stream';
 import type { Actor, RequestMeta } from '../../common/actor';
 import { AppError } from '../../common/errors';
 import { toUowActor, UnitOfWork } from '../../common/unit-of-work';
+import { CONFIG, type AppConfig } from '../../config/config';
 import { DB } from '../../db/database';
 import { newId } from '../../db/ids';
 import type { AssetRole } from '../../db/types';
@@ -21,6 +24,11 @@ import { isDocx, isUtf8Prefix, mp4DurationSeconds, pdfPageCount, sniffKind } fro
 import { FILE_STORAGE, type FileStorage, FileTooLargeError, type TempFile } from './storage/file-storage';
 
 const MAX_MARKDOWN_BYTES = 5 * 1024 * 1024;
+const MB = 1024 * 1024;
+const GB = 1024 * MB;
+
+export const STORAGE_FULL_MESSAGE = 'The server is short of disk space. Ask an administrator.';
+export const TOO_MANY_UPLOADS_MESSAGE = 'Wait for your other uploads to finish.';
 
 const ROLE_FOR_KIND: Record<AssetKind, AssetRole> = {
   PDF: 'PDF',
@@ -58,10 +66,66 @@ export class AssetService {
     @Inject(DB) private readonly db: DB,
     @Inject(FILE_STORAGE) private readonly storage: FileStorage,
     private readonly uow: UnitOfWork,
+    @Inject(CONFIG) private readonly config: AppConfig,
   ) {}
 
-  async upload(actor: Actor, meta: RequestMeta, file: IncomingFile): Promise<UploadAssetResponse> {
+  private get quotaBytes(): number | null {
+    return this.config.STORAGE_QUOTA_GB > 0 ? Math.round(this.config.STORAGE_QUOTA_GB * GB) : null;
+  }
+
+  /** Space the company's files take on disk: every file not yet purged, deleted ones included. */
+  async storageUsage(tenantId: string): Promise<AssetStorageUsage> {
+    const row = await this.db
+      .selectFrom('content_assets')
+      .select((eb) => eb.fn.coalesce(eb.fn.sum<number>('size_bytes'), eb.val(0)).as('used'))
+      .where('tenant_id', '=', tenantId)
+      .where('purged_at', 'is', null)
+      .executeTakeFirst();
+    return { usedBytes: Number(row?.used ?? 0), quotaBytes: this.quotaBytes };
+  }
+
+  /**
+   * Refuses an upload of `incomingBytes` that would take the disk below STORAGE_MIN_FREE_MB or the
+   * company past its quota. Before receiving, `incomingBytes` is the request size; after, the file is
+   * already on disk, so only the floor is checked against what is left.
+   */
+  private async checkSpace(actor: Actor, meta: RequestMeta, name: string, incomingBytes: number, received: boolean) {
+    const free = await this.storage.freeBytes();
+    if (free - (received ? 0 : incomingBytes) < this.config.STORAGE_MIN_FREE_MB * MB) {
+      this.logger.error(
+        `Upload refused (STORAGE_FULL): ${Math.floor(free / MB)} MB free, the floor is STORAGE_MIN_FREE_MB=${this.config.STORAGE_MIN_FREE_MB}`,
+      );
+      await this.rejectAudit(actor, meta, name, 'storage_full');
+      throw new AppError(507, 'STORAGE_FULL', STORAGE_FULL_MESSAGE);
+    }
+    const quota = this.quotaBytes;
+    if (quota === null) return;
+    const { usedBytes } = await this.storageUsage(actor.tenantId);
+    if (exceedsQuota(usedBytes, incomingBytes, quota)) {
+      await this.rejectAudit(actor, meta, name, 'quota_exceeded');
+      throw AppError.conflict(
+        'QUOTA_EXCEEDED',
+        `Your company has used its ${this.config.STORAGE_QUOTA_GB} GB of file space. Ask an administrator to raise the limit. Deleted files still count for ${this.config.STORAGE_PURGE_AFTER_DAYS} days.`,
+        { usedBytes, quotaBytes: quota },
+      );
+    }
+  }
+
+  /** Records an upload refused before its file was read (for example, too many at once). */
+  async refuseUpload(actor: Actor, meta: RequestMeta, reason: string): Promise<void> {
+    await this.rejectAudit(actor, meta, null, reason);
+  }
+
+  /** `declaredBytes`: the request's Content-Length, an upper bound of the file size (0 when unknown). */
+  async upload(actor: Actor, meta: RequestMeta, file: IncomingFile, declaredBytes = 0): Promise<UploadAssetResponse> {
     const name = cleanFilename(file.filename);
+    try {
+      await this.checkSpace(actor, meta, name, Math.min(declaredBytes, MAX_UPLOAD_BYTES), false);
+    } catch (err) {
+      // Read and drop the rest of the upload, so the client receives our answer.
+      file.stream.resume();
+      throw err;
+    }
     let temp: TempFile;
     try {
       temp = await this.storage.receive(file.stream as Readable, MAX_UPLOAD_BYTES);
@@ -76,6 +140,7 @@ export class AssetService {
 
     let committedKey: string | null = null;
     try {
+      await this.checkSpace(actor, meta, name, temp.size, true);
       const kind = await this.detectKind(temp, name);
       if (!kind) {
         await this.rejectAudit(actor, meta, name, 'unsupported_type');
@@ -151,7 +216,7 @@ export class AssetService {
     return sniffed;
   }
 
-  private async rejectAudit(actor: Actor, meta: RequestMeta, name: string, reason: string) {
+  private async rejectAudit(actor: Actor, meta: RequestMeta, name: string | null, reason: string) {
     await this.uow.run(toUowActor(actor), meta, (ctx) =>
       ctx.audit({ action: 'asset.upload_rejected', resourceType: 'asset', details: { name, reason } }),
     );

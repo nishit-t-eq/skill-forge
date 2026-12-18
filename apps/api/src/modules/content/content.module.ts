@@ -11,6 +11,7 @@ import { FILE_STORAGE } from './storage/file-storage';
 import { LocalDiskStorage } from './storage/local-disk.storage';
 import { QuestionController } from './question.controller';
 import { QuestionService } from './question.service';
+import { UploadLimiter } from './upload-limiter';
 
 /** Content Studio: files, courses, versions and bundles (spec 2026-12-16, ADR-011/012). */
 @Module({
@@ -19,6 +20,7 @@ import { QuestionService } from './question.service';
   providers: [
     { provide: FILE_STORAGE, inject: [CONFIG], useFactory: (config: AppConfig) => new LocalDiskStorage(config.FILE_STORAGE_DIR) },
     AssetService,
+    UploadLimiter,
     CourseService,
     BundleService,
     QuestionService,

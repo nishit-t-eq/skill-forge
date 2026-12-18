@@ -1,7 +1,15 @@
-import { ASSET_KIND_LABELS, ASSET_KINDS, MAX_UPLOAD_BYTES, type AssetItem, type AssetKind } from '@skillforge/shared';
+import {
+  ASSET_KIND_LABELS,
+  ASSET_KINDS,
+  MAX_UPLOAD_BYTES,
+  storageUsageLabel,
+  type AssetItem,
+  type AssetKind,
+  type AssetStorageUsage,
+} from '@skillforge/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Eye, FolderOpen, Search, Trash2, TriangleAlert, Upload, X } from 'lucide-react';
-import { useId, useRef, useState, type DragEvent } from 'react';
+import { useEffect, useId, useRef, useState, type DragEvent } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Drawer } from '@/components/ui/Drawer';
@@ -13,7 +21,13 @@ import { formatBytes, formatDuration } from '@/lib/formatters';
 import { uploadAsset, type UploadHandle } from '@/lib/upload';
 import { AssetViewer } from '../viewer/AssetViewer';
 
-export const assetKeys = { list: (q: string, kind: string) => ['assets', q, kind] as const };
+export const assetKeys = {
+  list: (q: string, kind: string) => ['assets', q, kind] as const,
+  storage: ['assets', 'storage'] as const,
+};
+
+/** Uploads sent at once; the rest wait their turn. The server allows 3 per person by default. */
+export const PARALLEL_UPLOADS = 3;
 
 const ACCEPT = '.pdf,.docx,.mp4,.png,.jpg,.jpeg,.webp,.md,application/pdf,video/mp4,image/png,image/jpeg,image/webp,text/markdown';
 const inputClass = 'h-9 rounded-md border border-border-strong bg-surface px-3 text-base text-fg';
@@ -24,7 +38,14 @@ interface UploadRow {
   name: string;
   progress: number;
   error?: string;
+  /** Set while the file waits for its turn. */
+  file?: File;
   handle?: UploadHandle;
+}
+
+/** 90% of the quota or more. */
+function nearlyFull(u: AssetStorageUsage): boolean {
+  return !!u.quotaBytes && u.usedBytes >= 0.9 * u.quotaBytes;
 }
 
 function detail(a: AssetItem): string {
@@ -50,6 +71,11 @@ export function AssetLibraryPage() {
     queryFn: ({ signal }) => api.get<AssetItem[]>('/assets', { q: q.trim() || undefined, kind: kind || undefined }, signal),
   });
 
+  const storage = useQuery({
+    queryKey: assetKeys.storage,
+    queryFn: ({ signal }) => api.get<AssetStorageUsage>('/assets/storage', undefined, signal),
+  });
+
   const patch = (key: string, change: Partial<UploadRow>) =>
     setUploads((rows) => rows.map((r) => (r.key === key ? { ...r, ...change } : r)));
 
@@ -60,26 +86,42 @@ export function AssetLibraryPage() {
         setUploads((rows) => [...rows, { key, name: file.name, progress: 0, error: 'Files can be up to 250 MB.' }]);
         continue;
       }
-      setUploads((rows) => [...rows, { key, name: file.name, progress: 0 }]);
-      const handle = uploadAsset(file, (p) => patch(key, { progress: p }));
-      patch(key, { handle });
-      handle.promise.then(
-        (res) => {
-          setUploads((rows) => rows.filter((r) => r.key !== key));
-          void queryClient.invalidateQueries({ queryKey: ['assets'] });
-          toast.success(
-            res.duplicateOf
-              ? `Uploaded ${res.asset.name}. It is the same file as “${res.duplicateOf.name}”, which is already in the library.`
-              : `Uploaded ${res.asset.name}.`,
-          );
-        },
-        (err: unknown) => {
-          if (err instanceof ApiError && err.code === 'CANCELLED') setUploads((rows) => rows.filter((r) => r.key !== key));
-          else patch(key, { error: err instanceof ApiError ? err.message : 'The upload failed. Please try again.' });
-        },
-      );
+      setUploads((rows) => [...rows, { key, name: file.name, progress: 0, file }]);
     }
   };
+
+  const send = (key: string, file: File) => {
+    const handle = uploadAsset(file, (p) => patch(key, { progress: p }));
+    patch(key, { handle, file: undefined });
+    handle.promise.then(
+      (res) => {
+        setUploads((rows) => rows.filter((r) => r.key !== key));
+        void queryClient.invalidateQueries({ queryKey: ['assets'] });
+        toast.success(
+          res.duplicateOf
+            ? `Uploaded ${res.asset.name}. It is the same file as “${res.duplicateOf.name}”, which is already in the library.`
+            : `Uploaded ${res.asset.name}.`,
+        );
+      },
+      (err: unknown) => {
+        if (err instanceof ApiError && err.code === 'CANCELLED') setUploads((rows) => rows.filter((r) => r.key !== key));
+        else patch(key, { error: err instanceof ApiError ? err.message : 'The upload failed. Please try again.' });
+      },
+    );
+  };
+
+  // Sends waiting files, a few at a time, in the order they were chosen.
+  const sent = useRef(new Set<string>());
+  useEffect(() => {
+    let active = uploads.filter((u) => !u.file && !u.error).length;
+    for (const u of uploads) {
+      if (active >= PARALLEL_UPLOADS) break;
+      if (!u.file || sent.current.has(u.key)) continue;
+      sent.current.add(u.key);
+      active++;
+      send(u.key, u.file);
+    }
+  });
 
   const remove = useMutation({
     mutationFn: (a: AssetItem) => api.delete(`/assets/${a.id}`),
@@ -120,6 +162,14 @@ export function AssetLibraryPage() {
             Choose files
           </Button>
           <p className="text-sm text-fg-secondary">PDF, Word (.docx), MP4 video, PNG, JPEG, WebP or Markdown. Up to 250 MB each.</p>
+          {storage.data && (
+            <p
+              className={`text-sm ${nearlyFull(storage.data) ? 'font-medium text-pill-review-fg' : 'text-fg-secondary'}`}
+              title="Space your company's files take on the server. Deleted files still count until they are removed from the server."
+            >
+              {storageUsageLabel(storage.data)}
+            </p>
+          )}
           <input
             ref={fileInput}
             type="file"
@@ -142,6 +192,8 @@ export function AssetLibraryPage() {
                   <span role="alert" className="flex-1 text-sm text-pill-review-fg">
                     {u.error}
                   </span>
+                ) : u.file ? (
+                  <span className="flex-1 text-sm text-fg-secondary">Waiting for the other uploads to finish</span>
                 ) : (
                   <progress className="h-2 flex-1" max={1} value={u.progress} aria-label={`Uploading ${u.name}`} />
                 )}
@@ -149,7 +201,9 @@ export function AssetLibraryPage() {
                   size="sm"
                   variant="ghost"
                   aria-label={u.error ? `Dismiss ${u.name}` : `Cancel upload of ${u.name}`}
-                  onClick={() => (u.error ? setUploads((rows) => rows.filter((r) => r.key !== u.key)) : u.handle?.cancel())}
+                  onClick={() =>
+                    u.error || u.file ? setUploads((rows) => rows.filter((r) => r.key !== u.key)) : u.handle?.cancel()
+                  }
                 >
                   <X size={16} aria-hidden="true" />
                 </Button>

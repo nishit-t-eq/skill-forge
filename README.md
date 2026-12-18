@@ -86,6 +86,14 @@ Steps open one at a time: a step opens only when the one before it is done.
 **Manager view**: on the Weekly Matrix, the course details drawer shows the flashcard record (cards learned,
 sessions, answers, last activity) or each guided step with its checkpoint tries and the reflection text.
 
+**File storage limits** (ADR-011 addendum). The asset library shows how much space the company's files take,
+for example "12.4 GB of 50 GB used". Uploads are refused when the company reaches its quota
+(`STORAGE_QUOTA_GB`, default 50 GB, 0 for none) or when the server's disk runs low (`STORAGE_MIN_FREE_MB`,
+default 2048). The library sends three files at a time and queues the rest; the server allows
+`UPLOAD_MAX_CONCURRENT_PER_USER` (default 3) per person. Deleted files still count toward the quota until the
+worker removes them from disk, `STORAGE_PURGE_AFTER_DAYS` (default 30) after deletion. Files that a published
+course version uses are never removed. Details: [runbook section 13](docs/operations-runbook.md#13-file-storage-limits-and-purge).
+
 ## Tests
 ```bash
 pnpm lint && pnpm typecheck && pnpm test
@@ -170,6 +178,8 @@ chown root:skillforge /etc/skillforge/skillforge.env && chmod 640 /etc/skillforg
 Fill in `SERVER_NAME`, `DATABASE_URL` (keep `?allowPublicKeyRetrieval=true` for MySQL on the same server; use `?ssl=true` for MySQL on another host), `REDIS_URL` (`redis://:<password>@127.0.0.1:6379`), `JWT_SECRET` and the `GOOGLE_*` values.
 Keep `FILE_STORAGE_DIR=/var/lib/skillforge/files`; if you choose another folder (for example on a larger disk), change
 `ReadWritePaths` in both systemd units to match, or uploads fail (the services may write only there).
+The storage limits (`STORAGE_MIN_FREE_MB`, `STORAGE_QUOTA_GB`, `STORAGE_PURGE_AFTER_DAYS`, `UPLOAD_MAX_CONCURRENT_PER_USER`)
+are optional; the example file lists their defaults.
 Keep `NODE_ENV=production` and `HOST=127.0.0.1`: only nginx is reachable from the network.
 
 **5. Build a release** (on a build machine, or on the server itself if it has internet access: Linux, same CPU type as the server, Node.js 22, pnpm 10)

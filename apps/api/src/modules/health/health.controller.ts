@@ -4,6 +4,7 @@ import { sql } from 'kysely';
 import type { Response } from 'express';
 import { Public } from '../../common/decorators';
 import { REDIS } from '../../common/redis';
+import { CONFIG, type AppConfig } from '../../config/config';
 import { DB } from '../../db/database';
 import { FILE_STORAGE, type FileStorage } from '../content/storage/file-storage';
 
@@ -22,20 +23,33 @@ export class HealthController {
     @Inject(DB) private readonly db: DB,
     @Inject(REDIS) private readonly redis: Redis,
     @Inject(FILE_STORAGE) private readonly storage: FileStorage,
+    @Inject(CONFIG) private readonly config: AppConfig,
   ) {}
+
+  /** 'low' when free space is under STORAGE_MIN_FREE_MB, so uploads are being refused. No numbers on this public route. */
+  private async diskSpace(): Promise<'ok' | 'low' | 'unknown'> {
+    try {
+      const free = await this.storage.freeBytes();
+      return free < this.config.STORAGE_MIN_FREE_MB * 1024 * 1024 ? 'low' : 'ok';
+    } catch {
+      return 'unknown';
+    }
+  }
 
   @Public()
   @Get()
   async health(@Res({ passthrough: true }) res: Response) {
-    const [mysql, redis, files] = await Promise.all([
+    const [mysql, redis, files, diskSpace] = await Promise.all([
       check(() => sql`SELECT 1`.execute(this.db)),
       check(() => this.redis.ping()),
       check(async () => {
         if (!(await this.storage.healthy())) throw new Error('files folder not writable');
       }),
+      this.diskSpace(),
     ]);
     const ok = mysql === 'up' && redis === 'up' && files === 'up';
     res.status(ok ? 200 : 503);
-    return { status: ok ? 'ok' : 'degraded', checks: { mysql, redis, files }, time: new Date().toISOString() };
+    // Low disk space refuses uploads only; everything else works, so it does not fail the check.
+    return { status: ok ? 'ok' : 'degraded', checks: { mysql, redis, files }, details: { filesDiskSpace: diskSpace }, time: new Date().toISOString() };
   }
 }
