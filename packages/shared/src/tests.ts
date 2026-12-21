@@ -202,6 +202,8 @@ export interface LearnerAttemptSummary {
 }
 
 export interface LearnerAttempt extends LearnerAttemptSummary {
+  /** Proctored exam (ADR-024): the page runs in proctored mode and sends the tab's session id. */
+  proctored: boolean;
   deadlineAt: string | null;
   serverNow: string;
   questions: LearnerQuestion[];

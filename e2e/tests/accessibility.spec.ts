@@ -1,34 +1,10 @@
 import type { Page } from '@playwright/test';
-import { DEMO_WEEK, expect, expectNoSeriousA11yViolations, signIn, test } from './helpers';
+import { DEMO_WEEK, expect, expectAccessibleInBothThemes, signIn, test } from './helpers';
 
 /**
  * Automated accessibility check (axe, WCAG 2.1 A and AA rules, colour contrast included): no serious or
  * critical problems on every main page, in the light theme and then in the dark theme.
  */
-
-/** Waits until no loading placeholder is left on the page. */
-async function settled(page: Page): Promise<void> {
-  await expect(page.locator('[aria-label^="Loading"], [aria-label="Checking the certificate"]')).toHaveCount(0);
-}
-
-/** Checks the page as it is (light theme), then again in the dark theme. */
-async function expectAccessibleInBothThemes(page: Page): Promise<void> {
-  await settled(page);
-  // Colour transitions would let axe read a colour half way between the two themes.
-  await page.addStyleTag({ content: '*, *::before, *::after { transition: none !important; animation: none !important; }' });
-  await expect(page.locator('html')).not.toHaveAttribute('data-theme', 'dark');
-  await expectNoSeriousA11yViolations(page);
-
-  const toggle = page.getByRole('switch', { name: 'Dark theme' });
-  if (await toggle.count()) {
-    await toggle.click();
-  } else {
-    // Pages outside the app shell (sign-in, certificate check) have no switch; set the theme as a returning visitor would have it.
-    await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
-  }
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await expectNoSeriousA11yViolations(page);
-}
 
 interface PageCase {
   name: string;
@@ -74,7 +50,7 @@ const PAGES: PageCase[] = [
     path: '/integrations',
     ready: (p) => expect(p.getByRole('heading', { name: 'Data retention' })).toBeVisible(),
   },
-  { name: 'page still to come', who: 'admin', path: '/review', ready: (p) => expect(p.getByRole('heading', { level: 1 }).first()).toBeVisible() },
+  { name: 'page still to come', who: 'admin', path: '/bundles', ready: (p) => expect(p.getByRole('heading', { level: 1 }).first()).toBeVisible() },
 ];
 
 test.describe('Accessibility, light and dark theme', () => {

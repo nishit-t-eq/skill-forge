@@ -103,7 +103,7 @@ Roles that see the whole company when granted company-wide: Super Admin, L&D Adm
 | Weekly Matrix Grid | `/matrix` | `matrix:read` |
 | My Learning | `/my-learning` | `learning:self` |
 | Assignments & Bundles | `/bundles` | `bundle:read` |
-| Review & Grading Queue | `/review` | `attempt:review` |
+| Review | `/reviews` | `review:read` |
 | Content Studio | `/content` | `content:manage` |
 | Reports & Exports | `/reports` | `report:read` |
 | Certificates | `/certificates` | `certificate:register` |
@@ -111,6 +111,7 @@ Roles that see the whole company when granted company-wide: Super Admin, L&D Adm
 | Users & Roles | `/users` | `user:manage` |
 | Audit Log | `/audit` | `audit:read` |
 | Integrations & Retention | `/integrations` | `integration:manage` |
+| Exam Integrity Settings | `/settings/exam-integrity` | `integrity:configure` |
 
 ### API routes by access rule
 

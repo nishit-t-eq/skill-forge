@@ -48,3 +48,35 @@ export async function expectNoSeriousA11yViolations(page: Page, knownIssues: str
   );
   expect(summary, summary.join('\n')).toEqual([]);
 }
+
+/** Waits until no loading placeholder is left on the page. */
+export async function settled(page: Page): Promise<void> {
+  await expect(page.locator('[aria-label^="Loading"], [aria-label="Checking the certificate"]')).toHaveCount(0);
+}
+
+/**
+ * Checks the page as it is (light theme), then again in the dark theme, then switches back to light so a
+ * test can check several pages in a row.
+ */
+export async function expectAccessibleInBothThemes(page: Page): Promise<void> {
+  await settled(page);
+  // Colour transitions would let axe read a colour half way between the two themes.
+  await page.addStyleTag({ content: '*, *::before, *::after { transition: none !important; animation: none !important; }' });
+  await expect(page.locator('html')).not.toHaveAttribute('data-theme', 'dark');
+  await expectNoSeriousA11yViolations(page);
+
+  const toggle = page.getByRole('switch', { name: 'Dark theme' });
+  const hasToggle = (await toggle.count()) > 0;
+  if (hasToggle) {
+    await toggle.click();
+  } else {
+    // Pages outside the app shell (sign-in, certificate check) have no switch; set the theme as a returning visitor would have it.
+    await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
+  }
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expectNoSeriousA11yViolations(page);
+
+  if (hasToggle) await toggle.click();
+  else await page.evaluate(() => document.documentElement.removeAttribute('data-theme'));
+  await expect(page.locator('html')).not.toHaveAttribute('data-theme', 'dark');
+}

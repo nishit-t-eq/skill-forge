@@ -9,7 +9,7 @@ import {
   type PublicCertificate,
   type RevokeCertificateInput,
 } from '@skillforge/shared';
-import type { Kysely } from 'kysely';
+import { sql, type Kysely } from 'kysely';
 import type { Actor, RequestMeta } from '../../common/actor';
 import { AppError } from '../../common/errors';
 import { toUowActor, UnitOfWork, type UowContext } from '../../common/unit-of-work';
@@ -168,7 +168,14 @@ export class CertificateService {
 
   /** The certificate an enrollment earned, for the course details drawer (the caller checks scope). */
   async forEnrollment(enrollmentId: string, db: Kysely<Database> = this.db): Promise<CertificateItem | null> {
-    const row = await db.selectFrom('certificates as cert').select([...COLUMNS]).where('cert.enrollment_id', '=', enrollmentId).executeTakeFirst();
+    // The one in force, else the latest revoked one (a re-issue after a review decision leaves both).
+    const row = await db
+      .selectFrom('certificates as cert')
+      .select([...COLUMNS])
+      .where('cert.enrollment_id', '=', enrollmentId)
+      .orderBy(sql`cert.revoked_at IS NULL`, 'desc')
+      .orderBy('cert.issued_at', 'desc')
+      .executeTakeFirst();
     return row ? this.toItem(row as Row, clock.now()) : null;
   }
 

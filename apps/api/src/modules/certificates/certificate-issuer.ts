@@ -54,14 +54,18 @@ export class CertificateIssuer {
     return this.opts.appBaseUrl;
   }
 
-  /** Returns the new certificate, or null when the version issues none or this enrollment already has one. */
+  /**
+   * Returns the new certificate, or null when the version issues none or this enrollment already has one
+   * that is not revoked. A revoked one does not block a new one: an L&D Admin can change a review decision
+   * back to pass after the certificate was revoked (TD-47); the revoked one stays as history.
+   */
   async issue(ctx: UowContext, input: IssueInput): Promise<IssuedCertificate | null> {
     const setting = input.version.certificate;
     if (!setting?.enabled || !canIssueCertificate(input.version.moduleType)) return null;
     // Exam integrity (ADR-024): only a PASSED attempt completes the enrollment, so an attempt under review
     // or voided never reaches this point; an approved one does, from the review decision. The verdict
     // (CLEAN, or REVIEW for an approved attempt) is recorded in the evidence.
-    const existing = await ctx.tx.selectFrom('certificates').select('id').where('enrollment_id', '=', input.enrollmentId).executeTakeFirst();
+    const existing = await ctx.tx.selectFrom('certificates').select('id').where('enrollment_id', '=', input.enrollmentId).where('revoked_at', 'is', null).executeTakeFirst();
     if (existing) return null;
 
     const [user, tenant, attempt] = await Promise.all([

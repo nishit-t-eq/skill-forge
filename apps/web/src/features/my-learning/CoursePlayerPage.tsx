@@ -1,6 +1,6 @@
-import type { AssetKind, LearnerContentItem, LearnerEnrollment } from '@skillforge/shared';
+import type { AssetKind, LearnerAttemptSummary, LearnerContentItem, LearnerEnrollment } from '@skillforge/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, CircleCheck, ClipboardCheck, Lock, Play, TriangleAlert } from 'lucide-react';
+import { ArrowLeft, CircleCheck, ClipboardCheck, Lock, Play, ShieldCheck, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Button } from '@/components/ui/Button';
@@ -100,12 +100,19 @@ function TestCard({ e }: { e: LearnerEnrollment }) {
       ),
   });
   const practice = e.course.moduleType === 'PRACTICE_TEST';
+  const proctored = test.proctored;
   return (
     <Card className="space-y-3 p-4">
       <div className="flex items-center gap-2">
         <ClipboardCheck size={18} className="text-brand" aria-hidden="true" />
-        <h2 className="text-lg font-semibold text-fg">{practice ? 'Practice test' : 'Test'}</h2>
+        <h2 className="text-lg font-semibold text-fg">{practice ? 'Practice test' : proctored ? 'Proctored exam' : 'Test'}</h2>
       </div>
+      {proctored && (
+        <p className="flex items-start gap-2 text-sm text-fg-secondary">
+          <ShieldCheck size={16} className="mt-0.5 shrink-0 text-brand" aria-hidden="true" />
+          Runs in full screen on a desktop or laptop. Some actions are recorded.
+        </p>
+      )}
       <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
         <dt className="text-fg-secondary">Questions</dt>
         <dd className="text-fg">{test.questionCount}</dd>
@@ -119,8 +126,8 @@ function TestCard({ e }: { e: LearnerEnrollment }) {
         <dd className="text-fg">{attemptsText(test.attemptsUsed, test.allowedAttempts)}</dd>
       </dl>
       {test.openAttemptId ? (
-        <Button variant="primary" onClick={() => navigate(`attempts/${test.openAttemptId}`)}>
-          <Play size={14} aria-hidden="true" /> Continue the test
+        <Button variant="primary" onClick={() => navigate(proctored ? 'check' : `attempts/${test.openAttemptId}`)}>
+          <Play size={14} aria-hidden="true" /> {proctored ? 'Continue the exam' : 'Continue the test'}
         </Button>
       ) : test.lockedReason ? (
         <p className="flex items-start gap-2 rounded-md bg-surface-subtle p-3 text-sm text-fg-secondary">
@@ -128,9 +135,9 @@ function TestCard({ e }: { e: LearnerEnrollment }) {
           {test.lockedReason}
         </p>
       ) : (
-        <Button variant="primary" disabled={start.isPending} onClick={() => start.mutate()}>
+        <Button variant="primary" disabled={start.isPending} onClick={() => (proctored ? navigate('check') : start.mutate())}>
           <Play size={14} aria-hidden="true" />{' '}
-          {test.attemptsUsed > 0 ? 'Try again' : 'Start the test'}
+          {test.attemptsUsed > 0 ? 'Try again' : proctored ? 'Start the exam' : 'Start the test'}
         </Button>
       )}
       {e.attempts.length > 0 && (
@@ -150,16 +157,7 @@ function TestCard({ e }: { e: LearnerEnrollment }) {
                     {dateTime.format(new Date(a.startedAt))}
                   </span>
                 </span>
-                {a.status === 'IN_PROGRESS' ? (
-                  <Pill tone="brand">In progress</Pill>
-                ) : (
-                  <>
-                    <span className="text-fg">{a.score}%</span>
-                    <Pill tone={a.passed ? 'dedicated' : 'review'}>
-                      {a.passed ? 'Passed' : 'Not passed'}
-                    </Pill>
-                  </>
-                )}
+                <AttemptStatus a={a} />
               </Link>
             </li>
           ))}
@@ -167,6 +165,25 @@ function TestCard({ e }: { e: LearnerEnrollment }) {
       )}
     </Card>
   );
+}
+
+/** An attempt's status in the list: learners see the status only for held attempts (Q7.5). */
+export function AttemptStatus({ a }: { a: LearnerAttemptSummary }) {
+  switch (a.status) {
+    case 'IN_PROGRESS':
+      return <Pill tone="brand">In progress</Pill>;
+    case 'NEEDS_REVIEW':
+      return <Pill tone="floating">Under review</Pill>;
+    case 'VOIDED':
+      return <Pill tone="review">{a.givenBack ? 'Voided, given back' : 'Voided'}</Pill>;
+    default:
+      return (
+        <>
+          {a.score != null && <span className="text-fg">{a.score}%</span>}
+          <Pill tone={a.passed ? 'dedicated' : 'review'}>{a.passed ? 'Passed' : 'Not passed'}</Pill>
+        </>
+      );
+  }
 }
 
 /**

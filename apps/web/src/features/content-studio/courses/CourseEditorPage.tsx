@@ -761,7 +761,8 @@ export function CourseEditorPage() {
                   <span>
                     Proctored
                     <span className="block text-xs text-fg-secondary">
-                      Proctored courses can be published once the Exam Runner is ready.
+                      The test runs in full screen on a desktop or laptop. Leaving the exam, copying and pasting are recorded, and flagged attempts go to the
+                      person&apos;s manager for review.
                     </span>
                   </span>
                 </label>

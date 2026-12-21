@@ -824,6 +824,11 @@ existing MySQL and Redis.
 - Browsers send events in batches (at most 50 a batch, 30 batches a minute per attempt, 2,000 events per
   attempt). Events after submission, or for someone else's attempt, are ignored without an error.
 - Heartbeats (every 15 seconds) keep the second-tab lock; they are not stored as events.
+- The page keeps the tab's session id per attempt in the browser's local storage (`sf-exam-session:<attemptId>`),
+  so closing the exam tab and opening it again continues without counting as a second tab. A second tab opened
+  while the first is still running is told apart in the browser and gets its own id, which the server refuses.
+- On leaving the page the last events are sent with `fetch(..., { keepalive: true })`. In browsers that refuse
+  full screen the exam runs without it; nothing is recorded for that.
 - Proctored exams run on a desktop or laptop only. A start from a phone or tablet is refused with
   "Please open this exam on a desktop or laptop computer." and nothing is recorded.
 
@@ -843,7 +848,8 @@ existing MySQL and Redis.
   `POLICY_UNCHANGED`).
 - Check: `SELECT version, is_current, created_at FROM integrity_policies WHERE tenant_id = '<id>' ORDER BY version;`
 
-**Review queue** (Reviews page; `/reviews`)
+**Review queue** (menu item **Review**, with a count of items waiting for the signed-in person; `/reviews`, and
+`/reviews/<attemptId>` for one attempt, the link in the emails)
 | Who | Sees | Can |
 |---|---|---|
 | Manager (`review:decide`) | Flagged attempts of their own team | Decide: approve pass (only if the score reached the pass mark), confirm fail, or void with an optional attempt given back. Add notes |
@@ -853,6 +859,10 @@ existing MySQL and Redis.
 - Every action needs a note of at least 10 characters.
 - When L&D changes a pass to fail or void, the certificate is revoked through the normal revoke (reason
   "Review decision changed") and the manager gets an email.
+- When L&D then changes it back to a pass, a **new** certificate is issued (audit `certificate.issue`); the revoked
+  one stays in the register with its reason. Migration 0021 replaced the unique key on `certificates.enrollment_id`
+  with `uq_cert_enrollment_active`, which allows any number of revoked certificates but only one in force per
+  enrollment. Check: `SELECT id, issued_at, revoked_at, revoke_reason FROM certificates WHERE enrollment_id = '<id>';`
 - A voided attempt counts toward the attempt limit unless the reviewer gives it back.
 - While an attempt is under review the person cannot start another one.
 - Learners see only "Under review", "Voided" or the final result, never the score, the events or the notes.
@@ -882,6 +892,7 @@ Heartbeats and event batches are not audited: they write attempt events, which a
 |---|---|---|
 | Everyone gets "Proctored exams cannot start right now" | Redis is down | Start Redis (section 5). Running exams carry on |
 | A learner sees "This exam is open in another tab or window" but has one tab | An old tab or a restored browser session still holds the lock | Close the other tabs; the lock frees within 45 seconds. The recorded event is visible to the reviewer |
+| A learner who closed the exam tab and opened it again in another browser is blocked | The lock is per browser; the old browser's lock lasts up to 45 seconds after its last heartbeat | Wait a minute and open it again in the same browser if possible. The second-tab event is recorded and the reviewer decides |
 | Reviews page empty for a manager | The flagged person is not in the manager's team, or has no manager (it is on the L&D queue) | Check `users.manager_id` |
 | The review detail shows the event chain as broken (`chain.intact` false) | Someone changed `attempt_events` rows by hand | Treat the attempt as suspect; check the audit log and database access |
 

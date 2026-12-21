@@ -1,5 +1,7 @@
 import type {
+  ClientIntegrityEventInput,
   CheckpointTryInput,
+  ExamHeartbeatResult,
   FlashcardAnswer,
   FlashcardAnswerResult,
   FlashcardSessionResponse,
@@ -8,9 +10,14 @@ import type {
   LearnerStepDetail,
   ProgressReport,
   ProgressResult,
+  StartAttemptInput,
   StepResult,
 } from '@skillforge/shared';
-import { api } from '@/lib/apiClient';
+import { api, apiRequest } from '@/lib/apiClient';
+
+/** Header that carries a proctored exam tab's session id on answer saves and submit (ADR-024). */
+export const EXAM_SESSION_HEADER = 'X-Exam-Session';
+const sessionHeaders = (sessionId?: string): Record<string, string> => (sessionId ? { [EXAM_SESSION_HEADER]: sessionId } : {});
 
 export const learningKeys = {
   assignments: ['my-assignments'] as const,
@@ -22,11 +29,16 @@ export const learningKeys = {
 export const learningApi = {
   enrollment: (id: string, signal?: AbortSignal) => api.get<LearnerEnrollment>(`/my/enrollments/${id}`, undefined, signal),
   report: (id: string, report: ProgressReport) => api.post<ProgressResult>(`/my/enrollments/${id}/progress`, report),
-  start: (enrollmentId: string) => api.post<LearnerAttempt>(`/my/enrollments/${enrollmentId}/attempts`),
+  /** A proctored exam sends the tab's session id and the page's own device check. */
+  start: (enrollmentId: string, input?: StartAttemptInput) => api.post<LearnerAttempt>(`/my/enrollments/${enrollmentId}/attempts`, input),
   attempt: (id: string, signal?: AbortSignal) => api.get<LearnerAttempt>(`/my/attempts/${id}`, undefined, signal),
-  saveAnswer: (attemptId: string, questionKey: string, optionIds: string[]) =>
-    api.put<{ savedAt: string }>(`/my/attempts/${attemptId}/answers/${questionKey}`, { optionIds }),
-  submit: (attemptId: string) => api.post<LearnerAttempt>(`/my/attempts/${attemptId}/submit`),
+  saveAnswer: (attemptId: string, questionKey: string, optionIds: string[], sessionId?: string) =>
+    apiRequest<{ savedAt: string }>(`/my/attempts/${attemptId}/answers/${questionKey}`, { method: 'PUT', body: { optionIds }, headers: sessionHeaders(sessionId) }),
+  submit: (attemptId: string, sessionId?: string) => api.post<LearnerAttempt>(`/my/attempts/${attemptId}/submit`, undefined, { headers: sessionHeaders(sessionId) }),
+  heartbeat: (attemptId: string, sessionId: string, visible: boolean) =>
+    api.post<ExamHeartbeatResult>(`/my/attempts/${attemptId}/heartbeat`, { sessionId, visible }),
+  events: (attemptId: string, sessionId: string, events: ClientIntegrityEventInput[]) =>
+    api.post<void>(`/my/attempts/${attemptId}/events`, { sessionId, events }),
   flashcardSession: (id: string) => api.post<FlashcardSessionResponse>(`/my/enrollments/${id}/flashcards/session`),
   flashcardAnswer: (id: string, cardKey: string, answer: FlashcardAnswer) =>
     api.post<FlashcardAnswerResult>(`/my/enrollments/${id}/flashcards/answers`, { cardKey, answer }),

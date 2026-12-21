@@ -73,7 +73,43 @@ To give one person more (or fewer) attempts on one course:
 
 The person can start a new attempt at once. The change and your reason are recorded in the audit log.
 
-## 5. Reports and exports
+## 5. Review flagged exam attempts
+
+A **proctored** exam records how it was taken: leaving the window, leaving full screen, tries to copy or paste, a
+second tab, answers given too fast. Each attempt gets an integrity score from 100 down. From 40 to 79 the result is
+held **Under review**; below 40, or with a second tab, the attempt is **Voided**. Either way it comes to you if the
+person is in your team, with an email **Attempt needs your review** (when email is on).
+
+1. Open **Review** in the menu (the number on it is how many attempts wait for you) or the link in the email.
+   **Waiting for me** lists your team's attempts with no decision yet. **Waiting 3+ days** marks the ones that have
+   waited 3 working days: L&D Admins see those too and can decide instead of you.
+2. Open an attempt. Check:
+   - the score against the pass mark, and the attempts used and allowed;
+   - the integrity score and the table of what cost points;
+   - the timeline: when each event happened, and for how long;
+   - whether the recorded history is complete and unchanged (if not, treat the events with care);
+   - the answers.
+   Talk to the person if something is unclear.
+3. Choose an action and write a note of at least 10 characters saying what you checked and why:
+   - **Approve pass** (only when the score reached the pass mark): the course is passed and the certificate issued.
+   - **Confirm fail**: the attempt fails and counts as used.
+   - **Void and allow retake**: the attempt is voided. Tick **Give this attempt back** if it should not count
+     against the attempts allowed, for example when a network problem caused the events.
+   - **Add a note only**: nothing changes.
+4. **Save decision**. The person sees the new status; while an attempt is under review they cannot start another.
+
+After you decide, an L&D Admin can change the decision with their own note. You get an email when they do. If they
+change an approved pass, the certificate is revoked; if they change it back to a pass, a new certificate is issued.
+Every decision stays in the history on the review screen and in the audit log.
+
+People who have no manager go to L&D at once. Auditors can read decided reviews but not decide.
+
+**Keep in mind:** these checks discourage casual cheating in a normal web browser. They cannot see a second device,
+another person in the room or notes on paper, and a recorded event can have an innocent cause, such as a slow network
+or a laptop going to sleep. Treat the events as one piece of evidence, together with the answers and what the person
+tells you.
+
+## 6. Reports and exports
 
 **Reports & Exports** shows your team only; people outside it do not appear.
 
@@ -88,7 +124,7 @@ Each report has filters, a preview of the first 50 rows and **How the numbers ar
 **Download Excel** give every matching row (up to 50,000). Every download is recorded in the audit log. More in the
 [README](../README.md#features-reports-and-exports).
 
-## 6. Email notices
+## 7. Email notices
 
 When email is on (your server administrator turns it on), SkillForge sends:
 
@@ -98,6 +134,8 @@ When email is on (your server administrator turns it on), SkillForge sends:
 | Training due soon | the learner | once, 1 to 3 days before the due date, if courses are unfinished |
 | Training overdue | the learner, and a separate copy to you | once, the day after the due date |
 | Certificate issued | the learner | when a certificate is issued |
+| Attempt needs your review | you | when an exam attempt of someone in your team is held for review or voided |
+| A review decision was changed | you | when an L&D Admin changes your decision on an exam attempt |
 
 - Choose **Notifications** at the top of the page to turn **Email me about my training** off or on. Your choice also
   covers the overdue copies about your team.
@@ -105,6 +143,6 @@ When email is on (your server administrator turns it on), SkillForge sends:
 
 More in the [README](../README.md#features-email-notifications).
 
-## 7. Who may do what
+## 8. Who may do what
 
 The full list of roles and permissions is in the [permission matrix](permission-matrix.md).

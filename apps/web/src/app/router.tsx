@@ -11,6 +11,8 @@ import { HolidaysPage } from '@/features/holidays/HolidaysPage';
 import { IntegrationsPage } from '@/features/integrations/IntegrationsPage';
 import { MyLearningRoutes } from '@/features/my-learning/MyLearningRoutes';
 import { ReportsPage } from '@/features/reports/ReportsPage';
+import { IntegrityPolicyPage } from '@/features/reviews/IntegrityPolicyPage';
+import { ReviewRoutes } from '@/features/reviews/ReviewRoutes';
 import { UsersPage } from '@/features/users/UsersPage';
 import { ComingSoonPage } from '@/features/placeholder/ComingSoonPage';
 import { WeeklyMatrixPage } from '@/features/weekly-matrix/WeeklyMatrixPage';
@@ -27,6 +29,8 @@ const BUILT: Record<string, JSX.Element> = {
   content: <ContentStudioPage />,
   reports: <ReportsPage />,
   integrations: <IntegrationsPage />,
+  review: <ReviewRoutes />,
+  'integrity-settings': <IntegrityPolicyPage />,
 };
 
 function guarded(permission: Permission, element: JSX.Element): JSX.Element {

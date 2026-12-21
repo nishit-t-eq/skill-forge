@@ -10,6 +10,7 @@ import {
   PenTool,
   Plug,
   ScrollText,
+  ShieldCheck,
   Users,
   type LucideIcon,
 } from 'lucide-react';
@@ -53,11 +54,12 @@ export const NAV_ITEMS: NavItem[] = [
   },
   {
     key: 'review',
-    path: '/review',
-    label: 'Review & Grading Queue',
-    subtitle: 'Flagged attempts and submissions awaiting manual grading',
+    path: '/reviews',
+    label: 'Review',
+    subtitle: 'Flagged and voided exam attempts waiting for a decision',
     icon: ClipboardCheck,
-    permission: 'attempt:review',
+    permission: 'review:read',
+    nested: true,
   },
   {
     key: 'content',
@@ -115,6 +117,14 @@ export const NAV_ITEMS: NavItem[] = [
     subtitle: 'Email notifications and data retention',
     icon: Plug,
     permission: 'integration:manage',
+  },
+  {
+    key: 'integrity-settings',
+    path: '/settings/exam-integrity',
+    label: 'Exam Integrity Settings',
+    subtitle: 'The rules that score proctored exams: points per recorded event and the review and void marks',
+    icon: ShieldCheck,
+    permission: 'integrity:configure',
   },
 ];
 

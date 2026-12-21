@@ -171,6 +171,8 @@ export class ReviewService {
         .select(['id', 'revoked_at', 'expires_at'])
         .where('enrollment_id', '=', r.enrollment_id)
         .where('tenant_id', '=', actor.tenantId)
+        .orderBy(sql`revoked_at IS NULL`, 'desc')
+        .orderBy('issued_at', 'desc')
         .executeTakeFirst(),
     ]);
     const integrity = policy ? scoreIntegrity(await scoredEvents(this.db, attemptId), policy.rules, { questionCount: draw?.questionKeys.length ?? 0 }) : null;

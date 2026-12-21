@@ -1,7 +1,7 @@
 import type { AttemptAnswers, LearnerAttempt, LearnerQuestion } from '@skillforge/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ArrowRight, CircleCheck, CircleX, Clock, Lightbulb, TriangleAlert } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { ArrowLeft, ArrowRight, Ban, CircleCheck, CircleX, Clock, Hourglass, Lightbulb, Maximize, ShieldCheck, TriangleAlert } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
@@ -12,6 +12,8 @@ import { toast } from '@/components/ui/Toast';
 import { ApiError } from '@/lib/apiClient';
 import { attemptsText } from './CoursePlayerPage';
 import { learningApi, learningKeys } from './learningApi';
+import { forgetSessionId, leaveFullscreen, sessionIdFor } from './proctoring/examSession';
+import { useProctoring, type Proctoring } from './proctoring/useProctoring';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const clock = (ms: number) => {
@@ -51,7 +53,7 @@ function QuestionView({
   const [showHint, setShowHint] = useState(false);
   const multi = q.type === 'MCQ_MULTI';
   return (
-    <fieldset className="space-y-4">
+    <fieldset className="space-y-4" data-question-key={q.key}>
       <legend className="space-y-1">
         <span className="block text-xs font-semibold uppercase tracking-wide text-fg-secondary">
           Question {index + 1} of {total} · {q.points} point{q.points === 1 ? '' : 's'}
@@ -93,8 +95,36 @@ function QuestionView({
   );
 }
 
+const backLink = (enrollmentId: string) => (
+  <Link to={`/my-learning/${enrollmentId}`} className="inline-flex items-center gap-1 text-sm text-brand hover:underline">
+    <ArrowLeft size={14} aria-hidden="true" /> Back to the course
+  </Link>
+);
+
+/** Under review or voided: the status only, never the integrity score or the events (Q7.5). */
+function HeldResult({ a, enrollmentId }: { a: LearnerAttempt; enrollmentId: string }) {
+  const review = a.status === 'NEEDS_REVIEW';
+  return (
+    <Card className="space-y-3 p-6 text-center">
+      {review ? <Hourglass size={40} className="mx-auto text-brand" aria-hidden="true" /> : <Ban size={40} className="mx-auto text-pill-review-fg" aria-hidden="true" />}
+      <h1 className="text-2xl font-semibold text-fg">{review ? 'Under review' : 'Voided'}</h1>
+      <p className="mx-auto max-w-md text-sm text-fg">
+        {review
+          ? 'Your manager will review this attempt. You will see your result once they have decided.'
+          : a.givenBack
+            ? 'This attempt was voided and given back to you: it does not count against your attempts.'
+            : 'This attempt was voided. It counts as one of your attempts.'}
+      </p>
+      <p className="text-sm text-fg-secondary">{attemptsText(a.attemptsUsed, a.allowedAttempts)}</p>
+      {a.autoSubmitted && <p className="text-sm text-fg-secondary">The time ran out, so your saved answers were submitted.</p>}
+      {backLink(enrollmentId)}
+    </Card>
+  );
+}
+
 function Result({ a, enrollmentId }: { a: LearnerAttempt; enrollmentId: string }) {
   const reviewOf = new Map((a.review ?? []).map((r) => [r.key, r]));
+  if (a.status === 'NEEDS_REVIEW' || a.status === 'VOIDED') return <HeldResult a={a} enrollmentId={enrollmentId} />;
   return (
     <div className="space-y-4">
       <Card className="space-y-3 p-6 text-center">
@@ -111,9 +141,7 @@ function Result({ a, enrollmentId }: { a: LearnerAttempt; enrollmentId: string }
           </p>
         )}
         {a.autoSubmitted && <p className="text-sm text-fg-secondary">The time ran out, so your saved answers were submitted.</p>}
-        <Link to={`/my-learning/${enrollmentId}`} className="inline-flex items-center gap-1 text-sm text-brand hover:underline">
-          <ArrowLeft size={14} aria-hidden="true" /> Back to the course
-        </Link>
+        {backLink(enrollmentId)}
       </Card>
       {a.review ? (
         <Card className="space-y-4 p-4">
@@ -152,7 +180,52 @@ function Result({ a, enrollmentId }: { a: LearnerAttempt; enrollmentId: string }
   );
 }
 
-/** Test player (spec 5.4): one question per screen, answers saved as they are chosen, then a submit page. */
+/** The second-tab block (spec 4.2): this page stops; the exam continues in the tab that holds it. */
+function BlockedScreen({ enrollmentId }: { enrollmentId: string }) {
+  return (
+    <Card className="mx-auto max-w-xl space-y-3 p-6 text-center" role="alert">
+      <Ban size={40} className="mx-auto text-pill-review-fg" aria-hidden="true" />
+      <h1 className="text-2xl font-semibold text-fg">This exam is open in another tab</h1>
+      <p className="text-sm text-fg">The exam can be open in one tab or window only. Close this one and continue in the other. This has been recorded.</p>
+      {backLink(enrollmentId)}
+    </Card>
+  );
+}
+
+/** Full screen messages and the latest recorded-event notice for a proctored exam. */
+function ProctoredBar({ p }: { p: Proctoring }) {
+  return (
+    <div className="space-y-2">
+      {p.fullscreenLost ? (
+        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-md border border-pill-review-fg bg-pill-review-bg p-3 text-sm text-pill-review-fg">
+          <TriangleAlert size={16} aria-hidden="true" />
+          <span className="flex-1 font-semibold">Return to full screen to continue. This event has been recorded.</span>
+          <Button size="sm" onClick={() => void p.returnToFullscreen()}>
+            <Maximize size={14} aria-hidden="true" /> Return to full screen
+          </Button>
+        </div>
+      ) : p.fullscreenNeeded ? (
+        <div className="flex flex-wrap items-center gap-3 rounded-md border border-border-strong bg-surface-subtle p-3 text-sm text-fg">
+          <Maximize size={16} aria-hidden="true" />
+          <span className="flex-1">This exam runs in full screen.</span>
+          <Button size="sm" variant="primary" onClick={() => void p.returnToFullscreen()}>
+            Enter full screen
+          </Button>
+        </div>
+      ) : null}
+      <p role="status" aria-live="polite" className={cx('flex items-center gap-2 text-sm', p.notice ? 'text-fg-secondary' : 'sr-only')}>
+        <ShieldCheck size={14} className="shrink-0 text-brand" aria-hidden="true" />
+        {p.notice || 'Proctored exam: some actions are recorded.'}
+      </p>
+    </div>
+  );
+}
+
+/**
+ * Test player (spec 5.4): one question per screen, answers saved as they are chosen, then a submit page.
+ * A proctored exam (ADR-024) also runs the proctoring hook: lockdown, recorded events, heartbeats and
+ * the second-tab block; its answers and submit carry the tab's session id.
+ */
 export function TestPlayerPage() {
   const { enrollmentId = '', attemptId = '' } = useParams();
   const queryClient = useQueryClient();
@@ -160,22 +233,48 @@ export function TestPlayerPage() {
   const [index, setIndex] = useState(0);
   const [reviewing, setReviewing] = useState(false);
   const [answers, setAnswers] = useState<AttemptAnswers>({});
+  const [sessionId, setSessionId] = useState<string | null>(null);
   const remaining = useRemaining(query.data);
   const submittedOnTimeout = useRef(false);
+  const proctoredOpen = !!query.data?.proctored && query.data.status === 'IN_PROGRESS';
 
   useEffect(() => {
     if (query.data) setAnswers(query.data.answers);
   }, [query.data]);
 
+  useEffect(() => {
+    if (!proctoredOpen) return;
+    let live = true;
+    void sessionIdFor(attemptId).then((id) => live && setSessionId(id));
+    return () => {
+      live = false;
+    };
+  }, [proctoredOpen, attemptId]);
+
+  const refresh = useCallback(() => void queryClient.invalidateQueries({ queryKey: learningKeys.attempt(attemptId) }), [queryClient, attemptId]);
+  const proctoring = useProctoring({ attemptId, sessionId, active: proctoredOpen, onClosed: refresh });
+  const examSession = proctoredOpen ? (sessionId ?? undefined) : undefined;
+  const duplicate = (err: unknown) => err instanceof ApiError && err.code === 'DUPLICATE_SESSION';
+
   const finished = (a: LearnerAttempt) => {
     queryClient.setQueryData(learningKeys.attempt(a.id), a);
     void queryClient.invalidateQueries({ queryKey: learningKeys.enrollment(enrollmentId) });
     void queryClient.invalidateQueries({ queryKey: learningKeys.assignments });
+    if (a.proctored) {
+      proctoring.stop();
+      forgetSessionId(a.id);
+      void leaveFullscreen();
+    }
   };
   const submit = useMutation({
-    mutationFn: () => learningApi.submit(attemptId),
+    mutationFn: async () => {
+      // Every recorded event reaches the server before it scores the attempt.
+      if (examSession) await proctoring.flush();
+      return learningApi.submit(attemptId, examSession);
+    },
     onSuccess: finished,
     onError: async (err) => {
+      if (duplicate(err)) return proctoring.block();
       if (err instanceof ApiError && err.code === 'ATTEMPT_CLOSED') {
         finished(await learningApi.attempt(attemptId));
         return;
@@ -185,8 +284,9 @@ export function TestPlayerPage() {
   });
 
   const save = useMutation({
-    mutationFn: ({ key, ids }: { key: string; ids: string[] }) => learningApi.saveAnswer(attemptId, key, ids),
+    mutationFn: ({ key, ids }: { key: string; ids: string[] }) => learningApi.saveAnswer(attemptId, key, ids, examSession),
     onError: (err, { key }) => {
+      if (duplicate(err)) return proctoring.block();
       if (err instanceof ApiError && err.code === 'ATTEMPT_TIME_UP') {
         submit.mutate();
         return;
@@ -216,21 +316,34 @@ export function TestPlayerPage() {
   }
   const a = query.data;
   if (a.status !== 'IN_PROGRESS') return <Result a={a} enrollmentId={enrollmentId} />;
+  if (proctoring.blocked) return <BlockedScreen enrollmentId={enrollmentId} />;
+  if (a.proctored && !sessionId) return <div role="status" aria-label="Loading the exam" className="skeleton h-96" />;
 
   const q = a.questions[index]!;
   const answered = (key: string) => (answers[key]?.length ?? 0) > 0;
   const unanswered = a.questions.map((x, i) => ({ x, i })).filter(({ x }) => !answered(x.key));
   const choose = (ids: string[]) => {
+    if (a.proctored && answered(q.key)) proctoring.record({ type: 'ANSWER_CHANGED', at: new Date().toISOString(), questionKey: q.key });
     setAnswers((prev) => ({ ...prev, [q.key]: ids }));
     save.mutate({ key: q.key, ids });
   };
 
   return (
-    <div className="space-y-4">
+    <form
+      data-exam-root
+      aria-label={a.proctored ? 'Proctored exam' : 'Test'}
+      autoComplete="off"
+      spellCheck={false}
+      onSubmit={(e) => e.preventDefault()}
+      className={cx('space-y-4', a.proctored && 'select-none')}
+    >
       <header className="flex flex-wrap items-center gap-3">
-        <Link to={`/my-learning/${enrollmentId}`} className="inline-flex items-center gap-1 text-sm text-brand hover:underline">
-          <ArrowLeft size={14} aria-hidden="true" /> Back to the course
-        </Link>
+        {!a.proctored && backLink(enrollmentId)}
+        {a.proctored && (
+          <Pill tone="brand">
+            <ShieldCheck size={12} aria-hidden="true" /> Proctored exam
+          </Pill>
+        )}
         <span className="text-sm text-fg-secondary">
           Attempt {a.attemptNumber} · {attemptsText(a.attemptsUsed, a.allowedAttempts)}
         </span>
@@ -244,6 +357,7 @@ export function TestPlayerPage() {
           </span>
         )}
       </header>
+      {a.proctored && <ProctoredBar p={proctoring} />}
       <div className="grid gap-4 lg:grid-cols-[1fr_14rem]">
         <Card className="p-6">
           {reviewing ? (
@@ -329,6 +443,6 @@ export function TestPlayerPage() {
           </Button>
         </Card>
       </div>
-    </div>
+    </form>
   );
 }

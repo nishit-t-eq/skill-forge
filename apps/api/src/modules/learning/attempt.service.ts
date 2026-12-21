@@ -399,6 +399,7 @@ export class AttemptService {
       score: held || a.score == null ? null : Number(a.score),
       passed: held || a.passed == null ? null : !!a.passed,
       givenBack: !!a.attempt_given_back,
+      proctored: !!a.integrity_policy_id,
       deadlineAt: a.deadline_at ? new Date(a.deadline_at).toISOString() : null,
       serverNow: clock.now().toISOString(),
       // Built field by field: a frozen question also holds the answer key, explanation and tags.

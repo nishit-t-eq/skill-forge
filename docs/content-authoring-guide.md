@@ -87,6 +87,34 @@ Every type has a **Details** tab and a **Versions** tab. The other tabs depend o
   person's limit later (see the [manager guide](manager-guide.md#4-attempts-and-attempt-limits)).
 - **Time limit (minutes)**: 1 to 600, or empty for no limit. When time is up, the attempt is submitted with the
   answers saved so far.
+- **Proctored** (Quiz only; a Practice Test is never proctored): makes the test an exam with integrity checks. See
+  below.
+
+### Proctored quizzes
+
+Tick **Proctored** on the **Settings** tab for an exam whose result must be trustworthy, such as a compliance
+test. A proctored course needs a test; publishing checks it.
+
+What learners get:
+- A check screen before they start: what is recorded, the pass mark, the time limit, the attempts left and a
+  tick box **I understand and agree to the assessment rules**. The exam runs on a desktop or laptop only; phones
+  and tablets are refused.
+- The exam in full screen. Copy, paste, right-click and shortcuts such as print or save are turned off, and each
+  try is recorded. Leaving the window or full screen, a second tab, and answers given too fast are recorded too.
+- At the end, the status only: **Passed**, **Failed**, **Under review** (their manager will decide) or **Voided**.
+  They never see the integrity score or the recorded events.
+
+How the result is decided: each attempt starts at 100 integrity points and loses points for recorded events,
+using the company's rules on **Exam Integrity Settings** (L&D Admins). 80 or more keeps the result; 40 to 79 holds
+it for the person's manager to review; below 40, or a second tab, voids the attempt. A certificate is issued only
+when the attempt passes, so for a held attempt it waits for the manager's decision. How managers decide is in the
+[manager guide](manager-guide.md#5-review-flagged-exam-attempts).
+
+Tips:
+- Give enough time. The checks do not penalize slow answers, only answers far faster than usual.
+- Tell people in advance that the exam is proctored and needs a desktop or laptop.
+- The checks discourage casual cheating in a normal browser. They cannot see a second device, another person in the
+  room, or notes on paper.
 
 ## 5. Flashcards
 

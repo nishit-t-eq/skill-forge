@@ -131,6 +131,7 @@ describe('exam integrity and the review queue (ADR-024)', () => {
 
     it('records the policy version, device and browser, and tells the learner it is proctored', async () => {
       const a = (await start('nina', nina, randomUUID()).expect(201)).body as LearnerAttempt;
+      expect(a.proctored).toBe(true);
       const row = await db.selectFrom('attempts').select(['integrity_policy_id', 'client_device', 'client_user_agent']).where('id', '=', a.id).executeTakeFirstOrThrow();
       const v1 = await db.selectFrom('integrity_policies').select(['id', 'version']).where('tenant_id', '=', tenantId).where('is_current', '=', 1).executeTakeFirstOrThrow();
       expect(row).toEqual({ integrity_policy_id: v1.id, client_device: 'DESKTOP', client_user_agent: DESKTOP_UA });
@@ -315,6 +316,38 @@ describe('exam integrity and the review queue (ADR-024)', () => {
 
       const same = await decide('lnd', priya.attempt.id, { action: 'CONFIRM_FAIL', note: 'Still a fail, for the record.' }).expect(409);
       expect(same.body.error.code).toBe('DECISION_UNCHANGED');
+    });
+
+    it('issues a new certificate when L&D changes it back to pass; the revoked one stays (TD-47)', async () => {
+      const revoked = (await certificateOf(priya.enrollmentId))!;
+      const d = (await decide('lnd', priya.attempt.id, { action: 'APPROVE_PASS', note: 'The answer sheet was her own revision notes after all.' }).expect(200))
+        .body as ReviewDetail;
+      expect(d).toMatchObject({ status: 'PASSED', decision: { action: 'APPROVE_PASS', decidedAs: 'LND' } });
+      expect(d.certificate).toMatchObject({ status: 'VALID' });
+      expect(d.certificate!.id).not.toBe(revoked.id);
+
+      const certs = await db.selectFrom('certificates').select(['id', 'revoked_at', 'revoke_reason']).where('enrollment_id', '=', priya.enrollmentId).orderBy('issued_at').execute();
+      expect(certs).toHaveLength(2);
+      expect(certs.find((c) => c.id === revoked.id)).toMatchObject({ revoke_reason: 'Review decision changed' });
+      expect(certs.find((c) => c.id !== revoked.id)).toMatchObject({ id: d.certificate!.id, revoked_at: null });
+      expect(await audits('certificate.issue', d.certificate!.id)).toHaveLength(1);
+      const overrides = await audits('review.override', priya.attempt.id);
+      expect(overrides.map((o) => (o.details as { decision: string }).decision).sort()).toEqual(['APPROVE_PASS', 'CONFIRM_FAIL']);
+      const enrollment = await db.selectFrom('enrollments').select('status').where('id', '=', priya.enrollmentId).executeTakeFirstOrThrow();
+      expect(enrollment.status).toBe('PASSED');
+
+      // The database still allows only one certificate in force per enrollment.
+      const current = await db.selectFrom('certificates').selectAll().where('id', '=', d.certificate!.id).executeTakeFirstOrThrow();
+      await expect(
+        db
+          .insertInto('certificates')
+          .values({ ...current, payload_json: JSON.stringify(current.payload_json), id: randomUUID(), credential_uuid: randomUUID() })
+          .execute(),
+      ).rejects.toThrow(/Duplicate entry/);
+
+      // My certificates shows the one in force.
+      const mine = (await http().get('/api/v1/my/certificates').set(as('priya')).expect(200)).body as { id: string; status: string }[];
+      expect(mine.find((c) => c.id === d.certificate!.id)).toMatchObject({ status: 'VALID' });
     });
   });
 

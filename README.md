@@ -153,14 +153,31 @@ tab. A Practice Test is never proctored.
   attempt is voided. A certificate is issued only when the attempt passes.
 - **What the learner sees**: only the status, such as "Under review" or "Voided", never the score or the events.
   While an attempt is under review the learner cannot start another one.
-- **Reviews page.** The manager gets an email "Attempt needs your review" and decides: **Approve pass** (only if the
+- **Before the exam** a check screen lists in plain words what is recorded, the pass mark, the time limit and the
+  attempts left, and checks the device, full screen and the connection. The learner ticks **I understand and
+  agree to the assessment rules**; **Start the exam** enters full screen and starts the attempt. If the browser
+  cannot use full screen, the exam still runs and the learner is asked to stay on the page.
+- **If full screen is left** the page shows "Return to full screen to continue. This event has been recorded."
+  with a button; the exam stays usable. Leaving the page asks for confirmation. A second tab of the same exam
+  shows "This exam is open in another tab" and stops; the first tab carries on.
+- **Review** (menu item with a count of attempts waiting for you; `/reviews`). The manager gets an email "Attempt
+  needs your review" with a link to the attempt. The queue has the filters **Waiting for me**, **Waiting 3+ days**,
+  **Decided** and **All**, and marks items of people who have no manager. The review screen shows the person, the
+  course and version, attempts used and allowed, the score against the pass mark, the integrity score and
+  verdict, a table of points lost per kind of event, the timeline of recorded events, whether the recorded
+  history is intact, the answers, and earlier decisions. The manager decides: **Approve pass** (only if the
   test score reached the pass mark), **Confirm fail** or **Void**, with an option to give the attempt back so it
   does not count toward the limit. Every decision needs a short note. L&D Admins can step in after 3 working
   days, decide at once for people without a manager, and change any decision; changing a pass revokes its
-  certificate and emails the manager. Auditors can read decided reviews.
-- **Settings, Exam integrity** (L&D Admin, Super Admin): the point values per event and the score bands. Every
-  save makes a new version; an attempt is always scored with the version it started with. **Reset to defaults**
-  brings back the spec values.
+  certificate and emails the manager; changing it back to a pass issues a new certificate (the revoked one stays
+  in the register). Auditors can read decided reviews. See the [manager guide](docs/manager-guide.md).
+- The review screen and the settings page carry a reminder of what the checks cannot see: a second device,
+  another person in the room or notes on paper. Recorded events are evidence for a person to weigh, not proof.
+- **Exam Integrity Settings** (menu item for L&D Admins and Super Admins; `/settings/exam-integrity`): the point
+  values per event in plain words, the clean and review scores, and which events void an attempt at once. The
+  page checks the limits as you type (points 0 to 100, the clean score above the review score). Every save makes
+  a new version, listed with who saved it; an attempt is always scored with the version it started with.
+  **Reset to defaults** brings back the spec values as a new version.
 
 Nothing new to configure on the server; it uses the existing Redis. Details:
 [runbook section 22](docs/operations-runbook.md#22-exam-integrity-and-the-review-queue).
@@ -351,7 +368,11 @@ pnpm e2e
 Playwright tests in `e2e/` click through the app in Chromium: the Weekly Matrix demo week and the theme switch,
 assigning a bundle, passing the Security Awareness quiz (certificate and verification page), flashcards to mastery,
 the Guided Learning step lock, a report preview and CSV download, the retention dry run and wrong phrase, a wrong
-password, and an accessibility check (axe, WCAG 2.1 A and AA; serious and critical problems fail) of the main pages.
+password, a proctored exam (times away from the window put it under review, the manager approves it with a note
+and the certificate appears; a second tab is blocked and the attempt voided), and an accessibility check (axe, WCAG
+2.1 A and AA; serious and critical problems fail) of the main pages, the exam check screen and runner, the review
+queue and review screen and Exam Integrity Settings, each in the light and the dark theme. Headless Chromium may
+refuse full screen; the exam runner then carries on without it, and so do the tests.
 They are not part of `pnpm test`; CI runs them in the `e2e` job.
 
 `pnpm e2e` builds everything, then Playwright starts its own servers and stops them at the end:
