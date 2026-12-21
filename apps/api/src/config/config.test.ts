@@ -88,7 +88,9 @@ describe('loadConfig', () => {
   it('accepts host names, addresses and ranges in WEBHOOK_ALLOW_PRIVATE_HOSTS', () => {
     expect(loadConfig(base).WEBHOOK_ALLOW_PRIVATE_HOSTS).toBeUndefined();
     expect(loadConfig({ ...base, WEBHOOK_ALLOW_PRIVATE_HOSTS: 'hr.internal.example, 10.20.0.0/16,192.168.5.9,fd12::/64' }).WEBHOOK_ALLOW_PRIVATE_HOSTS).toContain('10.20.0.0/16');
-    for (const bad of ['10.0.0.0/33', 'https://hr.internal.example', 'hr internal', '10.0.0.0/8/1']) {
+    const pairs = 'hr.internal.example=10.20.0.0/16, hr.internal.example=10.30.0.7, wiki.internal.example = fd12::/64';
+    expect(loadConfig({ ...base, WEBHOOK_ALLOW_PRIVATE_HOSTS: pairs }).WEBHOOK_ALLOW_PRIVATE_HOSTS).toBe(pairs);
+    for (const bad of ['10.0.0.0/33', 'https://hr.internal.example', 'hr internal', '10.0.0.0/8/1', 'hr.internal.example=', 'hr.internal.example=intranet', '10.0.0.1=10.0.0.0/8', 'a=10.0.0.1=10.0.0.2', 'hr.internal.example/24']) {
       expect(() => loadConfig({ ...base, WEBHOOK_ALLOW_PRIVATE_HOSTS: bad }), bad).toThrow(/WEBHOOK_ALLOW_PRIVATE_HOSTS/);
     }
   });

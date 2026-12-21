@@ -23,6 +23,9 @@ and optionally the last day it works. The full key is shown **once**; SkillForge
 - Unknown, revoked or expired key: `401` with code `INVALID_API_KEY`.
 - **Limit**: 120 requests a minute per key. Above that: `429 RATE_LIMITED`; the `RateLimit-Limit` and
   `RateLimit-Remaining` headers show where you are. Wait for the next minute.
+- **Wrong keys**: after 30 requests with a wrong, revoked or expired key in one minute from the same address, every
+  request with a key from that address gets `429 RATE_LIMITED` (with `Retry-After: 60`) until the minute is over, even
+  with a good key. Fix the key rather than retrying.
 - Writes made with a key are in the audit log as `api-key:sfk_<id>_ (<name>)` with the key's id and name in the
   details. The Super Admin page shows when each key was last used (updated at most once a minute).
 - Keep keys in the other system's secret store, never in code or tickets. To rotate: create a new key, switch the
@@ -223,8 +226,9 @@ app.post('/hooks/skillforge', express.raw({ type: 'application/json' }), (req, r
 The timestamp check (5 minutes here) stops an old message being replayed; keep the receiver's clock right.
 
 **Answer quickly.** Any `2xx` within **10 seconds** counts as delivered. Anything else (another status, a redirect,
-no answer in 10 seconds, a connection error) is a failure. Redirects are not followed. SkillForge keeps only the first
-500 characters of your answer, for troubleshooting.
+no answer in 10 seconds, a connection error) is a failure. Redirects are not followed. For a receiver on a public
+address SkillForge keeps the first 500 characters of your answer, for troubleshooting; for one on a private address
+(allowed by the server administrator) it keeps only the status code.
 
 **Retries.** A failed delivery is tried again after 1 minute, 5 minutes, 30 minutes, 2 hours and 6 hours (6 tries,
 about 9 hours in all), then marked **Failed**. Messages can arrive more than once (for example after a SkillForge
@@ -241,7 +245,10 @@ from that time are not sent later. Fix the receiver, press **Send test event**, 
 - addresses with a user name or password in them;
 - host names that point to private, loopback, link-local or cloud metadata addresses (for example `10.x`, `192.168.x`,
   `127.0.0.1`, `169.254.169.254`). A company-internal receiver can be allowed by the server administrator with the
-  `WEBHOOK_ALLOW_PRIVATE_HOSTS` setting (runbook section 19). Link-local and metadata addresses are never allowed.
+  `WEBHOOK_ALLOW_PRIVATE_HOSTS` setting (runbook section 19): either a whole range, or your host name together with
+  the range it may point into (a host name on its own only covers the usual company network ranges, never loopback).
+  Give the administrator both your host name and its address range. Link-local, metadata and reserved addresses are
+  never allowed, also behind NAT64 (`64:ff9b::/96`).
 
 ## 5. The full API description
 
@@ -261,9 +268,10 @@ an API client) to get typed requests. Response types are named after the TypeScr
 | What | Limit |
 |---|---|
 | Requests per API key | 120 a minute |
+| Requests with a wrong key, per client address | 30 a minute |
 | Records per resource-sync call | 500; 100 allocations per record |
 | Webhook answer time | 10 seconds |
-| Webhook answer kept | first 500 characters |
+| Webhook answer kept | first 500 characters (public receivers only; private ones: status code only) |
 | Webhook tries | 6 (retries after 1m, 5m, 30m, 2h, 6h) |
 | Endpoint turned off after | 50 failed tries in a row |
 | Test events | 10 a minute per Super Admin address |

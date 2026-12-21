@@ -14,6 +14,21 @@ import { applyClockSetting, type AppConfig } from './config/config';
 export const GLOBAL_PREFIX = 'api/v1';
 export const GLOBAL_PREFIX_EXCLUDE = ['health'];
 
+const TRAINING_STATUS_PATH = /^(\/api\/v1\/integrations\/users\/)[^/?#]+(\/training-status)(?:[/?#].*)?$/i;
+
+/**
+ * The request address as written to the access log: without the Google authorization code or state, and
+ * without the employee email in the training-status address (security review finding 5). Query strings
+ * are never logged.
+ */
+export function redactLoggedUrl(url: string | undefined): string | undefined {
+  if (!url) return url;
+  if (url.startsWith('/api/v1/auth/google/callback')) return '/api/v1/auth/google/callback';
+  const status = TRAINING_STATUS_PATH.exec(url);
+  if (status) return `${status[1]}[email]${status[2]}`;
+  return url;
+}
+
 export async function createApp(config: AppConfig): Promise<NestExpressApplication> {
   applyClockSetting(config);
   const app = await NestFactory.create<NestExpressApplication>(AppModule.forConfig(config), {
@@ -31,12 +46,7 @@ export async function createApp(config: AppConfig): Promise<NestExpressApplicati
     pinoHttp({
       logger,
       serializers: {
-        // Never log the Google authorization code or state.
-        req: (req: { url?: string }) => ({
-          ...req,
-          url: req.url?.startsWith('/api/v1/auth/google/callback') ? '/api/v1/auth/google/callback' : req.url,
-          query: undefined,
-        }),
+        req: (req: { url?: string }) => ({ ...req, url: redactLoggedUrl(req.url), query: undefined }),
       },
       genReqId: (req, res) => {
         const incoming = req.headers['x-request-id'];

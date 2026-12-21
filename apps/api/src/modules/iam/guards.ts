@@ -31,7 +31,7 @@ export class AuthGuard implements CanActivate {
       if (isApiKeyToken(match[1])) {
         const keyRoute = this.reflector.getAllAndOverride<ApiKeyRouteRule | undefined>(API_KEY_ROUTE_KEY, [ctx.getHandler(), ctx.getClass()]);
         if (!keyRoute) throw AppError.forbidden('API keys can only be used on the integration routes.');
-        req.apiKey = await this.apiKeys.authenticate(match[1], ctx.switchToHttp().getResponse<Response>());
+        req.apiKey = await this.apiKeys.authenticate(match[1], ctx.switchToHttp().getResponse<Response>(), req.ip);
         return true;
       }
       req.actor = await this.tokens.verify(match[1]);

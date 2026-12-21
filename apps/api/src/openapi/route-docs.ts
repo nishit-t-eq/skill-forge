@@ -400,7 +400,7 @@ export const ROUTE_DOCS: Record<string, RouteDoc> = {
     response: {
       contentType: 'application/json',
       description:
-        'What happened: `{ ok, statusCode, error, responseExcerpt, durationMs, deliveryId }`.',
+        'What happened: `{ ok, statusCode, error, responseExcerpt, durationMs, deliveryId }`. `responseExcerpt` (the first 500 characters of the answer) is kept for receivers on public addresses only; it is null for private and allow-listed ones.',
     },
   },
   'GET /api/v1/admin/webhooks/{id}/deliveries': {

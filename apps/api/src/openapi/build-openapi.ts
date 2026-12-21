@@ -10,6 +10,8 @@ import {
 } from '@asteasolutions/zod-to-openapi';
 import * as shared from '@skillforge/shared';
 import {
+  API_KEY_FAILED_CHECKS_PER_MINUTE,
+  API_KEY_REQUESTS_PER_MINUTE,
   DEFAULT_ROLE_PERMISSIONS,
   REPORT_QUERY_SCHEMAS,
   ROLE_CODES,
@@ -82,6 +84,9 @@ function accessText(route: RouteInfo): string {
         (a.userPermission
           ? `, or a signed-in user with permission \`${a.userPermission}\` (by default: ${rolesWith(a.userPermission)}).`
           : '. Signed-in users cannot call it.'),
+    );
+    lines.push(
+      `With a key: at most ${API_KEY_REQUESTS_PER_MINUTE} requests a minute per key, and at most ${API_KEY_FAILED_CHECKS_PER_MINUTE} requests with a wrong key a minute per network address (then \`429 RATE_LIMITED\`).`,
     );
   }
   if (route.fileCookie)

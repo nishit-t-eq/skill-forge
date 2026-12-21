@@ -218,12 +218,18 @@ limited to office networks, allow the other systems' addresses too.
 
 **2. Receivers inside the company network.** For safety, SkillForge refuses to send webhooks to private addresses
 (`10.x`, `172.16-31.x`, `192.168.x`, `127.0.0.1` and similar). If a receiving system is inside the network, list it in
-`/etc/skillforge/skillforge.env` (Docker: `deploy/.env.prod`), comma-separated host names, IP addresses or ranges:
+`/etc/skillforge/skillforge.env` (Docker: `deploy/.env.prod`), comma-separated. Best: the host name together with
+the address range it may point into, so the name cannot be turned towards another machine:
 ```
-WEBHOOK_ALLOW_PRIVATE_HOSTS=hr.internal.example,10.20.0.0/16
+WEBHOOK_ALLOW_PRIVATE_HOSTS=hr.internal.example=10.20.0.0/16
 ```
+Other forms: a range or address alone (`10.20.0.0/16`: any name pointing there is allowed), or a host name alone
+(`hr.internal.example`: allowed only into `10.x`, `172.16-31.x`, `192.168.x` and `fc00::/7`, never `127.0.0.1`). A name
+alone used to allow any address; if a receiver on another range (for example loopback) stopped after the update to
+2026-12-21, add `name=range` for it.
 then `systemctl restart skillforge-api skillforge-worker` (Docker: `docker compose ... up -d`). List only the systems
-that need it. Cloud metadata and link-local addresses stay blocked whatever is listed. If the receiver uses a
+that need it. Cloud metadata, link-local and reserved addresses stay blocked whatever is listed. For private
+receivers SkillForge keeps only the answer code, not the text of the answer. If the receiver uses a
 certificate from a company certificate authority (setup without Docker), also add
 `NODE_EXTRA_CA_CERTS=/etc/skillforge/company-ca.pem` (the CA file, readable by the `skillforge` user) and restart; with
 Docker, ask the developers. More: [runbook section 19](operations-runbook.md#19-integration-api-and-webhooks).

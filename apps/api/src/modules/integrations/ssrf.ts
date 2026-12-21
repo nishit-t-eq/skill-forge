@@ -4,7 +4,7 @@ import { BlockList, isIP, type LookupFunction } from 'node:net';
 /**
  * Protection against webhooks being pointed at the server's own network (server-side request forgery,
  * ADR-023). A webhook host must resolve only to public addresses. Company-internal receivers can be
- * allowed with WEBHOOK_ALLOW_PRIVATE_HOSTS. Link-local and cloud metadata addresses are never allowed.
+ * allowed with WEBHOOK_ALLOW_PRIVATE_HOSTS. Link-local, metadata and reserved addresses are never allowed.
  * Checked when an endpoint is saved and again on every send, at connect time (so a host name that
  * changes its address after the check is still caught).
  */
@@ -14,12 +14,14 @@ const NEVER = new BlockList();
 NEVER.addSubnet('0.0.0.0', 8, 'ipv4'); // "this network"
 NEVER.addSubnet('169.254.0.0', 16, 'ipv4'); // link-local, includes 169.254.169.254 (cloud metadata)
 NEVER.addAddress('100.100.100.200', 'ipv4'); // cloud metadata (some providers)
+NEVER.addAddress('192.0.0.192', 'ipv4'); // cloud metadata (Oracle Cloud)
 NEVER.addSubnet('224.0.0.0', 4, 'ipv4'); // multicast
 NEVER.addSubnet('240.0.0.0', 4, 'ipv4'); // reserved and broadcast
 NEVER.addAddress('::', 'ipv6');
 NEVER.addSubnet('fe80::', 10, 'ipv6'); // link-local
 NEVER.addAddress('fd00:ec2::254', 'ipv6'); // cloud metadata
 NEVER.addSubnet('ff00::', 8, 'ipv6'); // multicast
+NEVER.addSubnet('64:ff9b:1::', 48, 'ipv6'); // local-use NAT64 (could reach any IPv4 address inside the network)
 
 /** Private, loopback and other non-public ranges: allowed only through the allow-list. */
 const PRIVATE = new BlockList();
@@ -35,31 +37,58 @@ PRIVATE.addSubnet('fc00::', 7, 'ipv6'); // unique local
 PRIVATE.addSubnet('64:ff9b::', 96, 'ipv6'); // NAT64 (could reach any IPv4 address)
 PRIVATE.addSubnet('2001:db8::', 32, 'ipv6'); // documentation
 
+/**
+ * Where a host name listed on its own (without `=range`) may point: the usual company network ranges.
+ * Never loopback, carrier-grade NAT, NAT64 or the other special ranges; those need an explicit range.
+ */
+const COMPANY_NETWORK = new BlockList();
+COMPANY_NETWORK.addSubnet('10.0.0.0', 8, 'ipv4');
+COMPANY_NETWORK.addSubnet('172.16.0.0', 12, 'ipv4');
+COMPANY_NETWORK.addSubnet('192.168.0.0', 16, 'ipv4');
+COMPANY_NETWORK.addSubnet('fc00::', 7, 'ipv6');
+
 const LOCAL_NAMES = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 
 export interface TargetPolicy {
-  /** Host names (exact) and IP addresses or ranges (CIDR) from WEBHOOK_ALLOW_PRIVATE_HOSTS. */
-  allowHosts: Set<string>;
+  /** IP addresses or ranges (CIDR) any host name may point to. */
   allowRanges: BlockList;
+  /** Host names (exact) and the ranges each may point to. */
+  allowHosts: Map<string, BlockList[]>;
   /** Development and tests: http://localhost may be used, so loopback is fine for local names. */
   allowLocalhost: boolean;
 }
 
-/** Parses WEBHOOK_ALLOW_PRIVATE_HOSTS: a comma-separated list of host names, IP addresses and CIDR ranges. */
+function addRange(list: BlockList, range: string): void {
+  const [addr, bits] = range.split('/');
+  const type = isIP(addr ?? '') === 4 ? 'ipv4' : 'ipv6';
+  if (bits === undefined) list.addAddress(addr!, type);
+  else list.addSubnet(addr!, Number(bits), type);
+}
+
+/**
+ * Parses WEBHOOK_ALLOW_PRIVATE_HOSTS, a comma-separated list of:
+ * - `10.20.0.0/16` or `10.20.0.5`: any host name may point into this range or to this address;
+ * - `hr.internal.example=10.20.0.0/16` (or `=10.20.0.5`): this host name may point into this range only.
+ *   List the name again for more ranges;
+ * - `hr.internal.example` on its own: this host name may point into the usual company network ranges
+ *   (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fc00::/7), never loopback or other special addresses.
+ */
 export function parseAllowList(value: string | undefined, allowLocalhost: boolean): TargetPolicy {
-  const allowHosts = new Set<string>();
+  const allowHosts = new Map<string, BlockList[]>();
   const allowRanges = new BlockList();
+  const forHost = (name: string) => allowHosts.get(name) ?? allowHosts.set(name, []).get(name)!;
   for (const raw of (value ?? '').split(',')) {
     const entry = raw.trim().toLowerCase();
     if (!entry) continue;
-    const [addr, bits] = entry.split('/');
-    const family = isIP(addr ?? '');
-    if (family) {
-      const type = family === 4 ? 'ipv4' : 'ipv6';
-      if (bits === undefined) allowRanges.addAddress(addr!, type);
-      else allowRanges.addSubnet(addr!, Number(bits), type);
+    const [name, range] = entry.split('=');
+    if (range !== undefined) {
+      const list = new BlockList();
+      addRange(list, range.trim());
+      forHost(name!.trim()).push(list);
+    } else if (isIP(entry.split('/')[0] ?? '')) {
+      addRange(allowRanges, entry);
     } else {
-      allowHosts.add(entry);
+      forHost(entry).push(COMPANY_NETWORK);
     }
   }
   return { allowHosts, allowRanges, allowLocalhost };
@@ -71,12 +100,55 @@ function unmap(address: string): { address: string; type: 'ipv4' | 'ipv6' } {
   if (dotted) return { address: dotted[1]!, type: 'ipv4' };
   // The URL parser writes ::ffff:192.168.1.5 as ::ffff:c0a8:105.
   const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(address);
-  if (hex) {
-    const hi = parseInt(hex[1]!, 16);
-    const lo = parseInt(hex[2]!, 16);
-    return { address: [hi >> 8, hi & 255, lo >> 8, lo & 255].join('.'), type: 'ipv4' };
-  }
+  if (hex) return { address: fromHexPair(hex[1]!, hex[2]!), type: 'ipv4' };
   return { address, type: isIP(address) === 6 ? 'ipv6' : 'ipv4' };
+}
+
+function fromHexPair(hiHex: string, loHex: string): string {
+  const hi = parseInt(hiHex, 16);
+  const lo = parseInt(loHex, 16);
+  return [hi >> 8, hi & 255, lo >> 8, lo & 255].join('.');
+}
+
+/** The 16 bytes of an IPv6 address, or null when it is not one. */
+function ipv6Bytes(address: string): number[] | null {
+  if (isIP(address) !== 6) return null;
+  let text = address;
+  // A dotted IPv4 tail (64:ff9b::10.0.0.1) becomes two hex groups.
+  const tail = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(text);
+  if (tail) {
+    const [a, b, c, d] = tail.slice(1).map(Number) as [number, number, number, number];
+    text = text.slice(0, tail.index) + `${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const [head, rest] = text.split('::') as [string, string | undefined];
+  const groups = (s: string | undefined) => (s ? s.split(':') : []);
+  const left = groups(head);
+  const right = groups(rest);
+  const all = rest === undefined ? left : [...left, ...Array<string>(8 - left.length - right.length).fill('0'), ...right];
+  return all.flatMap((g) => {
+    const n = parseInt(g, 16);
+    return [n >> 8, n & 255];
+  });
+}
+
+/**
+ * The IPv4 address a NAT64 address leads to (64:ff9b::/96 and the local-use 64:ff9b:1::/48, with the
+ * IPv4 address in the last 32 bits), or null for any other address.
+ */
+export function nat64Embedded(address: string): string | null {
+  const b = ipv6Bytes(address);
+  if (!b) return null;
+  const wellKnown = b[0] === 0 && b[1] === 0x64 && b[2] === 0xff && b[3] === 0x9b;
+  if (!wellKnown) return null;
+  const isWkp = b.slice(4, 12).every((x) => x === 0);
+  const isLocalUse = b[4] === 0 && b[5] === 1;
+  if (!isWkp && !isLocalUse) return null;
+  return b.slice(12, 16).join('.');
+}
+
+function isAllowed(name: string, address: string, type: 'ipv4' | 'ipv6', policy: TargetPolicy): boolean {
+  if (policy.allowRanges.check(address, type)) return true;
+  return (policy.allowHosts.get(name) ?? []).some((list) => list.check(address, type));
 }
 
 /** Why SkillForge will not connect to this address for this host name, or null when it may. */
@@ -84,11 +156,30 @@ export function blockedAddressReason(hostname: string, address: string, policy: 
   const { address: a, type } = unmap(address);
   if (!isIP(a)) return `${address} is not an IP address`;
   if (NEVER.check(a, type)) return `${hostname} points to ${a}, a link-local, metadata or reserved address`;
-  if (!PRIVATE.check(a, type)) return null;
   const name = hostname.toLowerCase();
+  const privateReason = (shown: string) =>
+    `${hostname} points to ${shown}, a private or internal address. Ask the server administrator to add it to WEBHOOK_ALLOW_PRIVATE_HOSTS if it is a company system.`;
+  // A NAT64 address reaches the IPv4 address inside it: that address must pass the same checks.
+  const inner = type === 'ipv6' ? nat64Embedded(a) : null;
+  if (inner) {
+    if (NEVER.check(inner, 'ipv4')) return `${hostname} points to ${a} (${inner}), a link-local, metadata or reserved address`;
+    if (PRIVATE.check(inner, 'ipv4') && !isAllowed(name, inner, 'ipv4', policy)) return privateReason(`${a} (${inner})`);
+  }
+  if (!PRIVATE.check(a, type)) return null;
   if (policy.allowLocalhost && LOCAL_NAMES.has(name)) return null;
-  if (policy.allowHosts.has(name) || policy.allowRanges.check(a, type)) return null;
-  return `${hostname} points to ${a}, a private or internal address. Ask the server administrator to add it to WEBHOOK_ALLOW_PRIVATE_HOSTS if it is a company system.`;
+  if (isAllowed(name, a, type, policy)) return null;
+  return privateReason(a);
+}
+
+/**
+ * True for a public address: one that is neither never-allowed nor private (NAT64 addresses count as
+ * private). Only receivers on public addresses get their reply shown to admins (security review finding 2):
+ * an internal system's reply could reveal internal details.
+ */
+export function isPublicAddress(address: string): boolean {
+  const { address: a, type } = unmap(address);
+  if (!isIP(a)) return false;
+  return !NEVER.check(a, type) && !PRIVATE.check(a, type) && !(type === 'ipv6' && nat64Embedded(a));
 }
 
 type Lookup = (hostname: string, cb: (err: NodeJS.ErrnoException | null, addresses: LookupAddress[]) => void) => void;

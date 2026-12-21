@@ -16,7 +16,7 @@ import { sql } from 'kysely';
 import type { AppConfig } from '../../config/config';
 import type { DB } from '../../db/database';
 import type { DomainEvent } from '../../worker/outbox-relay';
-import { blockedAddressReason, guardedLookup, parseAllowList, type TargetPolicy } from './ssrf';
+import { blockedAddressReason, guardedLookup, isPublicAddress, parseAllowList, type TargetPolicy } from './ssrf';
 import { decryptWebhookSecret, signWebhook, webhookEncryptionKey } from './webhook-secret';
 import { clock } from '../../common/clock';
 
@@ -32,6 +32,8 @@ export interface WebhookDispatcherOptions {
   policy: TargetPolicy;
   /** http://localhost allowed (development and tests). */
   allowHttpLocalhost: boolean;
+  /** Whether the receiver's reply may be kept: only for public addresses (see `isPublicAddress`). */
+  keepReplyFrom?: (address: string) => boolean;
 }
 
 export interface SendOutcome {
@@ -71,7 +73,7 @@ export class WebhookDispatcher {
     private readonly now: () => Date = () => clock.now(),
   ) {}
 
-  static fromConfig(db: DB, config: AppConfig, now?: () => Date): WebhookDispatcher {
+  static fromConfig(db: DB, config: AppConfig, now?: () => Date, overrides: Partial<WebhookDispatcherOptions> = {}): WebhookDispatcher {
     const allowHttpLocalhost = config.NODE_ENV !== 'production';
     return new WebhookDispatcher(
       db,
@@ -79,6 +81,8 @@ export class WebhookDispatcher {
         encryptionKey: webhookEncryptionKey(config.CERT_SIGNING_SECRET),
         policy: parseAllowList(config.WEBHOOK_ALLOW_PRIVATE_HOSTS, allowHttpLocalhost),
         allowHttpLocalhost,
+        keepReplyFrom: isPublicAddress,
+        ...overrides,
       },
       now,
     );
@@ -306,7 +310,8 @@ export class WebhookDispatcher {
   }
 
   /**
-   * One signed POST: 10 seconds in all, no redirects followed, at most 500 characters of the answer kept.
+   * One signed POST: 10 seconds in all, no redirects followed, at most 500 characters of the answer kept,
+   * and only when the receiver is on a public address (private and allow-listed ones: status code only).
    * The address is checked again here (https, and where the host points) before anything is sent.
    */
   async post(target: string, body: string, headers: Record<string, string>): Promise<SendOutcome> {
@@ -343,10 +348,12 @@ export class WebhookDispatcher {
           headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body), 'User-Agent': 'SkillForge-Webhooks/1', ...headers },
         },
         (res: IncomingMessage) => {
+          // The address actually connected to decides whether the reply may be shown.
+          const keepReply = (this.opts.keepReplyFrom ?? isPublicAddress)(res.socket?.remoteAddress ?? '');
           const chunks: Buffer[] = [];
           let size = 0;
           const finish = () => {
-            const excerpt = Buffer.concat(chunks).toString('utf8').slice(0, WEBHOOK_RESPONSE_EXCERPT_MAX) || null;
+            const excerpt = keepReply ? Buffer.concat(chunks).toString('utf8').slice(0, WEBHOOK_RESPONSE_EXCERPT_MAX) || null : null;
             const code = res.statusCode ?? null;
             if (code !== null && code >= 200 && code < 300) done({ ok: true, statusCode: code, error: null, responseExcerpt: excerpt, durationMs: Date.now() - started });
             else done(fail(`The receiver answered ${code ?? 'without a status'}${code !== null && code >= 300 && code < 400 ? ' (redirects are not followed)' : ''}`, code, excerpt));

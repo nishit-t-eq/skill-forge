@@ -305,6 +305,51 @@ describe('retention console (ADR-022)', () => {
     expect(job.error_message).toContain('worker stopped');
   });
 
+  it('stops a running purge cleanly once it was marked failed elsewhere, and never turns it into completed (finding 7)', async () => {
+    const events = Array.from({ length: 6 }, (_, i) => ({ tenant_id: tenantId, aggregate_type: 'test', aggregate_id: `stalled-${i}`, event_type: 'test.stalled', actor_id: null, payload: '{}', occurred_at: OLD, published_at: OLD }));
+    await db.insertInto('domain_events').values(events).execute();
+    const remaining = async () =>
+      Number(
+        (
+          await db
+            .selectFrom('domain_events')
+            .select(sql<number>`COUNT(*)`.as('n'))
+            .where('tenant_id', '=', tenantId)
+            .where('occurred_at', '<', new Date('2016-01-01T00:00:00Z'))
+            .where('published_at', 'is not', null)
+            .executeTakeFirstOrThrow()
+        ).n,
+      );
+    const inScope = await remaining();
+    const jobId = newId();
+    await db
+      .insertInto('purge_jobs')
+      .values({ id: jobId, tenant_id: tenantId, requested_by: users.admin!, data_class: 'domain_events', cutoff_date: '2016-01-01', dry_run_counts: '{}', confirmation_phrase: 'x', expected_row_count: 6, approx_bytes: 0, status: 'QUEUED', created_at: clock.now() })
+      .execute();
+    const running = runNextPurge(db, { filesRoot: TEST_FILE_DIR, batchRows: 1, pauseMs: 400 });
+    // Another worker takes the job as stalled after the first batch.
+    for (let i = 0; i < 100; i++) {
+      const j = await db.selectFrom('purge_jobs').select('deleted_row_count').where('id', '=', jobId).executeTakeFirstOrThrow();
+      if (Number(j.deleted_row_count) > 0) break;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    // A fresh heartbeat: the stale check leaves it alone.
+    expect(await failStalePurges(db)).toBe(0);
+    await db.updateTable('purge_jobs').set({ status: 'FAILED', completed_at: clock.now(), error_message: 'Marked failed by another worker.' }).where('id', '=', jobId).execute();
+
+    const result = await running;
+    expect(result).toMatchObject({ jobId, status: 'FAILED' });
+    expect(result!.error).toMatch(/marked as failed while it ran/);
+    const job = await db.selectFrom('purge_jobs').selectAll().where('id', '=', jobId).executeTakeFirstOrThrow();
+    expect(job).toMatchObject({ status: 'FAILED', error_message: 'Marked failed by another worker.' });
+    // Nothing deleted after it was marked failed: the count on the job matches what is gone.
+    expect(Number(job.deleted_row_count)).toBe(result!.deletedRows);
+    expect(inScope - (await remaining())).toBe(result!.deletedRows);
+    expect(await remaining()).toBeGreaterThan(0);
+    expect((await audits('retention.purge_finish')).filter((a) => a.resource_id === jobId)).toHaveLength(0);
+    await db.deleteFrom('domain_events').where('event_type', '=', 'test.stalled').execute();
+  });
+
   it('lists deleted courses and bundles and restores them, refusing a course whose draft uses purged files', async () => {
     const course = await publishCourse(app, tokens.admin!, { title: 'Restore drill', files: [{ body: pdfFile(), name: 'drill.pdf' }] });
     await http().delete(`/api/v1/courses/${course.courseId}`).set(as('lnd')).expect(204);

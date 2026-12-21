@@ -1,6 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { Inject, Injectable, SetMetadata } from '@nestjs/common';
-import { API_KEY_REQUESTS_PER_MINUTE, API_KEY_SCOPES, type ApiKeyScope, type Permission } from '@skillforge/shared';
+import { API_KEY_FAILED_CHECKS_PER_MINUTE, API_KEY_REQUESTS_PER_MINUTE, API_KEY_SCOPES, type ApiKeyScope, type Permission } from '@skillforge/shared';
 import type Redis from 'ioredis';
 import type { Response } from 'express';
 import { AppError } from '../../common/errors';
@@ -62,7 +62,11 @@ export function apiKeyUowActor(key: ApiKeyCaller): UowActor {
 
 const invalid = () => AppError.unauthorized('The API key is not valid, has expired or was revoked.', 'INVALID_API_KEY');
 
-/** Checks API keys on integration routes: hash match, not revoked or expired, and the per-key rate limit. */
+/**
+ * Checks API keys on integration routes: hash match, not revoked or expired, and the per-key rate limit.
+ * Failed checks are counted per client address; past API_KEY_FAILED_CHECKS_PER_MINUTE in a minute, that
+ * address gets 429 before any database lookup (security review finding 4).
+ */
 @Injectable()
 export class ApiKeyAuthenticator {
   constructor(
@@ -70,7 +74,25 @@ export class ApiKeyAuthenticator {
     @Inject(REDIS) private readonly redis: Redis,
   ) {}
 
-  async authenticate(token: string, res: Response | null): Promise<ApiKeyCaller> {
+  async authenticate(token: string, res: Response | null, clientIp?: string): Promise<ApiKeyCaller> {
+    const failKey = `rl:apikey-fail:${clientIp ?? 'unknown'}:${Math.floor(Date.now() / 60000)}`;
+    const failures = Number((await this.redis.get(failKey)) ?? 0);
+    if (failures >= API_KEY_FAILED_CHECKS_PER_MINUTE) {
+      res?.setHeader('Retry-After', '60');
+      throw new AppError(429, 'RATE_LIMITED', 'Too many requests with a wrong API key from this address. Please wait a minute and try again.');
+    }
+    try {
+      return await this.check(token, res);
+    } catch (err) {
+      if (err instanceof AppError && err.status === 401) {
+        const n = await this.redis.incr(failKey);
+        if (n === 1) await this.redis.expire(failKey, 61);
+      }
+      throw err;
+    }
+  }
+
+  private async check(token: string, res: Response | null): Promise<ApiKeyCaller> {
     const match = TOKEN_PATTERN.exec(token);
     if (!match) throw invalid();
     const row = await this.db

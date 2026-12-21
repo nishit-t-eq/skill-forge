@@ -2,6 +2,7 @@ import { createHmac } from 'node:crypto';
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { NestExpressApplication } from '@nestjs/platform-express';
+import { API_KEY_FAILED_CHECKS_PER_MINUTE } from '@skillforge/shared';
 import type { BundleSummary, CreatedApiKey, ResourceSyncResponse, TrainingStatusResponse, WeeklyMatrixResponse, WebhookListResponse, WebhookWithSecret } from '@skillforge/shared';
 import Redis from 'ioredis';
 import request from 'supertest';
@@ -127,6 +128,33 @@ describe('integration API (ADR-023)', () => {
       await http().get('/api/v1/integrations/users/omar@skillforge.test/training-status').set(key(`${token.slice(0, -1)}${token.endsWith('A') ? 'B' : 'A'}`)).expect(401);
       await db.updateTable('api_keys').set({ expires_at: new Date(clock.ms() - 1000) }).where('id', '=', k.id).execute();
       await http().get('/api/v1/integrations/users/omar@skillforge.test/training-status').set(key(token)).expect(401);
+    });
+
+    it('limit wrong keys per client address before looking them up (finding 4)', async () => {
+      const { token } = await createKey(['training-status:read']);
+      const route = '/api/v1/integrations/users/omar@skillforge.test/training-status';
+      const fromAddress = (ip: string) => ({ 'x-forwarded-for': ip });
+      const redis = new Redis(TEST_REDIS_URL);
+      const minute = Math.floor(Date.now() / 60000);
+      const counters = (ip: string) => [minute, minute + 1].map((w) => `sftest:rl:apikey-fail:${ip}:${w}`);
+      try {
+        // 29 failed checks already this minute (and the next, so the test does not depend on when the minute turns).
+        for (const c of counters('203.0.113.7')) await redis.set(c, String(API_KEY_FAILED_CHECKS_PER_MINUTE - 1), 'EX', 121);
+        await http().get(route).set(key('sfk_000000000000_wrongwrongwrongwrongwrongwrongwrongwrongwro')).set(fromAddress('203.0.113.7')).expect(401);
+        const limited = await http().get(route).set(key('sfk_nothing')).set(fromAddress('203.0.113.7')).expect(429);
+        expect(limited.body.error).toMatchObject({ code: 'RATE_LIMITED' });
+        expect(limited.body.error.message).toMatch(/wrong API key/);
+        expect(limited.headers['retry-after']).toBe('60');
+        // Refused before the lookup: even a good key from that address waits.
+        await http().get(route).set(key(token)).set(fromAddress('203.0.113.7')).expect(429);
+        // Other addresses are not affected, and good keys do not count as failures.
+        await http().get(route).set(key(token)).set(fromAddress('203.0.113.8')).expect(200);
+        await http().get(route).set(key('sfk_nothing')).set(fromAddress('203.0.113.8')).expect(401);
+        expect(await redis.get(`sftest:rl:apikey-fail:203.0.113.8:${Math.floor(Date.now() / 60000)}`)).toBe('1');
+      } finally {
+        await redis.del(...counters('203.0.113.7'), ...counters('203.0.113.8'));
+        redis.disconnect();
+      }
     });
 
     it('are rate limited per key', async () => {
@@ -278,7 +306,8 @@ describe('integration API (ADR-023)', () => {
       expect(await dispatcher.sendDue()).toBe(1);
       let d = await db.selectFrom('webhook_deliveries').selectAll().where('subscription_id', '=', endpoint.id).executeTakeFirstOrThrow();
       expect(d).toMatchObject({ status: 'RETRYING', attempts: 1, last_status_code: 500 });
-      expect(d.response_excerpt!.length).toBe(500);
+      // The receiver is on a private address (loopback): status code only, never its reply (finding 2).
+      expect(d.response_excerpt).toBeNull();
       expect(d.next_retry_at!.getTime() - dispatchNow.getTime()).toBe(60_000);
       // Not due yet.
       expect(await dispatcher.sendDue()).toBe(0);
@@ -328,10 +357,25 @@ describe('integration API (ADR-023)', () => {
       expect(on).toMatchObject({ active: true, disabledReason: null, consecutiveFailures: 0 });
     });
 
+    it('keep the reply of public receivers only, status code only for private and allow-listed ones (finding 2)', async () => {
+      const { endpoint } = await addEndpoint(['assignment.created']);
+      receiver.state.reply = () => 500;
+      const internal = (await http().post(`/api/v1/admin/webhooks/${endpoint.id}/test`).set(as('admin')).expect(200)).body;
+      expect(internal).toMatchObject({ ok: false, statusCode: 500, responseExcerpt: null });
+      // The same receiver, treated as if it were on a public address: up to 500 characters of the reply are kept.
+      const asPublic = WebhookDispatcher.fromConfig(db, testConfig(), () => dispatchNow, { keepReplyFrom: () => true });
+      const outside = await asPublic.sendTest(tenantId, endpoint.id);
+      expect(outside).toMatchObject({ ok: false, statusCode: 500 });
+      expect(outside.responseExcerpt).toMatch(/^failed x+$/);
+      expect(outside.responseExcerpt!.length).toBe(500);
+      const deliveries = (await http().get(`/api/v1/admin/webhooks/${endpoint.id}/deliveries`).set(as('admin')).expect(200)).body.deliveries as { responseExcerpt: string | null }[];
+      expect(deliveries.map((d) => d.responseExcerpt?.length ?? null)).toEqual([500, null]);
+    });
+
     it('send a test event on request, check the address again at send time, and replace the secret', async () => {
       const { endpoint, secret } = await addEndpoint(['assignment.created']);
       const test = (await http().post(`/api/v1/admin/webhooks/${endpoint.id}/test`).set(as('admin')).expect(200)).body;
-      expect(test).toMatchObject({ ok: true, statusCode: 200 });
+      expect(test).toMatchObject({ ok: true, statusCode: 200, responseExcerpt: null });
       expect(receiver.received[0]!.headers['x-skillforge-event']).toBe('webhook.test');
       expect(verify(secret, receiver.received[0]!)).toBe(true);
 

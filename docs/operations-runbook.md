@@ -246,8 +246,10 @@ file (without Docker) or `deploy/.env.prod` (Docker); restart the API and worker
 **How space is counted**
 - The quota counts every file of the company that is still on disk: files in the library and deleted files
   that are not purged yet. Deleting a file frees its quota space only when the purge removes it.
-- The checks run before an upload starts (using the request size) and again when the file has arrived.
-  Two uploads at the same moment can pass the quota by up to one file.
+- The checks run before an upload starts (using the request size), again when the file has arrived, and a last
+  time inside the transaction that records the file, under a per-company lock (the company's `tenants` row), so
+  uploads at the same moment cannot pass the quota together. Uploads of one company take turns for that last step
+  only (a few milliseconds); other companies are not affected.
 - Every refused upload is in the audit log as `asset.upload_rejected` with reason `storage_full`,
   `quota_exceeded` or `too_many_uploads`.
 
@@ -601,6 +603,11 @@ from the master spec are not offered: they do not exist yet.
 - If the worker stops in the middle (crash, restart), the job stays RUNNING until 10 minutes without progress, then
   it is marked FAILED ("The worker stopped during the purge") and audited. Its archive is left as `<name>.jsonl.gz.part`
   without a manifest: `zcat` reads every batch that was deleted and then reports "unexpected end of file".
+- If the first worker was only stalled (not stopped) and wakes up after its job was marked FAILED, it deletes nothing
+  more: each batch first checks, under a lock on the job row, that the job is still RUNNING, and moves the heartbeat in
+  the same transaction. It then stops, finishes its archive as incomplete (recorded on the job when it had none) and
+  logs `retention purge finished` with status FAILED. A FAILED job is never changed to COMPLETED, and a job whose
+  heartbeat moved is not marked stalled.
 - "A purge is already waiting or running" (`PURGE_RUNNING`): wait for it, or, if the worker is gone for good, wait the
   10 minutes above.
 - Download says the archive file is no longer there (`ARCHIVE_MISSING`): it was moved or deleted on the server; take
@@ -642,7 +649,17 @@ Other company systems talk to SkillForge with API keys, and SkillForge tells the
 **Setting** (optional; restart the API and the worker after a change)
 | Setting | Default | Notes |
 |---|---|---|
-| `WEBHOOK_ALLOW_PRIVATE_HOSTS` | empty | Company systems with private addresses that may receive webhooks: comma-separated host names (exact), IP addresses or ranges, e.g. `hr.internal.example,10.20.0.0/16`. Empty: webhooks go to public addresses only. A wrong entry stops the API and worker from starting with a clear message. Link-local and cloud metadata addresses (`169.254.0.0/16`, `fe80::/10`, `fd00:ec2::254`) are never allowed |
+| `WEBHOOK_ALLOW_PRIVATE_HOSTS` | empty | Company systems with private addresses that may receive webhooks, comma-separated (forms below), e.g. `hr.internal.example=10.20.0.0/16,10.30.0.0/16`. Empty: webhooks go to public addresses only. A wrong entry stops the API and worker from starting with a clear message. Link-local, cloud metadata and reserved addresses (`169.254.0.0/16`, `fe80::/10`, `fd00:ec2::254`, `192.0.0.192`, `100.100.100.200`, local-use NAT64 `64:ff9b:1::/48`) are never allowed |
+
+`WEBHOOK_ALLOW_PRIVATE_HOSTS` entries (the forms can be mixed; earlier settings with plain addresses and ranges keep working):
+| Entry | Allows |
+|---|---|
+| `10.20.0.0/16` or `10.20.0.5` | any host name that points into this range or to this address |
+| `hr.internal.example=10.20.0.0/16` (or `=10.20.0.5`) | this host name, only when it points into this range. List the name again for a second range |
+| `hr.internal.example` alone | this host name, only when it points into the usual company network ranges (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`). Never loopback (`127.x`, `::1`), carrier-grade NAT, NAT64 or other special ranges: those need `name=range`. Before 2026-12-21 a name alone allowed any address; if a receiver stops working after the update, add `name=range` with its real range |
+
+For a NAT64 address (`64:ff9b::/96`) the IPv4 address inside it is checked too: it must not be a never-allowed
+address, and a private one must be allowed as an IPv4 address or range as well as the NAT64 range itself.
 
 Webhook signing secrets are stored encrypted with a key derived from `CERT_SIGNING_SECRET`. If that value is ever
 changed (only when it leaked, section 14), every webhook endpoint needs **New secret** and the receivers need the new
@@ -656,7 +673,14 @@ secrets; until then deliveries fail with "The signing secret cannot be read".
   one. A leaked key: revoke first, then create the new one.
 - `401 INVALID_API_KEY`: wrong, revoked or expired key (expiry is the end of the chosen day, UTC). `403`: the key
   lacks the permission, or was used on a route other than the integration routes. `429 RATE_LIMITED`: more than 120
-  requests a minute for that key (Redis counter `rl:apikey:<key id>:<minute>`).
+  requests a minute for that key (Redis counter `rl:apikey:<key id>:<minute>`), or more than 30 failed key checks
+  (wrong, revoked or expired key) a minute from one client address (`rl:apikey-fail:<address>:<minute>`). The second
+  limit answers before the database is asked, so a script trying keys costs nothing; after a minute it clears by
+  itself. If a company system hits it, it is sending a wrong key: check **Last used** and the key it has.
+- The training-status address contains the employee's email. The API's request log writes it as
+  `/api/v1/integrations/users/[email]/training-status`, and so does nginx's access log (`sf_combined` format in the
+  nginx file). nginx's error log can still show the full address when the API cannot be reached; keep its retention
+  short.
 - Keys act for one company. Writes are audited with `actor_id` empty and `actor_email` `api-key:sfk_<id>_ (<name>)`.
 
 **Inbound allocation sync** (`POST /api/v1/integrations/resource-sync`): updates `users.resource_model` and replaces the
@@ -673,7 +697,9 @@ To see what a system sent for a person:
 - Every 5 seconds the worker sends due deliveries, 5 at a time, 10 seconds each at most, signed with the endpoint's
   secret (`X-SkillForge-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, t.body)>`), with `X-SkillForge-Event` and
   `X-SkillForge-Delivery`. Any `2xx` is delivered. Redirects are not followed. The first 500 characters of the answer
-  are kept.
+  are kept only when the receiver is on a public address; for private and allow-listed receivers only the status code
+  is kept, so an internal system's reply is never shown on the page (rows written before 2026-12-21 may still hold
+  one).
 - A failure waits 1 minute, 5 minutes, 30 minutes, 2 hours and 6 hours; the 6th failure is final (`FAILED`). A delivery
   being sent is held for 2 minutes, so a worker stopped mid-send tries it again (the receiver may get it twice).
 - Before connecting, the host name is looked up and every address checked (also when the endpoint is saved). Private,

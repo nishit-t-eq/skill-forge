@@ -9,14 +9,25 @@ const bool = z
 
 const HOST_NAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/i;
 
-/** A host name, an IP address, or an IP range (address/bits). Empty entries are ignored. */
-function isAllowListEntry(entry: string): boolean {
-  if (entry === '') return true;
+/** An IP address or an IP range (address/bits). */
+function isAddressOrRange(entry: string): boolean {
   const [addr, bits, extra] = entry.split('/');
   if (extra !== undefined || !addr) return false;
   const family = isIP(addr);
-  if (bits !== undefined) return family !== 0 && /^\d{1,3}$/.test(bits) && Number(bits) <= (family === 4 ? 32 : 128);
-  return family !== 0 || HOST_NAME.test(addr);
+  if (family === 0) return false;
+  return bits === undefined || (/^\d{1,3}$/.test(bits) && Number(bits) <= (family === 4 ? 32 : 128));
+}
+
+/**
+ * One WEBHOOK_ALLOW_PRIVATE_HOSTS entry: an IP address or range, a host name, or a host name with the
+ * address or range it may point to (`hr.internal.example=10.20.0.0/16`). Empty entries are ignored.
+ */
+function isAllowListEntry(entry: string): boolean {
+  if (entry === '') return true;
+  const [name, range, extra] = entry.split('=');
+  if (extra !== undefined || !name) return false;
+  if (range !== undefined) return HOST_NAME.test(name.trim()) && isIP(name.trim()) === 0 && isAddressOrRange(range.trim());
+  return isAddressOrRange(entry) || (!entry.includes('/') && HOST_NAME.test(entry));
 }
 
 const schema = z.object({
@@ -75,12 +86,14 @@ const schema = z.object({
   MAIL_FROM: z.string().max(200).optional(),
   // Stays well under relay limits (Google Workspace allows far more).
   MAIL_MAX_PER_MINUTE: z.coerce.number().int().min(1).max(600).default(20),
-  // Webhooks (ADR-023): company-internal receivers that may have private addresses. Comma-separated host
-  // names, IP addresses or ranges (e.g. hr.internal.example,10.20.0.0/16). Empty: public addresses only.
+  // Webhooks (ADR-023): company-internal receivers that may have private addresses. Comma-separated
+  // IP addresses or ranges (any host may point there), host=range pairs (that host may point into that range
+  // only, e.g. hr.internal.example=10.20.0.0/16), or host names alone (company network ranges only, never
+  // loopback). Empty: public addresses only.
   WEBHOOK_ALLOW_PRIVATE_HOSTS: z
     .string()
     .max(2000)
-    .refine((v) => v.split(',').every((e) => isAllowListEntry(e.trim())), 'WEBHOOK_ALLOW_PRIVATE_HOSTS must list host names, IP addresses or ranges such as 10.20.0.0/16, separated by commas')
+    .refine((v) => v.split(',').every((e) => isAllowListEntry(e.trim())), 'WEBHOOK_ALLOW_PRIVATE_HOSTS must list IP addresses or ranges such as 10.20.0.0/16, host names, or host names with a range such as hr.internal.example=10.20.0.0/16, separated by commas')
     .optional(),
   // Tests and local development only: pins the server clock to this moment (ISO 8601 with a time zone,
   // e.g. 2026-12-16T10:00:00Z), so date rules such as "overdue" give the same results every day.

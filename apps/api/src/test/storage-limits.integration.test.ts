@@ -76,6 +76,21 @@ describe('storage limits and purge of deleted files', () => {
     expect((await usage()).usedBytes).toBe(usedBytes);
   });
 
+  it('does not let parallel uploads pass the quota together (finding 6)', async () => {
+    const files = [1, 2, 3].map((i) => Buffer.concat([pdf(40), Buffer.from(`% copy ${i}\n`, 'latin1')]));
+    const size = files[0]!.length;
+    const { usedBytes } = await usage();
+    // Room for one file and a half: each upload passes the first check on its own, but only one may be stored.
+    const tight = await withConfig({ STORAGE_QUOTA_GB: String((usedBytes + Math.floor(size * 1.5)) / 1024 ** 3) });
+    const before = (await rejections()).filter((r) => r === 'quota_exceeded').length;
+    const results = await Promise.all(files.map((f, i) => upload(tight, f, `Parallel ${i + 1}.pdf`)));
+    expect(results.map((r) => r.status).sort()).toEqual([201, 409, 409]);
+    for (const r of results.filter((x) => x.status === 409)) expect(r.body.error.code).toBe('QUOTA_EXCEEDED');
+    expect((await usage()).usedBytes).toBe(usedBytes + size);
+    expect((await rejections()).filter((r) => r === 'quota_exceeded').length - before).toBe(2);
+    expect(await tempFiles()).toBe(0);
+  });
+
   it('refuses uploads when the disk would drop below the free-space floor', async () => {
     const full = await withConfig({ STORAGE_MIN_FREE_MB: String(1024 * 1024 * 1024) });
     const res = await upload(full, png(), 'chart.png').expect(507);

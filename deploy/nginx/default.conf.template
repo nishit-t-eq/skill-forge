@@ -10,6 +10,16 @@ client_max_body_size 260m;   # course files and SCORM packages up to 250 MB
 
 limit_req_zone $binary_remote_addr zone=api:10m rate=30r/s;
 
+# Access log without the employee email of the integration training-status address (security review,
+# finding 5); otherwise the usual "combined" format.
+map $request_uri $sf_logged_uri {
+  ~*^(?<sf_head>/api/v1/integrations/users/)[^/?#]+(?<sf_tail>/training-status)  $sf_head[email]$sf_tail;
+  default                                                                       $request_uri;
+}
+log_format sf_combined '$remote_addr - $remote_user [$time_local] "$request_method $sf_logged_uri $server_protocol" '
+                       '$status $body_bytes_sent "$http_referer" "$http_user_agent"';
+access_log /var/log/nginx/access.log sf_combined;
+
 server {
   listen 80;
   server_name ${SERVER_NAME};

@@ -76,13 +76,25 @@ export class AssetService {
 
   /** Space the company's files take on disk: every file not yet purged, deleted ones included. */
   async storageUsage(tenantId: string): Promise<AssetStorageUsage> {
-    const row = await this.db
+    return { usedBytes: await this.usedBytes(this.db, tenantId), quotaBytes: this.quotaBytes };
+  }
+
+  private async usedBytes(db: DB, tenantId: string): Promise<number> {
+    const row = await db
       .selectFrom('content_assets')
       .select((eb) => eb.fn.coalesce(eb.fn.sum<number>('size_bytes'), eb.val(0)).as('used'))
       .where('tenant_id', '=', tenantId)
       .where('purged_at', 'is', null)
       .executeTakeFirst();
-    return { usedBytes: Number(row?.used ?? 0), quotaBytes: this.quotaBytes };
+    return Number(row?.used ?? 0);
+  }
+
+  private quotaExceeded(usedBytes: number, quotaBytes: number): AppError {
+    return AppError.conflict(
+      'QUOTA_EXCEEDED',
+      `Your company has used its ${this.config.STORAGE_QUOTA_GB} GB of file space. Ask an administrator to raise the limit. Deleted files still count for ${this.config.STORAGE_PURGE_AFTER_DAYS} days.`,
+      { usedBytes, quotaBytes },
+    );
   }
 
   /**
@@ -104,11 +116,7 @@ export class AssetService {
     const { usedBytes } = await this.storageUsage(actor.tenantId);
     if (exceedsQuota(usedBytes, incomingBytes, quota)) {
       await this.rejectAudit(actor, meta, name, 'quota_exceeded');
-      throw AppError.conflict(
-        'QUOTA_EXCEEDED',
-        `Your company has used its ${this.config.STORAGE_QUOTA_GB} GB of file space. Ask an administrator to raise the limit. Deleted files still count for ${this.config.STORAGE_PURGE_AFTER_DAYS} days.`,
-        { usedBytes, quotaBytes: quota },
-      );
+      throw this.quotaExceeded(usedBytes, quota);
     }
   }
 
@@ -167,7 +175,15 @@ export class AssetService {
         .orderBy('created_at')
         .executeTakeFirst();
 
+      const quota = this.quotaBytes;
       await this.uow.run(toUowActor(actor), meta, async (ctx) => {
+        if (quota !== null) {
+          // Checked again under a per-company lock (the company row), so parallel uploads of one company
+          // take turns here and cannot pass the quota together (security review finding 6).
+          await ctx.tx.selectFrom('tenants').select('id').where('id', '=', actor.tenantId).forUpdate().executeTakeFirst();
+          const used = await this.usedBytes(ctx.tx, actor.tenantId);
+          if (exceedsQuota(used, temp.size, quota)) throw this.quotaExceeded(used, quota);
+        }
         await ctx.tx
           .insertInto('content_assets')
           .values({
@@ -199,6 +215,8 @@ export class AssetService {
       };
     } catch (err) {
       if (committedKey) await this.storage.remove(committedKey).catch(() => undefined);
+      // The check in the insert transaction is rolled back with it; record the refusal here.
+      if (err instanceof AppError && err.code === 'QUOTA_EXCEEDED' && committedKey) await this.rejectAudit(actor, meta, name, 'quota_exceeded').catch(() => undefined);
       else await this.storage.discard(temp);
       // Refusals above are already recorded; record anything unexpected too, so every failed upload is in the audit log.
       if (!(err instanceof AppError)) await this.rejectAudit(actor, meta, name, 'error').catch(() => undefined);

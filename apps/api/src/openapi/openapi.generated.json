@@ -2540,7 +2540,7 @@
         ],
         "responses": {
           "200": {
-            "description": "What happened: `{ ok, statusCode, error, responseExcerpt, durationMs, deliveryId }`.",
+            "description": "What happened: `{ ok, statusCode, error, responseExcerpt, durationMs, deliveryId }`. `responseExcerpt` (the first 500 characters of the answer) is kept for receivers on public addresses only; it is null for private and allow-listed ones.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4959,7 +4959,7 @@
       "post": {
         "operationId": "Integrations_sync",
         "summary": "Send project allocations and bench time",
-        "description": "Up to 500 person-weeks per call. Sending a week again replaces it. See the integration API guide.\n\n**Access:** API key with `resource-sync:write`, or a signed-in user with permission `integration:resource-sync` (by default: Super Admin, L&D Admin).",
+        "description": "Up to 500 person-weeks per call. Sending a week again replaces it. See the integration API guide.\n\n**Access:** API key with `resource-sync:write`, or a signed-in user with permission `integration:resource-sync` (by default: Super Admin, L&D Admin). With a key: at most 120 requests a minute per key, and at most 30 requests with a wrong key a minute per network address (then `429 RATE_LIMITED`).",
         "tags": [
           "Integrations"
         ],
@@ -5015,7 +5015,7 @@
       "get": {
         "operationId": "Integrations_status",
         "summary": "A person’s training status",
-        "description": "**Access:** API key with `training-status:read`. Signed-in users cannot call it.",
+        "description": "**Access:** API key with `training-status:read`. Signed-in users cannot call it. With a key: at most 120 requests a minute per key, and at most 30 requests with a wrong key a minute per network address (then `429 RATE_LIMITED`).",
         "tags": [
           "Integrations"
         ],

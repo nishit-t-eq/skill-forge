@@ -300,9 +300,9 @@ signature check in Node.js: [Integration API guide](docs/integration-api-guide.m
   administrator lists a company system in `WEBHOOK_ALLOW_PRIVATE_HOSTS`. Old delivery records can be removed with the
   retention console (**Webhook delivery history**).
 
-New setting (optional): `WEBHOOK_ALLOW_PRIVATE_HOSTS`, empty by default: comma-separated host names, IP addresses or
-ranges of company systems with private addresses that may receive webhooks, for example
-`hr.internal.example,10.20.0.0/16`. Details: [runbook section 19](docs/operations-runbook.md#19-integration-api-and-webhooks)
+New setting (optional): `WEBHOOK_ALLOW_PRIVATE_HOSTS`, empty by default: company systems with private addresses that
+may receive webhooks, comma-separated: a host name with the range it may point into (`hr.internal.example=10.20.0.0/16`),
+an IP address or range (`10.20.0.0/16`), or a host name alone (company network ranges only, never loopback). Details: [runbook section 19](docs/operations-runbook.md#19-integration-api-and-webhooks)
 and the [admin guide](docs/admin-deployment-guide.md#let-webhooks-reach-other-company-systems).
 
 ## Tests

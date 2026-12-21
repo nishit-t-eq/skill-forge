@@ -27,6 +27,15 @@ export interface PurgeRunResult {
   error: string | null;
 }
 
+const STOPPED_ELSEWHERE = 'The purge was marked as failed while it ran (its worker looked stopped), so it stopped. Start a new purge for the rest.';
+
+/** The job is no longer RUNNING (marked failed elsewhere): this run stops without deleting more. */
+class JobNotRunning extends Error {
+  constructor() {
+    super(STOPPED_ELSEWHERE);
+  }
+}
+
 const SYSTEM = (tenantId: string) => ({ tenantId, userId: null, email: null });
 const shortError = (err: unknown) => (err instanceof Error ? err.message : String(err)).slice(0, 500);
 
@@ -71,15 +80,29 @@ export async function runNextPurge(db: DB, opts: PurgeRunOptions): Promise<Purge
     for (;;) {
       if (opts.shouldStop?.()) throw new Error('The worker was shut down during the purge.');
       const n = await db.transaction().execute(async (tx) => {
+        // Each batch only while the job is still RUNNING (security review finding 7): another worker may
+        // have marked it failed as stalled, and a new purge may already be running. The job row stays
+        // locked until the batch commits, so that cannot happen half-way through a batch.
+        const current = await tx.selectFrom('purge_jobs').select('status').where('id', '=', job.id).forUpdate().executeTakeFirst();
+        if (current?.status !== 'RUNNING') return 'STOPPED' as const;
         const batch = await spec.takeBatch(tx, job.tenant_id, effectiveCutoff(dataClass, cutoff, now()), batchRows);
         if (!batch) return null;
         // On disk before the rows are deleted: the archive always holds every deleted row.
         if (writer) await writer.write(batch.rows);
-        return batch.remove(tx);
+        const removed = await batch.remove(tx);
+        // The heartbeat goes with the batch, and only onto a RUNNING job: no row changed means stop.
+        const beat = await tx
+          .updateTable('purge_jobs')
+          .set({ deleted_row_count: deleted + removed, heartbeat_at: now() })
+          .where('id', '=', job.id)
+          .where('status', '=', 'RUNNING')
+          .executeTakeFirst();
+        if (Number(beat.numUpdatedRows) !== 1) throw new JobNotRunning();
+        return removed;
       });
+      if (n === 'STOPPED') throw new JobNotRunning();
       if (n === null) break;
       deleted += n;
-      await db.updateTable('purge_jobs').set({ deleted_row_count: deleted, heartbeat_at: now() }).where('id', '=', job.id).execute();
       if (pauseMs > 0) await new Promise((r) => setTimeout(r, pauseMs));
     }
   } catch (err) {
@@ -95,8 +118,15 @@ export async function runNextPurge(db: DB, opts: PurgeRunOptions): Promise<Purge
     }
   }
   const status = error ? 'FAILED' : 'COMPLETED';
-  await new UnitOfWork(db).run(SYSTEM(job.tenant_id), null, async (ctx) => {
-    await ctx.tx
+  const archiveColumns = {
+    archive_storage_key: archive?.key ?? null,
+    archive_file_name: archive?.fileName ?? null,
+    archive_sha256: archive?.sha256 ?? null,
+    archive_bytes: archive?.bytes ?? null,
+  };
+  const recorded = await new UnitOfWork(db).run(SYSTEM(job.tenant_id), null, async (ctx) => {
+    // Only a job that is still RUNNING is finished here: a FAILED one is never turned into COMPLETED.
+    const r = await ctx.tx
       .updateTable('purge_jobs')
       .set({
         status,
@@ -104,13 +134,12 @@ export async function runNextPurge(db: DB, opts: PurgeRunOptions): Promise<Purge
         completed_at: now(),
         heartbeat_at: now(),
         error_message: error,
-        archive_storage_key: archive?.key ?? null,
-        archive_file_name: archive?.fileName ?? null,
-        archive_sha256: archive?.sha256 ?? null,
-        archive_bytes: archive?.bytes ?? null,
+        ...archiveColumns,
       })
       .where('id', '=', job.id)
-      .execute();
+      .where('status', '=', 'RUNNING')
+      .executeTakeFirst();
+    if (Number(r.numUpdatedRows) !== 1) return false;
     await ctx.audit({
       action: 'retention.purge_finish',
       resourceType: 'purge_job',
@@ -125,7 +154,13 @@ export async function runNextPurge(db: DB, opts: PurgeRunOptions): Promise<Purge
         error,
       },
     });
+    return true;
   });
+  if (!recorded) {
+    // Already marked failed elsewhere (and audited there). Keep the archive of the rows this run deleted.
+    if (archive) await db.updateTable('purge_jobs').set(archiveColumns).where('id', '=', job.id).where('archive_storage_key', 'is', null).execute();
+    return { jobId: job.id, status: 'FAILED', deletedRows: deleted, archive, error: error ?? STOPPED_ELSEWHERE };
+  }
   return { jobId: job.id, status, deletedRows: deleted, archive, error };
 }
 
@@ -149,6 +184,8 @@ export async function failStalePurges(db: DB, now = clock.now()): Promise<number
         .set({ status: 'FAILED', completed_at: now, error_message: message })
         .where('id', '=', job.id)
         .where('status', '=', 'RUNNING')
+        // Still stalled: a batch that finished meanwhile moved the heartbeat on.
+        .where(sql<boolean>`COALESCE(heartbeat_at, started_at, created_at) < ${new Date(now.getTime() - PURGE_STALE_MS)}`)
         .executeTakeFirst();
       if (Number(r.numUpdatedRows) !== 1) return false;
       await ctx.audit({

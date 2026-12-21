@@ -15,6 +15,8 @@ export const API_KEY_SCOPE_LABELS: Record<ApiKeyScope, string> = {
 
 /** Requests one key may make per minute. */
 export const API_KEY_REQUESTS_PER_MINUTE = 120;
+/** Failed API key checks (wrong, expired or revoked key) one client address may make per minute. */
+export const API_KEY_FAILED_CHECKS_PER_MINUTE = 30;
 /** Records one resource-sync call may carry. */
 export const RESOURCE_SYNC_MAX_RECORDS = 500;
 
