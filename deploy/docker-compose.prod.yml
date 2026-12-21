@@ -38,6 +38,15 @@ x-api-env: &api-env
   MAIL_FROM: ${MAIL_FROM:-}
   MAIL_MAX_PER_MINUTE: ${MAIL_MAX_PER_MINUTE:-}
   WEBHOOK_ALLOW_PRIVATE_HOSTS: ${WEBHOOK_ALLOW_PRIVATE_HOSTS:-}
+  # Google Directory sync (runbook section 24, docs/optional-integrations.md). Off unless GOOGLE_DIRECTORY_SYNC=true.
+  # The key file is read from the folder mounted below, e.g. /etc/skillforge/google/directory-key.json.
+  GOOGLE_DIRECTORY_SYNC: ${GOOGLE_DIRECTORY_SYNC:-false}
+  GOOGLE_SERVICE_ACCOUNT_KEY_FILE: ${GOOGLE_SERVICE_ACCOUNT_KEY_FILE:-}
+  GOOGLE_DIRECTORY_ADMIN_EMAIL: ${GOOGLE_DIRECTORY_ADMIN_EMAIL:-}
+  GOOGLE_DIRECTORY_ORG_UNITS: ${GOOGLE_DIRECTORY_ORG_UNITS:-}
+  GOOGLE_DIRECTORY_OFFBOARD_MISSING: ${GOOGLE_DIRECTORY_OFFBOARD_MISSING:-false}
+  GOOGLE_DIRECTORY_AUTO_APPLY: ${GOOGLE_DIRECTORY_AUTO_APPLY:-false}
+  GOOGLE_DIRECTORY_SYNC_HOUR_UTC: ${GOOGLE_DIRECTORY_SYNC_HOUR_UTC:-}
 
 # Uploaded files live in a folder on the server (ADR-011), not in a Docker volume, so the same
 # folder works with and without Docker and the nightly backup copies it the same way.
@@ -46,6 +55,8 @@ x-files: &files
   user: '${SKILLFORGE_UID:-1000}:${SKILLFORGE_GID:-1000}'
   volumes:
     - ${FILE_STORAGE_HOST_DIR:-/var/lib/skillforge/files}:/var/lib/skillforge/files
+    # Google Directory sync key file (optional), read-only. Not inside the files folder, so backups never copy it.
+    - ${GOOGLE_KEY_HOST_DIR:-/etc/skillforge/google}:/etc/skillforge/google:ro
 
 services:
   mysql:

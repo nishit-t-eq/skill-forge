@@ -11,6 +11,11 @@ import { shortMailError } from './modules/notifications/mail-transport';
 import { WebhookDispatcher } from './modules/integrations/webhook-dispatcher';
 import { failStalePurges, runNextPurge } from './modules/retention/purge-runner';
 import { relayBatch, type EventHandler } from './worker/outbox-relay';
+import { UnitOfWork } from './common/unit-of-work';
+import { directorySettings } from './modules/directory/directory-settings';
+import { DirectorySync } from './modules/directory/directory-sync';
+import { directorySourceFromConfig } from './modules/directory/directory-sync.service';
+import { withNamedLock } from './worker/named-lock';
 
 const TEMP_SWEEP_EVERY_MS = 60 * 60 * 1000;
 const TEMP_MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -20,6 +25,7 @@ const MAIL_SEND_EVERY_MS = 15 * 1000;
 const DUE_DATE_CHECK_EVERY_MS = 60 * 60 * 1000;
 const RETENTION_CHECK_EVERY_MS = 30 * 1000;
 const WEBHOOK_SEND_EVERY_MS = 5 * 1000;
+const DIRECTORY_CHECK_EVERY_MS = 10 * 60 * 1000;
 
 /**
  * Background worker process: outbox relay, the hourly sweep of abandoned upload files (ADR-011),
@@ -27,7 +33,8 @@ const WEBHOOK_SEND_EVERY_MS = 5 * 1000;
  * every minute, submitting test attempts whose time is up (ADR-013) and email notifications (ADR-021):
  * events become queued emails, the due-date check runs hourly and queued emails go out every 15 seconds;
  * every 30 seconds, a retention purge a Super Admin confirmed is run (ADR-022), one at a time; webhooks
- * (ADR-023): events become deliveries and due deliveries are sent every 5 seconds.
+ * (ADR-023): events become deliveries and due deliveries are sent every 5 seconds; every 10 minutes, whether
+ * the nightly Google Directory sync is due (ADR-027, only when it is turned on).
  */
 async function main() {
   const config = loadConfig();
@@ -153,6 +160,32 @@ async function main() {
   };
   const webhookTimer = setInterval(() => void sendWebhooks(), WEBHOOK_SEND_EVERY_MS);
   webhookTimer.unref();
+  const dirSettings = directorySettings(config);
+  log.info(
+    { directorySync: dirSettings.state, autoApply: dirSettings.autoApply, offboardMissing: dirSettings.offboardMissing, hourUtc: dirSettings.nightlyHourUtc },
+    dirSettings.state === 'on' ? 'Google Directory sync on' : dirSettings.state === 'off' ? 'Google Directory sync off' : `Google Directory sync not set up: ${dirSettings.problems.join(' ')}`,
+  );
+  const directory = new DirectorySync(db, new UnitOfWork(db), dirSettings, directorySourceFromConfig(config));
+  let syncing = false;
+  const syncDirectory = async () => {
+    if (syncing || stopping || dirSettings.state !== 'on') return;
+    syncing = true;
+    try {
+      // One worker at a time, when more than one runs.
+      const results = await withNamedLock(db, 'sf_directory_sync', () => directory.nightly());
+      for (const r of results ?? []) {
+        if (r.error) log.error({ tenantId: r.tenantId, error: r.error }, 'nightly Google Directory sync failed');
+        else log.info({ tenantId: r.tenantId, runId: r.runId, applied: r.applied }, r.applied ? 'nightly Google Directory sync applied' : 'nightly Google Directory sync preview ready');
+      }
+    } catch (err) {
+      log.error({ err }, 'Google Directory sync check failed');
+    } finally {
+      syncing = false;
+    }
+  };
+  void syncDirectory();
+  const directoryTimer = setInterval(() => void syncDirectory(), DIRECTORY_CHECK_EVERY_MS);
+  directoryTimer.unref();
   log.info('worker started');
   while (!stopping) {
     try {
@@ -170,7 +203,8 @@ async function main() {
   clearInterval(mailTimer);
   clearInterval(retentionTimer);
   clearInterval(webhookTimer);
-  while (purging || delivering) await new Promise((r) => setTimeout(r, 200));
+  clearInterval(directoryTimer);
+  while (purging || delivering || syncing) await new Promise((r) => setTimeout(r, 200));
   email.transport?.close?.();
   await db.destroy();
   log.info('worker stopped');

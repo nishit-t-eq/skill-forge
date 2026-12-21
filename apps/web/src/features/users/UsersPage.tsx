@@ -1,6 +1,6 @@
 import { describeWeek, isStandardWeek, type UserListItem } from '@skillforge/shared';
 import { useQuery } from '@tanstack/react-query';
-import { Clock, Search, TriangleAlert, Upload, Users } from 'lucide-react';
+import { Clock, FolderSync, Search, TriangleAlert, Upload, Users } from 'lucide-react';
 import { useDeferredValue, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
@@ -10,6 +10,7 @@ import { api } from '@/lib/apiClient';
 import { humanize } from '@/lib/formatters';
 import { useCan } from '@/lib/permissions';
 import { PasswordActions, PasswordStatusCell } from './PasswordActions';
+import { DirectorySyncDrawer } from './DirectorySyncDrawer';
 import { PeopleImportDrawer } from './PeopleImportDrawer';
 import { WorkHoursDrawer } from './WorkHoursDrawer';
 
@@ -23,6 +24,7 @@ export function UsersPage() {
   const query = useDeferredValue(q);
   const [editing, setEditing] = useState<UserListItem | null>(null);
   const [importing, setImporting] = useState(false);
+  const [syncing, setSyncing] = useState(false);
   const canManage = useCan('user:manage');
   const users = useQuery({ queryKey: ['users', query], queryFn: ({ signal }) => fetchUsers(query, signal) });
 
@@ -34,6 +36,11 @@ export function UsersPage() {
           {canManage && (
             <Button onClick={() => setImporting(true)}>
               <Upload size={16} aria-hidden="true" /> Import from CSV
+            </Button>
+          )}
+          {canManage && (
+            <Button onClick={() => setSyncing(true)}>
+              <FolderSync size={16} aria-hidden="true" /> Directory sync
             </Button>
           )}
           <label className="relative">
@@ -112,6 +119,7 @@ export function UsersPage() {
       )}
       {editing && <WorkHoursDrawer key={editing.id} user={editing} onClose={() => setEditing(null)} />}
       {importing && <PeopleImportDrawer onClose={() => setImporting(false)} />}
+      {syncing && <DirectorySyncDrawer onClose={() => setSyncing(false)} />}
     </Card>
   );
 }

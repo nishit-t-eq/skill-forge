@@ -21,6 +21,11 @@ Commands run as root (or with `sudo`) on the server unless a step says otherwise
 | The company's Google Workspace domain (the part after `@` in work email addresses): `equest.solutions` | IT | Steps 4 and 6 |
 | Google sign-in client ID and secret | Google Workspace admin ([Google sign-in](#7-set-up-google-sign-in)) | Step 7; not needed to go live. **Decided 2026-12-21: go live with password sign-in only**; add Google sign-in later |
 | Optional: the Brevo SMTP login and SMTP key, and the sender address | The product owner ([Turn email on](#turn-email-on)) | Emails about training; SkillForge works without them, email simply stays off |
+| Optional: a Google service account key with read-only directory access, and an admin email it acts as | Google Workspace admin ([Turn on the Google Directory sync](#turn-on-the-google-directory-sync)) | Adding people from the Google directory; off by default, people come from the CSV import until then |
+
+Everything that is built but off by default (Google sign-in, Google Directory sync, email, API keys and webhooks,
+retention purge) is listed in one place, with what to ask for and how to turn each on and off:
+[Optional integrations](optional-integrations.md). None of it is needed to go live.
 
 ## First installation (without Docker)
 
@@ -214,6 +219,28 @@ The worker log shows `email notifications on`. Sign in as a Super Admin, open **
 sign-in refused, relay does not accept the server's IP address, sender domain not verified in Brevo).
 
 To turn email off again, empty `SMTP_HOST` and restart. Waiting emails are then marked skipped, not sent later.
+
+### Turn on the Google Directory sync
+Optional, off by default (ADR-027): SkillForge can read people from the Google directory instead of a CSV file. The
+Google Workspace admin provides a service account JSON key with domain-wide delegation for the read-only directory
+scope, and the email of an admin it acts as. Store the key outside the settings file and protect it:
+```bash
+mkdir -p /etc/skillforge/google
+install -m 640 -o root -g skillforge directory-key.json /etc/skillforge/google/directory-key.json
+```
+(Docker: the folder `GOOGLE_KEY_HOST_DIR`, default `/etc/skillforge/google`, is mounted read-only; use the group of
+`SKILLFORGE_GID`.) Then add to `/etc/skillforge/skillforge.env` (Docker: `deploy/.env.prod`), placeholders only:
+```
+GOOGLE_DIRECTORY_SYNC=true
+GOOGLE_SERVICE_ACCOUNT_KEY_FILE=/etc/skillforge/google/directory-key.json
+GOOGLE_DIRECTORY_ADMIN_EMAIL=directory.admin@yourcompany.com
+GOOGLE_HOSTED_DOMAIN=yourcompany.com
+```
+and `systemctl restart skillforge-api skillforge-worker`. The worker log shows `Google Directory sync on`, and
+**Users & Roles → Directory sync** shows **On**. People missing from the directory are only listed unless you also set
+`GOOGLE_DIRECTORY_OFFBOARD_MISSING=true`; leave it off until a Super Admin has checked a few previews. Every step,
+check and failure message: [Optional integrations](optional-integrations.md#google-directory-sync) and
+[runbook section 24](operations-runbook.md#24-google-directory-sync-optional).
 
 ### Let webhooks reach other company systems
 A Super Admin can make SkillForge send messages (webhooks) to other company systems, and give those systems API keys

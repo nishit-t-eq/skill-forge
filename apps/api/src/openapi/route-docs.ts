@@ -81,6 +81,10 @@ export const TAGS: Record<string, { name: string; description: string }> = {
     description:
       'API keys, webhooks, allocation sync and training status for other company systems.',
   },
+  directory: {
+    name: 'Google Directory sync',
+    description: 'Optional, off by default: previewing and applying people from the Google directory.',
+  },
   audit: { name: 'Audit log', description: 'The audit log.' },
   openapi: { name: 'API description', description: 'This document.' },
 };
@@ -185,6 +189,18 @@ export const ROUTE_DOCS: Record<string, RouteDoc> = {
       },
     },
   },
+
+  // ---- Google Directory sync (optional, off by default) ----
+  'GET /api/v1/directory-sync': { summary: 'Directory sync on or off, recent runs and the preview waiting to be applied' },
+  'POST /api/v1/directory-sync/preview': {
+    summary: 'Sync now: read the Google directory and preview the changes',
+    description: 'Nothing about people changes. Answers 409 `DIRECTORY_SYNC_OFF` while the sync is off or not set up.',
+  },
+  'POST /api/v1/directory-sync/apply': {
+    summary: 'Apply a directory sync preview',
+    description: 'Answers 409 `DIRECTORY_SYNC_CHANGED` when anything changed since the preview, or the preview is more than a day old.',
+  },
+  'PUT /api/v1/directory-sync/org-units': { summary: 'Link a Google org unit to a department', response: 'DirectoryDepartment[]' },
 
   // ---- Calendar ----
   'GET /api/v1/holidays': { summary: 'List public holidays for a year' },

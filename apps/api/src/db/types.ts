@@ -483,6 +483,21 @@ export interface PurgeJobsTable {
   created_at: CreatedAt;
 }
 
+/** Google Directory sync runs (ADR-027). */
+export interface DirectorySyncRunsTable {
+  id: string;
+  tenant_id: string;
+  trigger_type: ColumnType<'MANUAL' | 'NIGHTLY', 'MANUAL' | 'NIGHTLY', never>;
+  status: ColumnType<'PREVIEWED' | 'APPLIED' | 'FAILED' | 'REPLACED', 'PREVIEWED' | 'APPLIED' | 'FAILED' | 'REPLACED', 'PREVIEWED' | 'APPLIED' | 'FAILED' | 'REPLACED'>;
+  started_by: string | null;
+  started_at: ColumnType<Date, Date | string, never>;
+  applied_by: string | null;
+  applied_at: NullableDt;
+  counts: NullableJson<Record<string, number>>;
+  snapshot: NullableJson<unknown[]>;
+  error_message: string | null;
+}
+
 /** API keys for other company systems (ADR-023). Only SHA-256 of the full key is stored. */
 export interface ApiKeysTable {
   id: string;
@@ -583,6 +598,7 @@ export interface Database {
   api_keys: ApiKeysTable;
   webhook_subscriptions: WebhookSubscriptionsTable;
   webhook_deliveries: WebhookDeliveriesTable;
+  directory_sync_runs: DirectorySyncRunsTable;
   schema_migrations: SchemaMigrationsTable;
 }
 

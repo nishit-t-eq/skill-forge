@@ -47,7 +47,7 @@ export type Permission = (typeof PERMISSIONS)[number];
 /** What each permission allows, in plain words (docs/permission-matrix.md is generated from this). */
 export const PERMISSION_DESCRIPTIONS: Record<Permission, string> = {
   'user:read': 'See people and their working hours',
-  'user:manage': 'Add and change people, import them from a CSV file, set working hours and temporary passwords, read the API description',
+  'user:manage': 'Add and change people, import them from a CSV file or the Google directory, set working hours and temporary passwords, read the API description',
   'department:read': 'See departments',
   'role:manage': 'Change role grants (reserved; no screen uses it yet)',
   'audit:read': 'Read the audit log',

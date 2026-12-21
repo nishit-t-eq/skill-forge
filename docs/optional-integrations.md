@@ -1,0 +1,171 @@
+# Optional integrations: built, off by default
+
+SkillForge runs on its own: people sign in with a password, admins add people on **Users & Roles** (one by one or
+with **Import from CSV**), and nothing talks to an outside service. Every part below is already in the product but
+stays **off** until an admin turns it on, in the settings file (`/etc/skillforge/skillforge.env`; with Docker
+`deploy/.env.prod`) or on an admin screen. Turn one on only when it is wanted; each can be turned off again.
+
+All values below are placeholders. Never put real keys or passwords in this guide, in chat or in email: give them in
+person or through the company password manager.
+
+After changing the settings file, restart: `systemctl restart skillforge-api skillforge-worker`
+(Docker: `docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod up -d`).
+
+| Part | Default | Turned on by | Outside service |
+|---|---|---|---|
+| [Google sign-in](#google-sign-in) | off (password sign-in is the default) | settings file | Google Workspace |
+| [Google Directory sync](#google-directory-sync) | off | settings file, then the **Directory sync** panel | Google Workspace |
+| [Email over SMTP](#email-over-smtp) | off | settings file | Brevo (company choice), Google relay or company mail server |
+| [Integration API keys and webhooks](#integration-api-keys-and-webhooks) | no keys, no webhooks | Super Admin screen (plus a setting for private receivers) | other company systems |
+| [Data retention purge](#data-retention-purge) | keep everything forever | Super Admin screen | none |
+| [Demo data](#demo-data) | never loaded | a command, development only | none |
+| [Open Badges](#open-badges) | not built (design only) | — | — |
+| [SCORM player](#scorm-player) | to be completed | — | — |
+| [Exam integrity](#exam-integrity) | to be completed | — | — |
+
+## Google sign-in
+- **What it does**: a **Sign in with Google** button; people from the company Google Workspace sign in with their
+  work account. Password sign-in stays available as the fallback.
+- **Default**: off. **Password sign-in is the default** (`AUTH_PASSWORD_LOGIN=true`, on unless set to `false`): a
+  Super Admin or L&D Admin gives each person a temporary password on **Users & Roles**.
+- **Who provides what**: the Google Workspace admin creates an OAuth client of type "Web application" in Google
+  Cloud Console with the redirect address `https://<SERVER_NAME>/api/v1/auth/google/callback`, and hands over the
+  client ID and secret. The Linux admin puts them in the settings file.
+- **Settings**:
+  ```
+  GOOGLE_CLIENT_ID=<client ID>.apps.googleusercontent.com
+  GOOGLE_CLIENT_SECRET='<client secret>'
+  GOOGLE_HOSTED_DOMAIN=yourcompany.com
+  AUTH_PASSWORD_LOGIN=true            # keep passwords as the fallback
+  ```
+  Restart the API.
+- **Check it works**: the sign-in page shows **Sign in with Google**; a Super Admin signs in with it.
+  `GET /api/v1/auth/config` answers `googleEnabled: true`.
+- **Turn it off**: empty `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, restart. Passwords keep working. Setting
+  `AUTH_PASSWORD_LOGIN=false` allows Google only; do that only when every admin can sign in with Google.
+- **More**: [admin guide, Set up Google sign-in](admin-deployment-guide.md#7-set-up-google-sign-in),
+  [README, Sign-in](../README.md#sign-in), [runbook section 11](operations-runbook.md#11-password-sign-in-fallback-to-google).
+
+## Google Directory sync
+- **What it does**: reads people from the company Google directory (read-only) and adds or updates them in
+  SkillForge: name, email, job title, department (from the Google org unit), manager, and the link to their Google
+  account. Every run is a preview first; an admin applies it. A nightly run prepares a fresh preview. People who are
+  no longer in the directory are listed; offboarding them is a second, separate choice.
+- **Default**: off. People come from **Import from CSV**, which uses the same rules.
+- **Who provides what**:
+  - Google Workspace admin (with a Google Cloud project): creates a **service account**, downloads its **JSON key**,
+    turns on the **Admin SDK API** in that project, and in the Admin console (Security → Access and data control →
+    API controls → **Domain-wide delegation**) adds the service account's client ID with exactly this scope:
+    `https://www.googleapis.com/auth/admin.directory.user.readonly`. Names one Workspace admin account the service
+    account may act as (any admin role that can read users). Optionally lists the org units to sync, and adds a custom
+    user field `managerEmail` (or fills in Google's "Manager" relation) so managers come across.
+  - Linux admin: stores the key file on the server and fills in the settings.
+  - Super Admin or L&D Admin (company-wide): links org units to departments and applies previews in the app.
+- **Settings**:
+  ```
+  GOOGLE_DIRECTORY_SYNC=true
+  GOOGLE_SERVICE_ACCOUNT_KEY_FILE=/etc/skillforge/google/directory-key.json
+  GOOGLE_DIRECTORY_ADMIN_EMAIL=directory.admin@yourcompany.com
+  GOOGLE_HOSTED_DOMAIN=yourcompany.com
+  #GOOGLE_DIRECTORY_ORG_UNITS=/Engineering,/Sales      # empty = whole directory
+  #GOOGLE_DIRECTORY_OFFBOARD_MISSING=false             # true = offboard people no longer in the directory
+  #GOOGLE_DIRECTORY_AUTO_APPLY=false                   # true = the nightly run applies its own preview
+  #GOOGLE_DIRECTORY_SYNC_HOUR_UTC=2
+  ```
+  The key stays in its file, never in the settings file. Protect it:
+  ```bash
+  mkdir -p /etc/skillforge/google
+  install -m 640 -o root -g skillforge directory-key.json /etc/skillforge/google/directory-key.json
+  ```
+  (Docker: the folder `GOOGLE_KEY_HOST_DIR`, default `/etc/skillforge/google`, is mounted read-only into the API and
+  worker at the same path; use the group of `SKILLFORGE_GID`.) SkillForge refuses a key file every user can read.
+  Restart the API and the worker.
+- **Check it works**: the worker log shows `Google Directory sync on`. In the app, **Users & Roles → Directory sync**
+  shows **On**; press **Sync now**: a preview lists new people, updates and anyone no longer in the directory. If it
+  says **Not set up** or a run failed, the reason is on screen ([runbook section 24](operations-runbook.md#24-google-directory-sync-optional)
+  lists each one). Link each org unit to a department, run **Sync now** again, check, then **Apply**.
+- **Offboarding** is separate on purpose: with `GOOGLE_DIRECTORY_OFFBOARD_MISSING=false` nobody is ever offboarded by
+  the sync. Turn it on only after a few clean previews. A Super Admin is never offboarded by the sync.
+- **Turn it off**: `GOOGLE_DIRECTORY_SYNC=false`, restart. People already added stay. If it is off for good, delete
+  the key in Google Cloud, remove the delegation in the Admin console, and delete the key file.
+- **More**: [README, Google Directory sync](../README.md#features-google-directory-sync-optional-off-by-default),
+  [runbook section 24](operations-runbook.md#24-google-directory-sync-optional).
+
+## Email over SMTP
+- **What it does**: emails about new training, due dates, overdue training (copy to the manager) and certificates.
+  People can turn their own emails off.
+- **Default**: off while `SMTP_HOST` is empty. Nothing else depends on it.
+- **Who provides what**: the company sends through **Brevo** (decided 2026-12-21): the product owner provides the
+  Brevo SMTP login, an SMTP key and a sender address on a domain verified in Brevo. Alternatives: the **Google
+  Workspace SMTP relay** (the Workspace admin allows the server's public IP address; no login), or the **company mail
+  server** (its admin provides host, port, login and an allowed sender).
+- **Settings** (Brevo):
+  ```
+  SMTP_HOST=smtp-relay.brevo.com
+  SMTP_PORT=587
+  SMTP_SECURE=false
+  SMTP_USER=<Brevo SMTP login>
+  SMTP_PASSWORD='<Brevo SMTP key>'
+  MAIL_FROM="SkillForge <sender@your-verified-domain.example>"
+  #MAIL_MAX_PER_MINUTE=20
+  ```
+  Keep the settings file at mode 600. Restart the API and the worker.
+- **Check it works**: the worker log shows `email notifications on`. A Super Admin opens **Integrations & Retention**
+  and presses **Send test email to me**.
+- **Turn it off**: empty `SMTP_HOST`, restart. Waiting emails are marked skipped, not sent later.
+- **More**: [admin guide, Turn email on](admin-deployment-guide.md#turn-email-on),
+  [runbook section 17](operations-runbook.md#17-email-notifications).
+
+## Integration API keys and webhooks
+- **What it does**: other company systems send project allocations to SkillForge and read a person's training status
+  with an **API key**; SkillForge sends **webhooks** (signed messages) to them when training events happen.
+- **Default**: no keys and no webhooks, so nothing goes in or out. Webhooks go to public addresses only.
+- **Who provides what**: a Super Admin creates keys and webhooks on **Integrations & Retention** and gives each key
+  to the team that runs the other system (shown once). That team provides the webhook receiving address. The network
+  team allows outgoing HTTPS from the server if traffic is filtered.
+- **Settings**: none for keys or public receivers. For a receiver inside the company network, list it:
+  ```
+  WEBHOOK_ALLOW_PRIVATE_HOSTS=hr.internal.example=10.20.0.0/16
+  ```
+  Restart the API and the worker.
+- **Check it works**: the other system calls `GET /api/v1/integrations/users/<email>/training-status` with its key
+  and gets `200`. For a webhook, the test button on its row (**Integrations & Retention → Webhooks**) sends a test event and shows the result.
+- **Turn it off**: revoke the key or delete the webhook on the same screen (takes effect at once). Empty
+  `WEBHOOK_ALLOW_PRIVATE_HOSTS` to stop private receivers.
+- **More**: [Integration API guide](integration-api-guide.md),
+  [admin guide, Let webhooks reach other company systems](admin-deployment-guide.md#let-webhooks-reach-other-company-systems),
+  [runbook section 19](operations-runbook.md#19-integration-api-and-webhooks).
+
+## Data retention purge
+- **What it does**: permanently removes old records of one kind (for example test attempt history or email history)
+  older than a chosen age, with an optional archive first.
+- **Default**: SkillForge **keeps everything forever**. There is no automatic clean-up.
+- **Who provides what**: a Super Admin decides, usually because of a company rule. No outside service.
+- **Settings**: none. A Super Admin uses **Integrations & Retention → Data retention**: preview, then a typed phrase,
+  a tick box and their password. The audit log cannot be purged younger than one year.
+- **Check it works**: the purge shows as completed with a receipt to download.
+- **Turn it off**: it is never on; simply do not start a purge.
+- **More**: [runbook section 18](operations-runbook.md#18-data-retention-and-purge).
+
+## Demo data
+- **What it does**: loads a made-up company (domain `skillforge.test`) with people, courses and results, for
+  development, demos and tests.
+- **Default**: never loaded. `pnpm seed:demo` **refuses to run when `NODE_ENV=production`**; never load it on a
+  production server, and never point `--reset` at a database you want to keep (it wipes everything first).
+- **Who provides what**: developers, on their own machines or a test server.
+- **Check / turn off**: a production server has no `@skillforge.test` people. If demo data was loaded by mistake,
+  restore the database from the last backup taken before it.
+- **More**: [README, Local development](../README.md#local-development).
+
+## Open Badges
+- **What it does**: would let people show SkillForge certificates outside the company, as Open Badges 3.0 (for example
+  in a badge wallet or on a profile).
+- **Default**: **not built**. Only the design exists; the product owner decided "not now" (2026-12-21). Certificates
+  and their public check page work without it.
+- **More**: [Open Badges 3.0 design](open-badges-design.md).
+
+## SCORM player
+To be completed by the coordinator.
+
+## Exam integrity
+To be completed by the coordinator.
