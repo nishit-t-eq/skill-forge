@@ -23,6 +23,8 @@ export interface CourseSpec {
   maxAttempts?: number | null;
   timeLimitMinutes?: number | null;
   certificate?: CertificateConfig | null;
+  /** Proctored exam (ADR-024). */
+  isProctored?: boolean;
 }
 
 export interface PublishedCourse {
@@ -79,7 +81,7 @@ export async function publishCourse(app: NestExpressApplication, token: string, 
       passingScore: spec.passingScore === undefined ? 70 : spec.passingScore,
       maxAttempts: spec.maxAttempts === undefined ? 3 : spec.maxAttempts,
       timeLimitMinutes: spec.timeLimitMinutes ?? null,
-      isProctored: false,
+      isProctored: spec.isProctored ?? false,
     })
     .expect((res) => {
       if (res.status !== 200) throw new Error(`Saving the draft failed: ${JSON.stringify(res.body)}`);

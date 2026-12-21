@@ -41,6 +41,11 @@ export const PERMISSIONS = [
   'holiday:manage',
   'content:manage',
   'attempt:limit',
+  /** Exam integrity and the review queue (Content Studio Part 4a, ADR-024). */
+  'review:read',
+  'review:decide',
+  'review:override',
+  'integrity:configure',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -60,8 +65,8 @@ export const PERMISSION_DESCRIPTIONS: Record<Permission, string> = {
   'assignment:create': 'Assign bundles to people',
   'assignment:read': 'See a person’s attempts and learning record on a course',
   'learning:self': 'Take one’s own assigned courses in My Learning',
-  'attempt:review': 'Review flagged test attempts (reserved for the exam integrity engine)',
-  'attempt:grade': 'Grade answers by hand (reserved for the exam integrity engine)',
+  'attempt:review': 'Reserved (the review queue uses review:decide)',
+  'attempt:grade': 'Reserved (grading written answers comes with Part 4b)',
   'report:read': 'Open the Reports page and preview reports',
   'report:export': 'Download reports and the Weekly Matrix as CSV or Excel',
   'certificate:read': 'See and download one’s own certificates',
@@ -73,6 +78,10 @@ export const PERMISSION_DESCRIPTIONS: Record<Permission, string> = {
   'holiday:manage': 'Add and remove public holidays',
   'content:manage': 'Use Content Studio: files, courses, drafts, the question bank',
   'attempt:limit': 'Change one person’s attempt limit on a course',
+  'review:read': 'See the review queue of flagged exam attempts (read only for Auditors)',
+  'review:decide': 'Decide on flagged exam attempts: managers for their own team; L&D after 3 working days or for people without a manager',
+  'review:override': 'Change a decision on a flagged exam attempt (L&D), with a note',
+  'integrity:configure': 'Change the company’s exam integrity rules (Settings → Exam integrity)',
 };
 
 const ALL: Permission[] = [...PERMISSIONS];
@@ -98,6 +107,8 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<RoleCode, Permission[]> = {
     'report:export',
     'certificate:read',
     'certificate:register',
+    'review:read',
+    'review:decide',
   ],
   EMPLOYEE: ['learning:self', 'course:read', 'certificate:read'],
   AUDITOR: [
@@ -112,6 +123,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<RoleCode, Permission[]> = {
     'report:export',
     'certificate:read',
     'certificate:register',
+    'review:read',
   ],
 };
 

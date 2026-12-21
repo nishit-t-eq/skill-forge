@@ -7,6 +7,7 @@ import { toUowActor, UnitOfWork } from '../../common/unit-of-work';
 import { DB } from '../../db/database';
 import type { Database, EnrollmentStatus } from '../../db/types';
 import { ScopeService } from '../iam/scope.service';
+import { attemptsUsed, usedOf } from './attempt-count';
 import { LearningService } from './learning.service';
 
 export const LIMIT_AUDIT_ACTION = 'enrollment.attempt_limit.set';
@@ -63,7 +64,7 @@ export class AttemptLimitService {
       employee: { id: e.userId, fullName: e.fullName },
       course: { id: e.courseId, title: e.courseTitle },
       status: e.status,
-      attemptsUsed: attempts.length,
+      attemptsUsed: usedOf(attempts),
       allowedAttempts: e.allowedAttempts,
       entries,
     };
@@ -73,14 +74,15 @@ export class AttemptLimitService {
     await this.uow.run(toUowActor(actor), meta, async (ctx) => {
       const e = await this.load(actor, enrollmentId, ctx.tx, true);
       if (e.userId === actor.userId) throw AppError.forbidden('You cannot change your own attempt limit.');
-      const counts = await ctx.tx
+      const used = await attemptsUsed(ctx.tx, e.id);
+      // An open attempt, or one waiting for a review decision, can still change the outcome.
+      const pending = await ctx.tx
         .selectFrom('attempts')
-        .select(['status'])
+        .select('id')
         .where('enrollment_id', '=', e.id)
-        .where('status', 'in', ['IN_PROGRESS', 'PASSED', 'FAILED'])
-        .execute();
-      const used = counts.length;
-      const open = counts.some((c) => c.status === 'IN_PROGRESS');
+        .where('status', 'in', ['IN_PROGRESS', 'NEEDS_REVIEW'])
+        .executeTakeFirst();
+      const open = !!pending;
       const next = input.allowedAttempts;
       if (next === e.allowedAttempts) throw AppError.conflict('LIMIT_UNCHANGED', 'The attempt limit is already set to that.');
       if (next != null && next < used) {

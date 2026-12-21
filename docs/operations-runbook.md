@@ -801,3 +801,98 @@ reminders, retention cutoffs, the timestamps the server writes) reads the time f
 - When it is set, the API's start-up log line shows `fixedNow`.
 - Not affected: sign-in token lifetimes, per-minute rate limits and the age of files on disk always use the real time.
 
+
+## 22. Exam integrity and the review queue
+Proctored Quiz courses check how an exam is taken (ADR-024). The browser reports events, the server adds its
+own, and at submission the attempt gets an integrity score from 100 down. The company's policy turns the score
+into a verdict: **clean** (80 or more) keeps the result, **review** (40 to 79) holds it for a person to decide,
+**invalid** (below 40, or a second tab) voids the attempt. Only a passed attempt completes the course and
+issues a certificate. There are no new settings and nothing new for the Linux admin to set up; it uses the
+existing MySQL and Redis.
+
+**What is recorded** (in the hash-chained `attempt_events`, next to the answers)
+| Event | Comes from | Notes |
+|---|---|---|
+| `FOCUS_LOST`, `VISIBILITY_HIDDEN` | Browser | Window or tab left, with the time away. Two within 2 seconds count as one time away |
+| `FULLSCREEN_EXIT` | Browser | |
+| `PASTE_DETECTED`, `COPY_DETECTED`, `BLOCKED_ACTION` | Browser | Copy, paste, right-click and shortcuts are blocked and recorded. A paste counts only from 20 characters |
+| `DEVTOOLS_SUSPECTED`, `SESSION_ENVIRONMENT_CHANGE`, `ANSWER_CHANGED` | Browser | The last two are shown to reviewers but not scored |
+| `DUPLICATE_SESSION` | Server | The exam was opened in a second tab or window. Fatal by default: the attempt is voided |
+| `IP_UA_CHANGE` | Server | A save or submit came from another network address or browser than the start. Once per new pair |
+| `IMPOSSIBLE_LATENCY` | Server, at submission | Questions answered faster than 3 seconds, or than 15% of the median time once 20 attempts exist |
+
+- Browsers send events in batches (at most 50 a batch, 30 batches a minute per attempt, 2,000 events per
+  attempt). Events after submission, or for someone else's attempt, are ignored without an error.
+- Heartbeats (every 15 seconds) keep the second-tab lock; they are not stored as events.
+- Proctored exams run on a desktop or laptop only. A start from a phone or tablet is refused with
+  "Please open this exam on a desktop or laptop computer." and nothing is recorded.
+
+**Second-tab lock (Redis)**
+- Key `exam_lock:{attemptId}` (with the usual key prefix) holds the tab's session id for 45 seconds and is renewed
+  by each heartbeat. Another tab gets 409 `DUPLICATE_SESSION` and the attempt records the event once per tab.
+- The lock is released at submission and at the deadline auto-submit. A tab that closes lets the lock expire.
+- **Redis down**: starting a proctored exam returns 503 `EXAM_LOCK_UNAVAILABLE` ("Proctored exams cannot start right now.
+  Please try again in a few minutes."). Exams already running carry on: heartbeats return 503 and the runner keeps going; saves
+  and submissions still work, but the second-tab check is off until Redis is back. Non-proctored courses are
+  not affected. Check with `redis-cli PING` and section 5.
+
+**Integrity policy** (Settings, Exam integrity; permission `integrity:configure`, L&D and Super Admin)
+- Every company starts with version 1, the spec 6.3 defaults (migration 0017). Saving makes a new version;
+  older versions are kept. An attempt is always scored with the version it started with.
+- **Reset to defaults** saves the defaults as a new version. Saving the same rules again is refused (409
+  `POLICY_UNCHANGED`).
+- Check: `SELECT version, is_current, created_at FROM integrity_policies WHERE tenant_id = '<id>' ORDER BY version;`
+
+**Review queue** (Reviews page; `/reviews`)
+| Who | Sees | Can |
+|---|---|---|
+| Manager (`review:decide`) | Flagged attempts of their own team | Decide: approve pass (only if the score reached the pass mark), confirm fail, or void with an optional attempt given back. Add notes |
+| L&D Admin, Super Admin (`review:override`) | Everyone in the company | Decide when the manager has not acted for 3 working days (weekends and public holidays not counted) or the person has no manager. Change any decision |
+| Auditor (`review:read`) | Decided attempts, read only | Nothing |
+
+- Every action needs a note of at least 10 characters.
+- When L&D changes a pass to fail or void, the certificate is revoked through the normal revoke (reason
+  "Review decision changed") and the manager gets an email.
+- A voided attempt counts toward the attempt limit unless the reviewer gives it back.
+- While an attempt is under review the person cannot start another one.
+- Learners see only "Under review", "Voided" or the final result, never the score, the events or the notes.
+- Each detail page checks the hash chain of the attempt's events and shows "intact" or the first broken step.
+
+**Emails** (section 17; templates `REVIEW_NEEDED`, `REVIEW_OVERRIDDEN`)
+- "Attempt needs your review" goes to the person's manager when an attempt is held or voided. Dedupe key
+  `review-needed:<attempt>`. No manager: no email, the attempt goes to L&D at once.
+- "A review decision was changed" goes to the manager when L&D overrides, unless the manager made the change.
+  Dedupe key `review-overridden:<decision>`.
+- There are no reminder emails; overdue items show on the L&D queue.
+
+**Audit**
+| What | Audit action | Details |
+|---|---|---|
+| Proctored start | `attempt.start` | policy version, device |
+| Submission or deadline auto-submit | `attempt.submit` / `attempt.auto_submitted` | integrity score, verdict, policy version, attempt status |
+| Decision | `review.decide` | action, note, decided as (MANAGER or LND), give back, attempts used before and after |
+| L&D changes a decision | `review.override` | as above, plus the previous decision and any certificate revoked |
+| Note only | `review.note` | the note |
+| Policy saved or reset | `integrity_policy.update` | old and new version and rules, reset or not |
+
+Heartbeats and event batches are not audited: they write attempt events, which are the record.
+
+**Common problems**
+| Symptom | Cause | Fix |
+|---|---|---|
+| Everyone gets "Proctored exams cannot start right now" | Redis is down | Start Redis (section 5). Running exams carry on |
+| A learner sees "This exam is open in another tab or window" but has one tab | An old tab or a restored browser session still holds the lock | Close the other tabs; the lock frees within 45 seconds. The recorded event is visible to the reviewer |
+| Reviews page empty for a manager | The flagged person is not in the manager's team, or has no manager (it is on the L&D queue) | Check `users.manager_id` |
+| The review detail shows the event chain as broken (`chain.intact` false) | Someone changed `attempt_events` rows by hand | Treat the attempt as suspect; check the audit log and database access |
+
+**Useful queries**
+`SELECT status, integrity_verdict, COUNT(*) FROM attempts WHERE integrity_policy_id IS NOT NULL GROUP BY 1, 2;`
+`SELECT a.id, a.submitted_at, a.integrity_score FROM attempts a LEFT JOIN review_decisions d ON d.attempt_id = a.id AND d.action <> 'NOTE' WHERE a.integrity_verdict IN ('REVIEW','INVALID') AND d.id IS NULL ORDER BY a.submitted_at;`
+
+**Retention**: purging old attempt events (section 18) also removes the evidence a review shows. Decide on held
+attempts before purging that period.
+
+**Routes**: `POST /api/v1/my/enrollments/{id}/attempts` (start; body `sessionId`, `mobile`),
+`POST /api/v1/my/attempts/{id}/heartbeat`, `POST /api/v1/my/attempts/{id}/events`; `GET /api/v1/reviews`,
+`GET /api/v1/reviews/summary`, `GET /api/v1/reviews/{attemptId}`, `POST /api/v1/reviews/{attemptId}/decision`;
+`GET` and `PUT /api/v1/settings/integrity-policy`, `POST /api/v1/settings/integrity-policy/reset`.

@@ -1,7 +1,16 @@
 import { z } from 'zod';
 
-/** Emails the worker can send (ADR-021). Exam review, export ready and purge emails come later. */
-export const EMAIL_TEMPLATES = ['ASSIGNMENT_CREATED', 'DUE_SOON', 'OVERDUE', 'OVERDUE_MANAGER', 'CERTIFICATE_ISSUED', 'TEST'] as const;
+/** Emails the worker can send (ADR-021; review emails ADR-024). Export ready and purge emails come later. */
+export const EMAIL_TEMPLATES = [
+  'ASSIGNMENT_CREATED',
+  'DUE_SOON',
+  'OVERDUE',
+  'OVERDUE_MANAGER',
+  'CERTIFICATE_ISSUED',
+  'REVIEW_NEEDED',
+  'REVIEW_OVERRIDDEN',
+  'TEST',
+] as const;
 export type EmailTemplate = (typeof EMAIL_TEMPLATES)[number];
 
 export const EMAIL_STATUSES = ['PENDING', 'SENT', 'FAILED', 'SKIPPED'] as const;
@@ -18,6 +27,8 @@ export const EMAIL_TEMPLATE_LABELS: Record<EmailTemplate, string> = {
   OVERDUE: 'Training overdue',
   OVERDUE_MANAGER: 'Team member overdue (manager copy)',
   CERTIFICATE_ISSUED: 'Certificate issued',
+  REVIEW_NEEDED: 'Attempt needs your review (manager)',
+  REVIEW_OVERRIDDEN: 'Review decision changed by L&D (manager)',
   TEST: 'Test email',
 };
 

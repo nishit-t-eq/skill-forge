@@ -58,9 +58,9 @@ export class CertificateIssuer {
   async issue(ctx: UowContext, input: IssueInput): Promise<IssuedCertificate | null> {
     const setting = input.version.certificate;
     if (!setting?.enabled || !canIssueCertificate(input.version.moduleType)) return null;
-    // Part 4 (exam integrity engine): when an attempt's integrity verdict is REVIEW, hold the certificate
-    // here until a reviewer approves it, and issue it from the review decision instead. No verdict exists
-    // yet, so every pass issues straight away and integrity_verdict stays null.
+    // Exam integrity (ADR-024): only a PASSED attempt completes the enrollment, so an attempt under review
+    // or voided never reaches this point; an approved one does, from the review decision. The verdict
+    // (CLEAN, or REVIEW for an approved attempt) is recorded in the evidence.
     const existing = await ctx.tx.selectFrom('certificates').select('id').where('enrollment_id', '=', input.enrollmentId).executeTakeFirst();
     if (existing) return null;
 
@@ -68,7 +68,7 @@ export class CertificateIssuer {
       ctx.tx.selectFrom('users').select(['full_name', 'employee_code']).where('id', '=', input.userId).executeTakeFirstOrThrow(),
       ctx.tx.selectFrom('tenants').select('name').where('id', '=', input.tenantId).executeTakeFirstOrThrow(),
       input.attemptId
-        ? ctx.tx.selectFrom('attempts').select('score').where('id', '=', input.attemptId).executeTakeFirst()
+        ? ctx.tx.selectFrom('attempts').select(['score', 'integrity_verdict']).where('id', '=', input.attemptId).executeTakeFirst()
         : Promise.resolve(undefined),
     ]);
     const id = newId();
@@ -93,7 +93,7 @@ export class CertificateIssuer {
         passing_score: input.version.passingScore,
         hours_earned: input.version.estimatedHours,
       },
-      evidence: { enrollment_id: input.enrollmentId, attempt_id: input.attemptId, integrity_verdict: null },
+      evidence: { enrollment_id: input.enrollmentId, attempt_id: input.attemptId, integrity_verdict: attempt?.integrity_verdict ?? null },
       issuer: { tenant_id: input.tenantId, name: tenant.name, verification_base_url: verificationBase },
     };
     await ctx.tx

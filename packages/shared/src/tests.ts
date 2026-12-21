@@ -182,15 +182,23 @@ export interface LearnerQuestionReview {
   earned: number;
 }
 
+/**
+ * NEEDS_REVIEW is shown as "Under review" and VOIDED as "Voided". Learners see the status only (Q7.5):
+ * never the integrity score or the recorded events; score and result stay hidden until a decision.
+ */
+export type LearnerAttemptStatus = 'IN_PROGRESS' | 'PASSED' | 'FAILED' | 'NEEDS_REVIEW' | 'VOIDED';
+
 export interface LearnerAttemptSummary {
   id: string;
   attemptNumber: number;
-  status: 'IN_PROGRESS' | 'PASSED' | 'FAILED';
+  status: LearnerAttemptStatus;
   startedAt: string;
   submittedAt: string | null;
   autoSubmitted: boolean;
   score: number | null;
   passed: boolean | null;
+  /** A reviewer gave this voided attempt back: it does not count against the limit (Q7.3). */
+  givenBack: boolean;
 }
 
 export interface LearnerAttempt extends LearnerAttemptSummary {
@@ -221,6 +229,8 @@ export interface LearnerTestInfo {
   passingScore: number;
   timeLimitMinutes: number | null;
   hintsAllowed: boolean;
+  /** Proctored exam (spec 6.1): check screen, full screen, desktop or laptop only (ADR-024). */
+  proctored: boolean;
   attemptsUsed: number;
   allowedAttempts: number | null;
   /** Null when the test can be started; otherwise what is left to do, in plain words. */

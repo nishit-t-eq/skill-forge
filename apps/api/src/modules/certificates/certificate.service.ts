@@ -12,7 +12,7 @@ import {
 import type { Kysely } from 'kysely';
 import type { Actor, RequestMeta } from '../../common/actor';
 import { AppError } from '../../common/errors';
-import { toUowActor, UnitOfWork } from '../../common/unit-of-work';
+import { toUowActor, UnitOfWork, type UowContext } from '../../common/unit-of-work';
 import { CONFIG, type AppConfig } from '../../config/config';
 import { DB } from '../../db/database';
 import type { Database } from '../../db/types';
@@ -185,32 +185,42 @@ export class CertificateService {
   async revoke(actor: Actor, meta: RequestMeta, id: string, input: RevokeCertificateInput): Promise<CertificateItem> {
     await this.accessible(actor, id);
     return this.uow.run(toUowActor(actor), meta, async (ctx) => {
-      const row = (await ctx.tx.selectFrom('certificates as cert').select([...COLUMNS]).where('cert.id', '=', id).forUpdate().executeTakeFirstOrThrow()) as Row;
-      if (row.revoked_at) throw AppError.conflict('ALREADY_REVOKED', 'This certificate is already revoked.');
-      const now = clock.now();
-      await ctx.tx.updateTable('certificates').set({ revoked_at: now, revoked_by: actor.userId, revoke_reason: input.reason }).where('id', '=', id).execute();
-      const payload = row.payload_json as unknown as CertificatePayload;
-      await ctx.audit({
-        action: 'certificate.revoke',
-        resourceType: 'certificate',
-        resourceId: id,
-        details: {
-          credentialUuid: row.credential_uuid,
-          userId: row.user_id,
-          courseId: row.course_id,
-          courseTitle: payload.achievement?.course_title ?? null,
-          reason: input.reason,
-          statusBefore: certificateStatus(null, row.expires_at, now),
-        },
-      });
-      await ctx.emit({
-        aggregateType: 'certificate',
-        aggregateId: id,
-        eventType: 'certificate.revoked',
-        payload: { certificateId: id, credentialUuid: row.credential_uuid, userId: row.user_id },
-      });
-      return this.toItem({ ...row, revoked_at: now, revoke_reason: input.reason }, now);
+      const item = await this.revokeWithin(ctx, actor.userId, id, input.reason);
+      if (!item) throw AppError.conflict('ALREADY_REVOKED', 'This certificate is already revoked.');
+      return item;
     });
+  }
+
+  /**
+   * The revoke rules inside a caller's transaction (also used when an L&D override takes back an
+   * approved pass, ADR-024): audited, an outbox event, and null when it was already revoked.
+   */
+  async revokeWithin(ctx: UowContext, actorUserId: string, id: string, reason: string): Promise<CertificateItem | null> {
+    const row = (await ctx.tx.selectFrom('certificates as cert').select([...COLUMNS]).where('cert.id', '=', id).forUpdate().executeTakeFirstOrThrow()) as Row;
+    if (row.revoked_at) return null;
+    const now = clock.now();
+    await ctx.tx.updateTable('certificates').set({ revoked_at: now, revoked_by: actorUserId, revoke_reason: reason }).where('id', '=', id).execute();
+    const payload = row.payload_json as unknown as CertificatePayload;
+    await ctx.audit({
+      action: 'certificate.revoke',
+      resourceType: 'certificate',
+      resourceId: id,
+      details: {
+        credentialUuid: row.credential_uuid,
+        userId: row.user_id,
+        courseId: row.course_id,
+        courseTitle: payload.achievement?.course_title ?? null,
+        reason,
+        statusBefore: certificateStatus(null, row.expires_at, now),
+      },
+    });
+    await ctx.emit({
+      aggregateType: 'certificate',
+      aggregateId: id,
+      eventType: 'certificate.revoked',
+      payload: { certificateId: id, credentialUuid: row.credential_uuid, userId: row.user_id },
+    });
+    return this.toItem({ ...row, revoked_at: now, revoke_reason: reason }, now);
   }
 
   /**

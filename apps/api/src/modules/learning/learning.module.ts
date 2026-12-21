@@ -8,7 +8,8 @@ import { GuidedService } from './guided.service';
 import { LearningRecordService } from './learning-record.service';
 import { LearningController } from './learning.controller';
 import { LearningService } from './learning.service';
+import { ProctoringService } from './proctoring.service';
 
 /** My Learning: course players, viewing progress, test attempts (ADR-013), flashcards and guided steps (ADR-017). */
-@Module({ imports: [CertificatesModule], controllers: [LearningController, EnrollmentController], providers: [LearningService, AttemptService, AttemptLimitService, FlashcardService, GuidedService, LearningRecordService], exports: [LearningService, AttemptService] })
+@Module({ imports: [CertificatesModule], controllers: [LearningController, EnrollmentController], providers: [LearningService, AttemptService, ProctoringService, AttemptLimitService, FlashcardService, GuidedService, LearningRecordService], exports: [LearningService, AttemptService] })
 export class LearningModule {}

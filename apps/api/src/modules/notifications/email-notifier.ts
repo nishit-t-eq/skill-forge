@@ -1,4 +1,4 @@
-import { addDays, emailRetryDelayMinutes, type EmailSkipReason, type EmailTemplate } from '@skillforge/shared';
+import { addDays, emailRetryDelayMinutes, REVIEW_ACTION_LABELS, type EmailSkipReason, type EmailTemplate } from '@skillforge/shared';
 import { sql } from 'kysely';
 import type { AppConfig } from '../../config/config';
 import type { DB } from '../../db/database';
@@ -114,7 +114,74 @@ export class EmailNotifier {
   handleEvent = async (event: DomainEvent): Promise<void> => {
     if (event.event_type === 'assignment.created') await this.onAssignmentCreated(event.tenant_id, event.aggregate_id);
     else if (event.event_type === 'certificate.issued') await this.onCertificateIssued(event.tenant_id, event.aggregate_id);
+    else if (event.event_type === 'attempt.flagged') await this.onAttemptFlagged(event.tenant_id, event.aggregate_id);
+    else if (event.event_type === 'review.overridden') await this.onReviewOverridden(event.tenant_id, event.payload as { decisionId?: string });
   };
+
+  /** The attempt with its person, course and the person's manager (review emails, ADR-024). */
+  private attemptFacts(tenantId: string, attemptId: string) {
+    return this.db
+      .selectFrom('attempts as t')
+      .innerJoin('enrollments as e', 'e.id', 't.enrollment_id')
+      .innerJoin('assignments as a', 'a.id', 'e.assignment_id')
+      .innerJoin('users as u', 'u.id', 'a.assignee_id')
+      .innerJoin('courses as c', 'c.id', 'e.course_id')
+      .leftJoin('users as m', 'm.id', 'u.manager_id')
+      .select(['t.id', 't.attempt_number', 't.status', 'u.full_name', 'u.manager_id', 'm.full_name as manager_name', 'c.title'])
+      .where('t.id', '=', attemptId)
+      .where('a.tenant_id', '=', tenantId)
+      .executeTakeFirst();
+  }
+
+  /**
+   * "Attempt needs your review" to the person's manager, once per attempt (Q7.7). People without a
+   * manager go straight to L&D's queue; L&D gets no email (they use the "Waiting 3+ days" filter).
+   */
+  private async onAttemptFlagged(tenantId: string, attemptId: string): Promise<void> {
+    const t = await this.attemptFacts(tenantId, attemptId);
+    if (!t || !t.manager_id || (t.status !== 'NEEDS_REVIEW' && t.status !== 'VOIDED')) return;
+    await this.queue({
+      tenantId,
+      userId: t.manager_id,
+      template: 'REVIEW_NEEDED',
+      dedupeKey: `review-needed:${attemptId}`,
+      data: { managerName: t.manager_name ?? '', learnerName: t.full_name, courseTitle: t.title, attemptNumber: t.attempt_number, status: t.status, attemptId },
+    });
+  }
+
+  /** The manager is told when L&D changes a decision (spec 5.3), one email per override. */
+  private async onReviewOverridden(tenantId: string, payload: { decisionId?: string }): Promise<void> {
+    if (!payload.decisionId) return;
+    const d = await this.db
+      .selectFrom('review_decisions as d')
+      .innerJoin('review_decisions as p', 'p.id', 'd.previous_decision_id')
+      .innerJoin('users as by', 'by.id', 'd.decided_by')
+      .select(['d.attempt_id', 'd.action', 'd.note', 'd.decided_by', 'p.action as previous_action', 'by.full_name as by_name', 'd.status_before'])
+      .where('d.id', '=', payload.decisionId)
+      .where('d.tenant_id', '=', tenantId)
+      .executeTakeFirst();
+    if (!d) return;
+    const t = await this.attemptFacts(tenantId, d.attempt_id);
+    if (!t || !t.manager_id || t.manager_id === d.decided_by) return;
+    await this.queue({
+      tenantId,
+      userId: t.manager_id,
+      template: 'REVIEW_OVERRIDDEN',
+      dedupeKey: `review-overridden:${payload.decisionId}`,
+      data: {
+        managerName: t.manager_name ?? '',
+        learnerName: t.full_name,
+        courseTitle: t.title,
+        attemptNumber: t.attempt_number,
+        previousDecision: REVIEW_ACTION_LABELS[d.previous_action],
+        newDecision: REVIEW_ACTION_LABELS[d.action],
+        decidedByName: d.by_name,
+        note: d.note,
+        certificateRevoked: d.status_before === 'PASSED' && d.action !== 'APPROVE_PASS',
+        attemptId: d.attempt_id,
+      },
+    });
+  }
 
   private async onAssignmentCreated(tenantId: string, assignmentId: string): Promise<void> {
     const a = await this.db

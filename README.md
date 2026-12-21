@@ -140,6 +140,31 @@ New setting: `CERT_SIGNING_SECRET` (at least 32 characters, `openssl rand -base6
 start in production without it. Do not change it later: certificates signed with the old value then show "The
 signature cannot be checked". Details: [runbook section 14](docs/operations-runbook.md#14-certificates).
 
+## Features: Exam integrity and the review queue
+A Quiz course can be **proctored** (ADR-024). L&D turns it on with **Proctored** on the course editor's Details
+tab. A Practice Test is never proctored.
+
+- **Desktop or laptop only.** The exam refuses to start on a phone or tablet.
+- **During the exam** the page asks for full screen. Copy, paste, right-click and shortcuts such as Ctrl+C or F12
+  are blocked and recorded. Leaving the tab or window, leaving full screen and opening the exam in a second
+  tab are recorded too. The server also notes answers given too fast and a change of network or browser.
+- **Integrity score.** At submission the attempt starts at 100 and loses points for each recorded event.
+  80 or more: the result stands. 40 to 79: the result is held for review. Below 40, or a second tab: the
+  attempt is voided. A certificate is issued only when the attempt passes.
+- **What the learner sees**: only the status, such as "Under review" or "Voided", never the score or the events.
+  While an attempt is under review the learner cannot start another one.
+- **Reviews page.** The manager gets an email "Attempt needs your review" and decides: **Approve pass** (only if the
+  test score reached the pass mark), **Confirm fail** or **Void**, with an option to give the attempt back so it
+  does not count toward the limit. Every decision needs a short note. L&D Admins can step in after 3 working
+  days, decide at once for people without a manager, and change any decision; changing a pass revokes its
+  certificate and emails the manager. Auditors can read decided reviews.
+- **Settings, Exam integrity** (L&D Admin, Super Admin): the point values per event and the score bands. Every
+  save makes a new version; an attempt is always scored with the version it started with. **Reset to defaults**
+  brings back the spec values.
+
+Nothing new to configure on the server; it uses the existing Redis. Details:
+[runbook section 22](docs/operations-runbook.md#22-exam-integrity-and-the-review-queue).
+
 ## Features: Reports and exports
 The **Reports & Exports** page (ADR-019) is for L&D Admins, Super Admins, Auditors and managers. Managers see their
 own team only, as on the Weekly Matrix; people outside their team do not appear. Employees have no Reports page.

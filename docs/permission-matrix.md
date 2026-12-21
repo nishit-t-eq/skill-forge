@@ -11,13 +11,16 @@ out of date.
   role that can purge old data.
 - **L&D Admin** (learning and development): builds and publishes courses, bundles and questions in Content
   Studio, assigns training to anyone, manages people and public holidays, reads every report and the audit log,
-  and revokes certificates. Cannot purge data or manage integrations.
+  and revokes certificates. Decides on flagged exam attempts when a manager has not acted for 3 working days
+  or the person has no manager, changes any review decision, and edits the exam integrity policy. Cannot purge
+  data or manage integrations.
 - **Manager**: sees the Weekly Matrix for their team, assigns bundles to their team, looks at each person's
   attempts and learning records, changes a person's attempt limit, reads reports and downloads them, and sees
-  the team's certificates. Managers also take their own training in My Learning.
+  the team's certificates, and decides on their team's flagged exam attempts. Managers also take their own
+  training in My Learning.
 - **Employee**: takes their own assigned training in My Learning and downloads their own certificates.
 - **Auditor**: reads everything (Weekly Matrix, people, bundles, reports, the audit log, the certificate
-  register) and changes nothing.
+  register, decided exam reviews) and changes nothing.
 
 Everyone who is signed in can also read the public holiday calendar, change their own password and choose
 whether they get training emails.
@@ -73,8 +76,8 @@ and works only on the integration routes. See the [integration API guide](integr
 | `assignment:create` | Assign bundles to people | yes | yes | yes |  |  |
 | `assignment:read` | See a person’s attempts and learning record on a course | yes | yes | yes |  | yes |
 | `learning:self` | Take one’s own assigned courses in My Learning | yes | yes | yes | yes |  |
-| `attempt:review` | Review flagged test attempts (reserved for the exam integrity engine) | yes | yes | yes |  |  |
-| `attempt:grade` | Grade answers by hand (reserved for the exam integrity engine) | yes | yes | yes |  |  |
+| `attempt:review` | Reserved (the review queue uses review:decide) | yes | yes | yes |  |  |
+| `attempt:grade` | Reserved (grading written answers comes with Part 4b) | yes | yes | yes |  |  |
 | `report:read` | Open the Reports page and preview reports | yes | yes | yes |  | yes |
 | `report:export` | Download reports and the Weekly Matrix as CSV or Excel | yes | yes | yes |  | yes |
 | `certificate:read` | See and download one’s own certificates | yes | yes | yes | yes | yes |
@@ -86,6 +89,10 @@ and works only on the integration routes. See the [integration API guide](integr
 | `holiday:manage` | Add and remove public holidays | yes | yes |  |  |  |
 | `content:manage` | Use Content Studio: files, courses, drafts, the question bank | yes | yes |  |  |  |
 | `attempt:limit` | Change one person’s attempt limit on a course | yes | yes | yes |  |  |
+| `review:read` | See the review queue of flagged exam attempts (read only for Auditors) | yes | yes | yes |  | yes |
+| `review:decide` | Decide on flagged exam attempts: managers for their own team; L&D after 3 working days or for people without a manager | yes | yes | yes |  |  |
+| `review:override` | Change a decision on a flagged exam attempt (L&D), with a note | yes | yes |  |  |  |
+| `integrity:configure` | Change the company’s exam integrity rules (Settings → Exam integrity) | yes | yes |  |  |  |
 
 Roles that see the whole company when granted company-wide: Super Admin, L&D Admin, Auditor.
 
@@ -228,11 +235,19 @@ Every route of the API, grouped by what it needs. Paths start with `/api/v1` exc
 - `POST /api/v1/admin/webhooks/{id}/rotate-secret`
 - `POST /api/v1/admin/webhooks/{id}/test`
 
+**`integrity:configure`**
+
+- `GET /api/v1/settings/integrity-policy`
+- `PUT /api/v1/settings/integrity-policy`
+- `POST /api/v1/settings/integrity-policy/reset`
+
 **`learning:self`**
 
 - `GET /api/v1/me/assignments`
 - `GET /api/v1/my/attempts/{id}`
 - `PUT /api/v1/my/attempts/{id}/answers/{questionKey}`
+- `POST /api/v1/my/attempts/{id}/events`
+- `POST /api/v1/my/attempts/{id}/heartbeat`
 - `POST /api/v1/my/attempts/{id}/submit`
 - `GET /api/v1/my/enrollments/{id}`
 - `POST /api/v1/my/enrollments/{id}/attempts`
@@ -263,6 +278,16 @@ Every route of the API, grouped by what it needs. Paths start with `/api/v1` exc
 - `GET /api/v1/retention/jobs/{id}/receipt`
 - `POST /api/v1/retention/preview`
 - `POST /api/v1/retention/purge`
+
+**`review:decide`**
+
+- `POST /api/v1/reviews/{attemptId}/decision`
+
+**`review:read`**
+
+- `GET /api/v1/reviews`
+- `GET /api/v1/reviews/summary`
+- `GET /api/v1/reviews/{attemptId}`
 
 **`user:manage`**
 

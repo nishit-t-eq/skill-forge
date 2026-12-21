@@ -39,10 +39,10 @@ import { AUDIT_LOG_COLUMNS, auditLogQuery } from '../audit/audit-log.service';
 import { WorkPatternService } from '../calendar/work-pattern.service';
 import { CertificateService } from '../certificates/certificate.service';
 import { ScopeService } from '../iam/scope.service';
+import { LEARNER_ATTEMPT_STATUSES } from '../learning/attempt-count';
 import { MatrixService, todayUtc } from '../matrix/matrix.service';
 
-/** Attempts that count against the limit, as in the attempts service. */
-const COUNTED_ATTEMPTS = ['IN_PROGRESS', 'PASSED', 'FAILED'] as const;
+// Attempts counted below follow the one "attempts used" rule (learning/attempt-count.ts).
 const NO_TEST_TYPES: readonly string[] = ['FLASHCARDS', 'GUIDED_LEARNING'];
 
 export const REPORT_EXPORT_AUDIT_ACTION = 'report.export';
@@ -219,7 +219,8 @@ export class ReportsService {
           eb
             .selectFrom('attempts as t')
             .select((s) => ['t.enrollment_id', s.fn.countAll<number>().as('used'), s.fn.max('t.score').as('best')])
-            .where('t.status', 'in', [...COUNTED_ATTEMPTS])
+            .where('t.status', 'in', [...LEARNER_ATTEMPT_STATUSES])
+            .where('t.attempt_given_back', '=', 0)
             .groupBy('t.enrollment_id')
             .as('att'),
         (j) => j.onRef('att.enrollment_id', '=', 'e.id'),
@@ -423,7 +424,8 @@ export class ReportsService {
             .selectFrom('attempts')
             .select(['enrollment_id', 'attempt_number', 'status', 'score'])
             .where('enrollment_id', 'in', base.select('e.id'))
-            .where('status', 'in', [...COUNTED_ATTEMPTS])
+            .where('status', 'in', [...LEARNER_ATTEMPT_STATUSES])
+            .where('attempt_given_back', '=', 0)
             .execute();
     const byEnrollment = new Map<string, { number: number; status: string; score: number | null }[]>();
     for (const a of attempts) {

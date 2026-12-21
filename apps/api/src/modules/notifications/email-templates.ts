@@ -7,6 +7,21 @@ export interface TemplateData {
   OVERDUE: { learnerName: string; bundleTitle: string; dueDate: string; coursesLeft: string[] };
   OVERDUE_MANAGER: { managerName: string; learnerName: string; bundleTitle: string; dueDate: string; coursesLeft: string[] };
   CERTIFICATE_ISSUED: { learnerName: string; courseTitle: string; verificationUrl: string; expiresAt: string | null };
+  /** To the person's manager when a proctored attempt goes to the review queue (ADR-024). */
+  REVIEW_NEEDED: { managerName: string; learnerName: string; courseTitle: string; attemptNumber: number; status: 'NEEDS_REVIEW' | 'VOIDED'; attemptId: string };
+  /** To the person's manager when L&D changes a review decision. */
+  REVIEW_OVERRIDDEN: {
+    managerName: string;
+    learnerName: string;
+    courseTitle: string;
+    attemptNumber: number;
+    previousDecision: string;
+    newDecision: string;
+    decidedByName: string;
+    note: string;
+    certificateRevoked: boolean;
+    attemptId: string;
+  };
   TEST: { name: string };
 }
 
@@ -76,6 +91,9 @@ function build(subject: string, blocks: Block[], footer: string): RenderedEmail 
     html: `<!DOCTYPE html><html><body style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;color:#111827;max-width:600px">${html.join('')}</body></html>`,
   };
 }
+
+const REVIEW_FOOTER =
+  'You get this email because you review exam attempts for this person in SkillForge. To stop these emails, open SkillForge, choose Notifications at the top of the page and turn off "Email me about my training".';
 
 const many = (n: number, one: string, other: string) => (n === 1 ? one : other);
 
@@ -157,6 +175,39 @@ export function renderEmail<T extends EmailTemplate>(template: T, data: Template
       blocks.push({ kind: 'p', text: 'You can download it from My Learning.' });
       blocks.push(myLearning);
       return build(`Your certificate: ${d.courseTitle}`, blocks, LEARNER_FOOTER);
+    }
+    case 'REVIEW_NEEDED': {
+      const d = data as TemplateData['REVIEW_NEEDED'];
+      const voided = d.status === 'VOIDED';
+      return build(
+        `Attempt needs your review: ${d.learnerName}, ${d.courseTitle}`,
+        [
+          { kind: 'p', text: `Hello ${d.managerName},` },
+          {
+            kind: 'p',
+            text: voided
+              ? `${d.learnerName}'s attempt ${d.attemptNumber} at ${d.courseTitle} was voided by the exam integrity checks. It counts as used unless you give it back.`
+              : `${d.learnerName}'s attempt ${d.attemptNumber} at ${d.courseTitle} was flagged by the exam integrity checks. The result is on hold until you decide.`,
+          },
+          { kind: 'p', text: 'Please open the attempt, look at what was recorded and choose a decision. If nobody decides within 3 working days, L&D will see it too.' },
+          { kind: 'link', label: 'Open the review', url: `${base}/reviews/${encodeURIComponent(d.attemptId)}` },
+        ],
+        REVIEW_FOOTER,
+      );
+    }
+    case 'REVIEW_OVERRIDDEN': {
+      const d = data as TemplateData['REVIEW_OVERRIDDEN'];
+      const blocks: Block[] = [
+        { kind: 'p', text: `Hello ${d.managerName},` },
+        {
+          kind: 'p',
+          text: `${d.decidedByName} (L&D) changed the decision on ${d.learnerName}'s attempt ${d.attemptNumber} at ${d.courseTitle}: from "${d.previousDecision}" to "${d.newDecision}".`,
+        },
+        { kind: 'p', text: `Their note: ${d.note}` },
+      ];
+      if (d.certificateRevoked) blocks.push({ kind: 'p', text: 'The certificate for this course was revoked.' });
+      blocks.push({ kind: 'link', label: 'Open the review', url: `${base}/reviews/${encodeURIComponent(d.attemptId)}` });
+      return build(`Review decision changed: ${d.learnerName}, ${d.courseTitle}`, blocks, REVIEW_FOOTER);
     }
     case 'TEST': {
       const d = data as TemplateData['TEST'];

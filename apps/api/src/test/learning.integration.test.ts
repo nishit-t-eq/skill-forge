@@ -67,6 +67,7 @@ describe('My Learning: course view and viewing progress', () => {
       passingScore: 70,
       timeLimitMinutes: null,
       hintsAllowed: false,
+      proctored: false,
       attemptsUsed: 0,
       allowedAttempts: 3,
       lockedReason: 'Finish the main content first: Guide.pdf (0% of 90%).',

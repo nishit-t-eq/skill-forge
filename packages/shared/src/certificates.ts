@@ -95,7 +95,7 @@ export interface CertificatePayload {
     passing_score: number | null;
     hours_earned: number;
   };
-  /** integrity_verdict stays null until the exam integrity engine exists (Part 4). */
+  /** The exam integrity verdict of the passing attempt (CLEAN, or REVIEW when a reviewer approved it); null when not proctored. */
   evidence: { enrollment_id: string; attempt_id: string | null; integrity_verdict: string | null };
   issuer: { tenant_id: string; name: string; verification_base_url: string };
 }

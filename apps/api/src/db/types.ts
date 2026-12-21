@@ -269,7 +269,12 @@ export interface AttemptsTable {
   score: ColumnType<number | null, number | null | undefined, number | null>;
   passed: ColumnType<number | null, boolean | number | null | undefined, boolean | number | null>;
   integrity_score: ColumnType<number | null, number | null | undefined, number | null>;
-  integrity_verdict: ColumnType<string | null, string | null | undefined, string | null>;
+  integrity_verdict: ColumnType<'CLEAN' | 'REVIEW' | 'INVALID' | null, 'CLEAN' | 'REVIEW' | 'INVALID' | null | undefined, 'CLEAN' | 'REVIEW' | 'INVALID' | null>;
+  /** The policy version the attempt started with (proctored attempts, ADR-024). */
+  integrity_policy_id: ColumnType<string | null, string | null | undefined, string | null>;
+  client_device: ColumnType<string | null, string | null | undefined, string | null>;
+  client_ip: ColumnType<string | null, string | null | undefined, string | null>;
+  client_user_agent: ColumnType<string | null, string | null | undefined, string | null>;
   randomization_seed: string;
   question_order: NullableJson<string[]>;
   draw: NullableJson<{ questionKeys: string[]; optionOrder: Record<string, string[]> }>;
@@ -278,6 +283,25 @@ export interface AttemptsTable {
   grader_notes: ColumnType<string | null, string | null | undefined, string | null>;
   reviewed_at: NullableDt;
   reviewed_by: ColumnType<string | null, string | null | undefined, string | null>;
+  /** A reviewer gave this voided attempt back: it does not count against the limit (Q7.3). */
+  attempt_given_back: ColumnType<number, boolean | number | undefined, boolean | number>;
+}
+
+export type ReviewDecisionAction = 'APPROVE_PASS' | 'CONFIRM_FAIL' | 'VOID' | 'NOTE' | 'GRADE' | 'RETURN';
+
+export interface ReviewDecisionsTable {
+  id: string;
+  tenant_id: string;
+  attempt_id: string;
+  action: ReviewDecisionAction;
+  decided_by: string;
+  decided_as: 'MANAGER' | 'LND';
+  note: string;
+  give_back: ColumnType<number, boolean | number | undefined, never>;
+  status_before: string;
+  status_after: string;
+  previous_decision_id: string | null;
+  created_at: ColumnType<Date, Date | string | undefined, never>;
 }
 
 export interface AttemptEventsTable {
@@ -350,10 +374,16 @@ export interface GuidedCheckpointTriesTable {
 export interface IntegrityPoliciesTable {
   id: string;
   tenant_id: string;
+  /** Versions per company (ADR-024); saving creates a new row. */
+  version: ColumnType<number, number | undefined, never>;
   name: string;
   rules: Json<Record<string, unknown>>;
+  /** The rules equal the spec 6.3 defaults. */
   is_default: ColumnType<number, boolean | number | undefined, boolean | number>;
-  created_at: CreatedAt;
+  /** 1 on the company's current version, NULL on older ones. */
+  is_current: ColumnType<number | null, 1 | null | undefined, 1 | null>;
+  created_by: ColumnType<string | null, string | null | undefined, never>;
+  created_at: ColumnType<Date, Date | string | undefined, never>;
 }
 
 export interface DomainEventsTable {
@@ -566,6 +596,7 @@ export interface Database {
   question_bank_items: QuestionBankItemsTable;
   attempts: AttemptsTable;
   attempt_events: AttemptEventsTable;
+  review_decisions: ReviewDecisionsTable;
   asset_progress: AssetProgressTable;
   flashcard_progress: FlashcardProgressTable;
   flashcard_sessions: FlashcardSessionsTable;

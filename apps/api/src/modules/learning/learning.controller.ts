@@ -1,6 +1,10 @@
-import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Put } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Param, ParseUUIDPipe, Post, Put } from '@nestjs/common';
 import {
   checkpointTrySchema,
+  examHeartbeatSchema,
+  integrityEventBatchSchema,
+  startAttemptSchema,
+  type ExamHeartbeatResult,
   itemKeySchema,
   flashcardAnswerSchema,
   progressReportSchema,
@@ -23,6 +27,7 @@ import { AttemptService } from './attempt.service';
 import { FlashcardService } from './flashcard.service';
 import { GuidedService } from './guided.service';
 import { LearningService } from './learning.service';
+import { ProctoringService, SESSION_HEADER } from './proctoring.service';
 
 const uuid = new ParseUUIDPipe();
 
@@ -43,6 +48,7 @@ export class LearningController {
     private readonly attempts: AttemptService,
     private readonly flashcards: FlashcardService,
     private readonly guided: GuidedService,
+    private readonly proctoring: ProctoringService,
   ) {}
 
   @Get('enrollments/:id')
@@ -57,10 +63,19 @@ export class LearningController {
     return this.learning.report(actor, meta, id, parse(progressReportSchema, body));
   }
 
-  /** Starts a test attempt, or returns the open one. */
+  /**
+   * Starts a test attempt, or returns the open one. A proctored exam needs `sessionId` (the tab's exam
+   * session) and a desktop or laptop (ADR-024).
+   */
   @Post('enrollments/:id/attempts')
-  start(@CurrentActor() actor: Actor, @ReqMeta() meta: RequestMeta, @Param('id', uuid) id: string): Promise<LearnerAttempt> {
-    return this.attempts.start(actor, meta, id);
+  start(
+    @CurrentActor() actor: Actor,
+    @ReqMeta() meta: RequestMeta,
+    @Param('id', uuid) id: string,
+    @Body() body: unknown,
+    @Headers('sec-ch-ua-mobile') chUaMobile?: string,
+  ): Promise<LearnerAttempt> {
+    return this.attempts.start(actor, meta, id, parse(startAttemptSchema, body ?? {}), { chUaMobile: chUaMobile ?? null });
   }
 
   @Get('attempts/:id')
@@ -75,14 +90,34 @@ export class LearningController {
     @Param('id', uuid) id: string,
     @Param('questionKey', uuid) questionKey: string,
     @Body() body: unknown,
+    @ReqMeta() meta: RequestMeta,
+    @Headers(SESSION_HEADER) session?: string,
   ): Promise<{ savedAt: string }> {
-    return this.attempts.saveAnswer(actor, id, questionKey, parse(saveAnswerSchema, body));
+    return this.attempts.saveAnswer(actor, id, questionKey, parse(saveAnswerSchema, body), session, meta);
   }
 
   @Post('attempts/:id/submit')
   @HttpCode(200)
-  submit(@CurrentActor() actor: Actor, @ReqMeta() meta: RequestMeta, @Param('id', uuid) id: string): Promise<LearnerAttempt> {
-    return this.attempts.submit(actor, meta, id);
+  submit(@CurrentActor() actor: Actor, @ReqMeta() meta: RequestMeta, @Param('id', uuid) id: string, @Headers(SESSION_HEADER) session?: string): Promise<LearnerAttempt> {
+    return this.attempts.submit(actor, meta, id, session);
+  }
+
+  // ---- Proctored exams (ADR-024) ----
+
+  /** Keeps this tab's hold on a proctored exam; another live tab gets 409 DUPLICATE_SESSION. */
+  @NoAuditNeeded('Sent every 15 seconds during a proctored exam; the lock lives in Redis and violations go to the hash-chained attempt_events')
+  @Post('attempts/:id/heartbeat')
+  @HttpCode(200)
+  heartbeat(@CurrentActor() actor: Actor, @ReqMeta() meta: RequestMeta, @Param('id', uuid) id: string, @Body() body: unknown): Promise<ExamHeartbeatResult> {
+    return this.proctoring.heartbeat(actor, meta, id, parse(examHeartbeatSchema, body));
+  }
+
+  /** Recorded exam events, in batches. Always 204: nothing is said about attempts that are closed or not the caller's. */
+  @NoAuditNeeded('Exam events arrive in frequent batches and are stored in the hash-chained attempt_events history, which is the evidence')
+  @Post('attempts/:id/events')
+  @HttpCode(204)
+  async events(@CurrentActor() actor: Actor, @ReqMeta() meta: RequestMeta, @Param('id', uuid) id: string, @Body() body: unknown): Promise<void> {
+    await this.proctoring.ingest(actor, meta, id, parse(integrityEventBatchSchema, body));
   }
 
   // ---- Flashcards (spec Part 3 section 4.2) ----

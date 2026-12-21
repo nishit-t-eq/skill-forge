@@ -362,7 +362,8 @@ export class CourseService {
       passingScore: noTest ? null : input.passingScore,
       maxAttempts: noTest ? null : input.maxAttempts,
       timeLimitMinutes: noTest ? null : input.timeLimitMinutes,
-      isProctored: noTest ? false : input.isProctored,
+      // A Practice Test is never proctored (ADR-024).
+      isProctored: noTest || draftType.module_type === 'PRACTICE_TEST' ? false : input.isProctored,
     };
 
     const allIds = assetIdsOf(config);
@@ -535,12 +536,11 @@ export class CourseService {
         message: `${missing} file${missing === 1 ? ' was' : 's were'} deleted from the library. Remove ${missing === 1 ? 'it' : 'them'} from the course${draft.moduleType === 'FLASHCARDS' ? ' or its cards' : draft.moduleType === 'GUIDED_LEARNING' ? "'s steps" : ''}.`,
       });
     }
-    if (draft.isProctored) {
-      problems.push({
-        field: 'isProctored',
-        message:
-          'Proctored courses can be published once the Exam Runner is ready. Turn off Proctored to publish.',
-      });
+    // Proctored Quiz courses can be published (ADR-024). A Practice Test is never proctored.
+    if (draft.isProctored && draft.moduleType === 'PRACTICE_TEST') {
+      problems.push({ field: 'isProctored', message: 'A Practice Test is for practice and cannot be proctored. Turn off Proctored.' });
+    } else if (draft.isProctored && !test) {
+      problems.push({ field: 'isProctored', message: 'A proctored course needs a test. Add questions or turn off Proctored.' });
     }
     return problems;
   }

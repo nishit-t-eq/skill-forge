@@ -5,6 +5,26 @@ import { shortMailError } from './mail-transport';
 const BASE = 'https://skillforge.skillforge.test/';
 
 describe('email templates', () => {
+  it('asks the manager to review a flagged or voided attempt, with a link to the review (ADR-024)', () => {
+    const base = { managerName: 'Marcus', learnerName: 'Ana <i>', courseTitle: 'Secure Coding', attemptNumber: 2, attemptId: '01900000-0000-7000-8000-000000000001' };
+    const flagged = renderEmail('REVIEW_NEEDED', { ...base, status: 'NEEDS_REVIEW' }, BASE);
+    expect(flagged.subject).toBe('Attempt needs your review: Ana <i>, Secure Coding');
+    expect(flagged.text).toContain('The result is on hold until you decide.');
+    expect(flagged.text).toContain('Open the review: https://skillforge.skillforge.test/reviews/01900000-0000-7000-8000-000000000001');
+    expect(flagged.html).not.toContain('<i>');
+    expect(flagged.text).not.toMatch(/integrity score|\d+ points/i);
+    const voided = renderEmail('REVIEW_NEEDED', { ...base, status: 'VOIDED' }, BASE);
+    expect(voided.text).toContain('counts as used unless you give it back');
+    const changed = renderEmail(
+      'REVIEW_OVERRIDDEN',
+      { ...base, previousDecision: 'Approved pass', newDecision: 'Confirmed fail', decidedByName: 'Helena', note: 'Shared answers.', certificateRevoked: true },
+      BASE,
+    );
+    expect(changed.text).toContain('Helena (L&D) changed the decision');
+    expect(changed.text).toContain('from "Approved pass" to "Confirmed fail"');
+    expect(changed.text).toContain('The certificate for this course was revoked.');
+  });
+
   it('escapes every value in the HTML part and keeps the text part readable', () => {
     const e = renderEmail(
       'ASSIGNMENT_CREATED',

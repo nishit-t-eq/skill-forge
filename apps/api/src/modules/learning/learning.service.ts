@@ -28,6 +28,7 @@ import { toUowActor, UnitOfWork, type UowContext } from '../../common/unit-of-wo
 import { DB } from '../../db/database';
 import type { Database, EnrollmentStatus } from '../../db/types';
 import { CertificateIssuer } from '../certificates/certificate-issuer';
+import { LEARNER_ATTEMPT_STATUSES, usedOf } from './attempt-count';
 import { allowanceSeconds, applyReport, contentDone, enrollmentPercent, markdownSeconds, type UnitsSeen } from './progress';
 import { clock } from '../../common/clock';
 
@@ -49,6 +50,8 @@ export interface EnrollmentRow {
     estimatedHours: number;
     passingScore: number | null;
     timeLimitMinutes: number | null;
+    /** Proctored exam (ADR-024): integrity checks, review queue, desktop only. */
+    isProctored: boolean;
     items: ContentItem[];
     test: FrozenTest | null;
     /** Flashcards courses only. */
@@ -130,6 +133,7 @@ export class LearningService {
         'v.estimated_hours',
         'v.passing_score',
         'v.time_limit_minutes',
+        'v.is_proctored',
         'v.config',
       ])
       .where('e.id', '=', id);
@@ -167,6 +171,7 @@ export class LearningService {
         estimatedHours: Number(r.estimated_hours),
         passingScore: r.passing_score == null ? null : Number(r.passing_score),
         timeLimitMinutes: r.time_limit_minutes,
+        isProctored: !!r.is_proctored,
         items: Array.isArray(config.contentItems) ? config.contentItems : [],
         test: config.test && Array.isArray(config.test.questions) ? config.test : null,
         flashcards: config.flashcards && Array.isArray(config.flashcards.cards) ? config.flashcards : null,
@@ -517,9 +522,9 @@ export class LearningService {
   async attemptSummaries(enrollmentId: string, db: Kysely<Database>): Promise<LearnerAttemptSummary[]> {
     const rows = await db
       .selectFrom('attempts')
-      .select(['id', 'attempt_number', 'status', 'started_at', 'submitted_at', 'score', 'passed'])
+      .select(['id', 'attempt_number', 'status', 'started_at', 'submitted_at', 'score', 'passed', 'attempt_given_back'])
       .where('enrollment_id', '=', enrollmentId)
-      .where('status', 'in', ['IN_PROGRESS', 'PASSED', 'FAILED'])
+      .where('status', 'in', [...LEARNER_ATTEMPT_STATUSES])
       .orderBy('attempt_number')
       .execute();
     const auto = rows.length
@@ -534,41 +539,49 @@ export class LearningService {
           .where('event_type', '=', 'attempt.auto_submitted')
           .execute()
       : [];
-    return rows.map((r) => ({
-      id: r.id,
-      attemptNumber: r.attempt_number,
-      status: r.status as LearnerAttemptSummary['status'],
-      startedAt: new Date(r.started_at).toISOString(),
-      submittedAt: r.submitted_at ? new Date(r.submitted_at).toISOString() : null,
-      autoSubmitted: auto.some((a) => a.attempt_id === r.id),
-      score: r.score == null ? null : Number(r.score),
-      passed: r.passed == null ? null : !!r.passed,
-    }));
+    return rows.map((r) => {
+      // Status only while under review or voided (Q7.5): no score until a reviewer decides.
+      const held = r.status === 'NEEDS_REVIEW' || r.status === 'VOIDED';
+      return {
+        id: r.id,
+        attemptNumber: r.attempt_number,
+        status: r.status as LearnerAttemptSummary['status'],
+        startedAt: new Date(r.started_at).toISOString(),
+        submittedAt: r.submitted_at ? new Date(r.submitted_at).toISOString() : null,
+        autoSubmitted: auto.some((a) => a.attempt_id === r.id),
+        score: held || r.score == null ? null : Number(r.score),
+        passed: held || r.passed == null ? null : !!r.passed,
+        givenBack: !!r.attempt_given_back,
+      };
+    });
   }
 
   /** Test facts for the course screen, with why it is locked if it is (spec 5.4). */
   testInfo(e: EnrollmentRow, items: LearnerContentItem[], attempts: LearnerAttemptSummary[]): LearnerTestInfo {
     const test = e.version.test!;
     const open = attempts.find((a) => a.status === 'IN_PROGRESS');
+    const used = usedOf(attempts);
     return {
       questionCount: questionCount(test),
       passingScore: e.version.passingScore ?? 0,
       timeLimitMinutes: e.version.timeLimitMinutes,
       hintsAllowed: e.version.moduleType === 'PRACTICE_TEST' && test.hintsAllowed,
-      attemptsUsed: attempts.length,
+      proctored: e.version.isProctored,
+      attemptsUsed: used,
       allowedAttempts: e.allowedAttempts,
-      lockedReason: open ? null : this.lockedReason(e, items, attempts.length),
+      lockedReason: open ? null : this.lockedReason(e, items, used, attempts.some((a) => a.status === 'NEEDS_REVIEW')),
       openAttemptId: open?.id ?? null,
     };
   }
 
   /** Why a new attempt cannot start, in plain words; null when it can. */
-  lockedReason(e: EnrollmentRow, items: LearnerContentItem[], attemptsUsed: number): string | null {
+  lockedReason(e: EnrollmentRow, items: LearnerContentItem[], attemptsUsed: number, underReview = false): string | null {
     const left = items.filter((i) => i.role === 'PRIMARY' && i.percent < i.requiredPct);
     if (left.length > 0) {
       return `Finish the main content first: ${left.map((i) => `${i.name} (${i.percent}% of ${i.requiredPct}%)`).join(', ')}.`;
     }
     if (e.status === 'PASSED' && e.version.moduleType !== 'PRACTICE_TEST') return 'You have passed this course.';
+    if (underReview) return 'Your last attempt is under review. You can try again once your manager has decided.';
     if (e.allowedAttempts != null && attemptsUsed >= e.allowedAttempts) {
       return 'No attempts left. Your manager or an admin can allow more attempts.';
     }

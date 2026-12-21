@@ -23,7 +23,7 @@ const history: AttemptHistory = {
     {
       kind: 'ATTEMPT',
       at: '2026-12-14T10:00:00.000Z',
-      attempt: { id: 'a1', attemptNumber: 1, status: 'FAILED', startedAt: '2026-12-14T09:30:00.000Z', submittedAt: '2026-12-14T10:00:00.000Z', autoSubmitted: false, score: 40, passed: false },
+      attempt: { id: 'a1', attemptNumber: 1, status: 'FAILED', startedAt: '2026-12-14T09:30:00.000Z', submittedAt: '2026-12-14T10:00:00.000Z', autoSubmitted: false, score: 40, passed: false, givenBack: false },
     },
     {
       kind: 'LIMIT_CHANGE',
@@ -33,7 +33,7 @@ const history: AttemptHistory = {
     {
       kind: 'ATTEMPT',
       at: '2026-12-15T10:00:00.000Z',
-      attempt: { id: 'a2', attemptNumber: 2, status: 'FAILED', startedAt: '2026-12-15T09:30:00.000Z', submittedAt: '2026-12-15T10:00:00.000Z', autoSubmitted: true, score: 55, passed: false },
+      attempt: { id: 'a2', attemptNumber: 2, status: 'FAILED', startedAt: '2026-12-15T09:30:00.000Z', submittedAt: '2026-12-15T10:00:00.000Z', autoSubmitted: true, score: 55, passed: false, givenBack: false },
     },
   ],
 };

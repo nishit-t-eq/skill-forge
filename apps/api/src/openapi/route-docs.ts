@@ -81,6 +81,14 @@ export const TAGS: Record<string, { name: string; description: string }> = {
     description:
       'API keys, webhooks, allocation sync and training status for other company systems.',
   },
+  integrity: {
+    name: 'Exam integrity settings',
+    description: 'The company’s versioned exam integrity rules (Settings → Exam integrity).',
+  },
+  review: {
+    name: 'Review queue',
+    description: 'Flagged and voided proctored exam attempts: the queue, the evidence and decisions.',
+  },
   audit: { name: 'Audit log', description: 'The audit log.' },
   openapi: { name: 'API description', description: 'This document.' },
 };
@@ -287,13 +295,32 @@ export const ROUTE_DOCS: Record<string, RouteDoc> = {
   'POST /api/v1/my/enrollments/{id}/progress': { summary: 'Report viewing progress on a file' },
   'POST /api/v1/my/enrollments/{id}/attempts': {
     summary: 'Start a test attempt, or get the open one',
+    body: 'startAttemptSchema',
+    description:
+      'Optional body `{ sessionId, mobile }`. A proctored exam needs `sessionId` (a UUID the exam tab keeps for its life) and a desktop or laptop: a phone or tablet (the `mobile` flag, the `Sec-CH-UA-Mobile` hint or the user agent) gets 422 `DESKTOP_REQUIRED`. Another tab holding the exam gets 409 `DUPLICATE_SESSION` (recorded on the attempt); without Redis the start answers 503 `EXAM_LOCK_UNAVAILABLE`.',
   },
   'GET /api/v1/my/attempts/{id}': { summary: 'One of my test attempts' },
   'PUT /api/v1/my/attempts/{id}/answers/{questionKey}': {
     summary: 'Save an answer',
+    description: 'For a proctored attempt, send the tab’s session id in the `X-Exam-Session` header.',
     response: { contentType: 'application/json', description: '`{ savedAt }`' },
   },
-  'POST /api/v1/my/attempts/{id}/submit': { summary: 'Submit a test attempt for marking' },
+  'POST /api/v1/my/attempts/{id}/submit': {
+    summary: 'Submit a test attempt for marking',
+    description:
+      'For a proctored attempt, send the tab’s session id in the `X-Exam-Session` header. A proctored attempt ends PASSED or FAILED when clean, NEEDS_REVIEW (shown as Under review) or VOIDED; the learner sees the status only.',
+  },
+  'POST /api/v1/my/attempts/{id}/heartbeat': {
+    summary: 'Keep this tab’s hold on a proctored exam',
+    description:
+      'Every 15 seconds. The hold lasts 45 seconds. Another tab holding the exam gets 409 `DUPLICATE_SESSION` and the attempt records it; 409 `ATTEMPT_CLOSED` once the attempt has ended; 503 `EXAM_LOCK_UNAVAILABLE` when Redis is down (keep going and try again).',
+  },
+  'POST /api/v1/my/attempts/{id}/events': {
+    summary: 'Send recorded exam events',
+    description:
+      'Up to 50 events per batch, 30 batches a minute per attempt. Always 204: events for an attempt that is closed, not proctored or not yours are ignored.',
+    response: { status: 204, description: 'Received.' },
+  },
   'POST /api/v1/my/enrollments/{id}/flashcards/session': { summary: 'Start a flashcard session' },
   'POST /api/v1/my/enrollments/{id}/flashcards/answers': { summary: 'Answer a flashcard' },
   'GET /api/v1/my/enrollments/{id}/steps/{key}': { summary: 'One guided learning step' },
@@ -405,6 +432,32 @@ export const ROUTE_DOCS: Record<string, RouteDoc> = {
   },
   'GET /api/v1/admin/webhooks/{id}/deliveries': {
     summary: 'The last 50 deliveries to an endpoint',
+  },
+
+  // ---- Exam integrity and the review queue ----
+  'GET /api/v1/settings/integrity-policy': { summary: 'The exam integrity rules, with every version' },
+  'PUT /api/v1/settings/integrity-policy': {
+    summary: 'Save the exam integrity rules as a new version',
+    description: '409 `POLICY_UNCHANGED` when nothing changed. Attempts keep the version they started with.',
+  },
+  'POST /api/v1/settings/integrity-policy/reset': {
+    summary: 'Reset the exam integrity rules to the defaults',
+    description: 'A new version with the spec 6.3 rules. 409 `POLICY_UNCHANGED` when they already are.',
+  },
+  'GET /api/v1/reviews': {
+    summary: 'The review queue',
+    description:
+      '`filter`: `waiting` (default: what the signed-in person should decide), `overdue` (waiting 3+ working days), `decided` or `all`. Auditors see decided items only.',
+  },
+  'GET /api/v1/reviews/summary': { summary: 'How many items wait for me (menu badge)' },
+  'GET /api/v1/reviews/{attemptId}': {
+    summary: 'One flagged attempt with its evidence',
+    description: 'Events, a summary per rule, the hash chain check, the answers and every decision.',
+  },
+  'POST /api/v1/reviews/{attemptId}/decision': {
+    summary: 'Decide on a flagged attempt, or add a note',
+    description:
+      'Actions: `APPROVE_PASS` (only when the score reached the pass mark), `CONFIRM_FAIL`, `VOID` (with `giveBack` to not count it), `NOTE`. A note of at least 10 characters is required. 409 `WAITING_FOR_MANAGER`, `ALREADY_DECIDED` or `DECISION_UNCHANGED`; 422 `BELOW_PASS_MARK`.',
   },
 
   // ---- Audit and this document ----

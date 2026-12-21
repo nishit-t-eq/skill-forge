@@ -74,7 +74,7 @@ describe('courses, drafts and published versions', () => {
     expect(res.body.error.code).toBe('UNKNOWN_FILE');
   });
 
-  it('blocks proctored courses until the Exam Runner ships, then publishes version 1', async () => {
+  it('blocks a proctored course without a test, then publishes version 1', async () => {
     fileId = (await http().post('/api/v1/assets').set(as('lnd')).attach('file', pdf(4), 'Docker intro.pdf').expect(201)).body.asset.id;
     const items = [{ assetId: fileId, role: 'PRIMARY', requiredPct: 100 }];
     await http().put(`/api/v1/courses/${course.id}/draft`).set(as('lnd')).send(settings({ config: { contentItems: items }, isProctored: true })).expect(200);

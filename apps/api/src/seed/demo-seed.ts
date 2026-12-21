@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
-import { AUTHORABLE_MODULE_TYPES, DEFAULT_ROLE_PERMISSIONS, ROLE_CODES, ROLE_NAMES, type ContentItem, type CourseConfig, type RoleCode } from '@skillforge/shared';
+import { AUTHORABLE_MODULE_TYPES, DEFAULT_INTEGRITY_RULES, DEFAULT_ROLE_PERMISSIONS, ROLE_CODES, ROLE_NAMES, type ContentItem, type CourseConfig, type RoleCode } from '@skillforge/shared';
 import { DEV_CERT_SIGNING_SECRET } from '../config/config';
 import type { UowContext } from '../common/unit-of-work';
 import type { DB } from '../db/database';
@@ -11,6 +11,7 @@ import { snapshotHash, type CourseSnapshot } from '../modules/content/course-sna
 import { assetIdsOf } from '../modules/content/course.service';
 import type { FileStorage } from '../modules/content/storage/file-storage';
 import { loadBank, publishSnapshot } from '../modules/content/test-freeze';
+import { POLICY_NAME } from '../modules/integrity/integrity-policy';
 import { blockTypeFor, planCourseDays } from '../modules/delivery/assignment.service';
 import {
   CRM_QUESTIONS,
@@ -120,22 +121,6 @@ const BUNDLES: { key: string; title: string; description: string; stack: string 
   { key: 'AI-TOOL-USAGE', title: 'AI-TOOL-USAGE · AI Tools at Work', description: 'Safe and effective use of AI assistants.', stack: null, courses: ['aiTools'] },
 ];
 
-/** Default integrity policy from spec Section 6.3. */
-export const DEFAULT_INTEGRITY_RULES = {
-  starting_score: 100,
-  rules: {
-    FOCUS_LOST: { first_free: 2, weight: 10, high_weight_after: 3, high_weight: 25, max_events_cap: 100 },
-    FULLSCREEN_EXIT: { weight: 20, cap: 60 },
-    PASTE_DETECTED: { weight: 25, min_chars_trigger: 20, cap: 75 },
-    DEVTOOLS_SUSPECTED: { weight: 40, severity: 'HIGH' },
-    DUPLICATE_SESSION: { weight: 60, fatal: true },
-    IMPOSSIBLE_LATENCY: { weight: 30, ratio_threshold: 0.15 },
-    IP_UA_CHANGE: { weight: 35 },
-    TAB_AWAY_TOTAL_SECONDS: { weight_per_30s: 10, cap: 50 },
-  },
-  verdicts: { CLEAN_MIN_SCORE: 80, REVIEW_MIN_SCORE: 40, INVALID_BELOW: 40 },
-  fatal_events: ['DUPLICATE_SESSION'],
-};
 
 export interface SeedOptions {
   /**
@@ -229,7 +214,7 @@ export async function seedDemo(db: DB, opts: SeedOptions = {}): Promise<{ tenant
     const policyId = newId();
     await tx
       .insertInto('integrity_policies')
-      .values({ id: policyId, tenant_id: tenantId, name: 'Default standard-browser policy', rules: JSON.stringify(DEFAULT_INTEGRITY_RULES), is_default: true })
+      .values({ id: policyId, tenant_id: tenantId, version: 1, name: POLICY_NAME, rules: JSON.stringify(DEFAULT_INTEGRITY_RULES), is_default: true, is_current: 1 })
       .execute();
 
     const adminId = userIds.admin!;

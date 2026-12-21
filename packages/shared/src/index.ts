@@ -15,3 +15,4 @@ export * from './people-import';
 export * from './email';
 export * from './retention';
 export * from './integrations';
+export * from './integrity';
