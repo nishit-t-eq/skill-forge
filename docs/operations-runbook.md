@@ -908,6 +908,66 @@ attempts before purging that period.
 `GET /api/v1/reviews/summary`, `GET /api/v1/reviews/{attemptId}`, `POST /api/v1/reviews/{attemptId}/decision`;
 `GET` and `PUT /api/v1/settings/integrity-policy`, `POST /api/v1/settings/integrity-policy/reset`.
 
+## 23. SCORM packages
+Added by migration `0018_scorm_player.sql` (ADR-026). Course authors upload SCORM 2004 or SCORM 1.2 packages
+(ZIP files) to SCORM courses; learners play them in a sandboxed frame on the same site.
+
+**Settings** (optional; settings file without Docker, `deploy/.env.prod` with Docker; restart the API after a change)
+
+| Setting | Default | What it does |
+|---|---|---|
+| `SCORM_MAX_FILES` | `5000` | Files one package may contain; more is refused as a possible zip bomb |
+| `SCORM_MAX_UNPACKED_MB` | `1024` | Total size of a package's files once unpacked |
+
+Fixed limits: 250 MB per ZIP (the upload limit), `imsmanifest.xml` up to 2 MB, paths up to 240 characters, one
+lesson (SCO) per package. HTML pages over 5 MB are sent without the SCORM API added.
+
+**Where things are**
+- `scorm_packages`: one row per uploaded package (manifest, version, launch page, file count, unpacked bytes,
+  SHA-256 of the ZIP). Packages never change; uploading again makes a new package and the draft points to it.
+- Files: the ZIP is kept as a library file (`content_assets.asset_role = 'SCORM_ZIP'`, hidden from the asset
+  library) and the unpacked files are under `FILE_STORAGE_DIR/tenants/<company>/scorm/<package id>/files/`.
+  Both count toward the storage quota (section 13): the asset's `size_bytes` is the ZIP plus the unpacked size.
+- A replaced package that no published version uses is deleted at once and purged with its folder by the normal
+  purge job (section 13). Packages of published versions are kept.
+- `scorm_runtime_state`: one row per SCORM attempt with the values the package reported (`cmi`), the result
+  columns and total time. Each save also adds an `attempt_events` row (`scorm.commit`, `scorm.terminated`;
+  `scorm.started` at launch).
+
+**How playing works** (ADR-026): launch returns a link `/api/v1/scorm/play/<signed token>/<page>` valid for
+4 hours. The link is the only key (no cookie). The API re-checks every 30 seconds that the person is still active
+and still has the course. Package files are sent with `Content-Security-Policy: sandbox allow-scripts allow-forms`,
+so package scripts run with no origin and cannot read the app, its cookies or its storage. The player page saves
+what the package reports through the normal API with the learner's sign-in.
+
+**nginx**: the path `/api/v1/scorm/play/` needs its own `location` without the site-wide Content-Security-Policy
+(its `frame-ancestors 'none'` would block the frame), and package uploads go to
+`/api/v1/courses/<id>/scorm-package`. Both are in `deploy/nginx/default.conf.template`; see the
+[admin guide](admin-deployment-guide.md#scorm-packages-nginx-update) for applying it to a server without Docker.
+
+**Audit actions**
+- `scorm.package_upload` (course): `name`, `packageId`, `assetId`, `sha256`, `zipBytes`, `unpackedBytes`,
+  `fileCount`, `version`, `schemaVersion`, `launchHref`.
+- `scorm.package_rejected` (course): `name`, `reason` and the `problems` shown to the author. Reasons:
+  `not_zip`, `damaged_zip`, `no_manifest`, `manifest_nested`, `manifest_too_large`, `manifest_doctype`,
+  `manifest_invalid_xml`, `manifest_invalid`, `no_organization`, `no_sco`, `multiple_scos`, `no_href`,
+  `external_href`, `launch_missing`, `unsafe_path`, `duplicate_path`, `symlink`, `encrypted`, `too_many_files`,
+  `too_large_unpacked`, plus the storage reasons of section 13.
+- `scorm.attempt_start` (attempt), `scorm.attempt_finish` (attempt, with the result), and the usual
+  `enrollment.completed` when a package passes the course. Resuming and preview are not audited.
+
+**Failure modes**
+| What people see | Cause | What to do |
+|---|---|---|
+| The frame shows "Not found" | The link is older than 4 hours, the person was deactivated or unassigned, or a file the package asks for is not in it | Close and open the course again. If one file is always missing, the package is broken: the author re-exports it |
+| The frame is blank and the browser console says "Refused to frame" | nginx sends the site-wide CSP on `/api/v1/scorm/play/` | Apply the current nginx template (admin guide) |
+| Some package files fail with 503 | The `limit_req` burst on the play location is too low for a large package | Raise `burst` in that location and reload nginx |
+| The package says it cannot find the LMS, or saves nothing | The package looks for the API in a way that needs a same-origin parent, or loads its files with `fetch` | Ask the author to re-export (see the content authoring guide, section 10); no server fix |
+| Upload refused with a list of reasons | The package fails the checks | The reasons are for the author; `scorm.package_rejected` has them too |
+| Progress not saved after a network drop | The player tries again with the next change; the last save is also sent when the page closes | Usually nothing to do; the package's own resume data is kept from the last successful save |
+
+To see a person's SCORM data: `SELECT s.* FROM scorm_runtime_state s JOIN attempts a ON a.id = s.attempt_id WHERE s.enrollment_id = '<enrollment id>';`
+
 ## 24. Google Directory sync (optional)
 Reads people from the company Google Workspace directory (ADR-027, spec 9.2). **Built, off by default**: with the
 settings below missing, the panel says "Off", the worker logs `Google Directory sync off` once at start, and nothing

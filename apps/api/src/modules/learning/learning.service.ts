@@ -20,6 +20,7 @@ import {
   type ProgressReport,
   type ProgressResult,
   type CertificateConfig,
+  type ScormPackageRef,
 } from '@skillforge/shared';
 import type { Kysely } from 'kysely';
 import type { Actor, RequestMeta } from '../../common/actor';
@@ -29,6 +30,7 @@ import { DB } from '../../db/database';
 import type { Database, EnrollmentStatus } from '../../db/types';
 import { CertificateIssuer } from '../certificates/certificate-issuer';
 import { LEARNER_ATTEMPT_STATUSES, usedOf } from './attempt-count';
+import { scormInfo } from '../scorm/scorm-info';
 import { allowanceSeconds, applyReport, contentDone, enrollmentPercent, markdownSeconds, type UnitsSeen } from './progress';
 import { clock } from '../../common/clock';
 
@@ -60,6 +62,8 @@ export interface EnrollmentRow {
     steps: FrozenGuidedStep[] | null;
     /** Whether passing issues a certificate, as frozen at publish (ADR-018). */
     certificate: CertificateConfig | null;
+    /** SCORM courses only: the package frozen at publish (ADR-026). */
+    scorm: ScormPackageRef | null;
   };
 }
 
@@ -153,6 +157,7 @@ export class LearningService {
       flashcards?: FlashcardDeck | null;
       guided?: { steps?: FrozenGuidedStep[] } | null;
       certificate?: CertificateConfig | null;
+      scorm?: ScormPackageRef | null;
     };
     return {
       id: r.id,
@@ -177,6 +182,7 @@ export class LearningService {
         flashcards: config.flashcards && Array.isArray(config.flashcards.cards) ? config.flashcards : null,
         steps: config.guided && Array.isArray(config.guided.steps) ? config.guided.steps : null,
         certificate: config.certificate?.enabled ? config.certificate : null,
+        scorm: config.scorm && typeof config.scorm.packageId === 'string' ? config.scorm : null,
       },
     };
   }
@@ -196,6 +202,7 @@ export class LearningService {
       attempts,
       flashcards: e.version.flashcards ? this.flashcardSummary(e, items, await this.cardStates(e.id, this.db)) : null,
       steps: e.version.steps ? this.stepList(e, await this.stepRows(e.id, this.db)) : null,
+      scorm: await scormInfo(this.db, e, attempts),
     };
   }
 

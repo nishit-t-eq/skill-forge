@@ -29,6 +29,9 @@ x-api-env: &api-env
   STORAGE_QUOTA_GB: ${STORAGE_QUOTA_GB:-}
   STORAGE_PURGE_AFTER_DAYS: ${STORAGE_PURGE_AFTER_DAYS:-}
   UPLOAD_MAX_CONCURRENT_PER_USER: ${UPLOAD_MAX_CONCURRENT_PER_USER:-}
+  # SCORM package limits (runbook section 23); empty means the built-in default.
+  SCORM_MAX_FILES: ${SCORM_MAX_FILES:-}
+  SCORM_MAX_UNPACKED_MB: ${SCORM_MAX_UNPACKED_MB:-}
   # Email notifications (runbook section 17). Empty SMTP_HOST = email off.
   SMTP_HOST: ${SMTP_HOST:-}
   SMTP_PORT: ${SMTP_PORT:-}

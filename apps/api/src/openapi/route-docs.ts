@@ -93,6 +93,11 @@ export const TAGS: Record<string, { name: string; description: string }> = {
     name: 'Google Directory sync',
     description: 'Optional, off by default: previewing and applying people from the Google directory.',
   },
+  scorm: {
+    name: 'SCORM',
+    description:
+      'SCORM package upload and preview, the learner player, and the package files the player frame loads (ADR-026).',
+  },
   audit: { name: 'Audit log', description: 'The audit log.' },
   openapi: { name: 'API description', description: 'This document.' },
 };
@@ -308,6 +313,33 @@ export const ROUTE_DOCS: Record<string, RouteDoc> = {
 
   // ---- Learning ----
   'GET /api/v1/my/enrollments/{id}': { summary: 'One of my courses' },
+  'POST /api/v1/courses/{id}/scorm-package': {
+    summary: 'Upload a SCORM package (.zip) to a SCORM course',
+    description:
+      'Checks the ZIP and its imsmanifest.xml, unpacks it, and puts it on the draft. A package that cannot be used answers 422 `SCORM_INVALID` with `details.problems`, a list of plain-English reasons. Counts toward the storage quota (operations runbook, section 23).',
+    multipart: { fields: {} },
+  },
+  'POST /api/v1/courses/{id}/scorm-preview': {
+    summary: 'Preview the draft SCORM package',
+    description: 'Opens the package in browse mode. Nothing the package reports is saved.',
+  },
+  'POST /api/v1/my/enrollments/{id}/scorm/launch': {
+    summary: 'Start, resume or review a SCORM course',
+    description: 'Returns a signed link to the package, valid for 4 hours, for the sandboxed player frame.',
+  },
+  'POST /api/v1/my/scorm-attempts/{id}/commit': {
+    summary: 'Save what a SCORM package reported',
+    description: 'Sent by the player page when the package commits, terminates or the page closes.',
+  },
+  'GET /api/v1/scorm/play/{token}/{path}': {
+    summary: 'A file from a SCORM package',
+    description:
+      'The signed link from launch or preview is the key; no cookie or Authorization header is used. HTML pages get the SCORM runtime added. Sent with a sandbox Content-Security-Policy so package scripts cannot reach the app. Supports byte ranges.',
+    response: {
+      contentType: 'application/octet-stream',
+      description: 'The file, with a content type from its extension. 404 when the link or path is not valid.',
+    },
+  },
   'POST /api/v1/my/enrollments/{id}/progress': { summary: 'Report viewing progress on a file' },
   'POST /api/v1/my/enrollments/{id}/attempts': {
     summary: 'Start a test attempt, or get the open one',

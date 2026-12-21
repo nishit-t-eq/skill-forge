@@ -77,6 +77,10 @@
       "description": "Optional, off by default: previewing and applying people from the Google directory."
     },
     {
+      "name": "SCORM",
+      "description": "SCORM package upload and preview, the learner player, and the package files the player frame loads (ADR-026)."
+    },
+    {
       "name": "Audit log",
       "description": "The audit log."
     },
@@ -421,6 +425,16 @@
         "type": "object",
         "description": "TypeScript type `ReviewSummary` in `packages/shared/src/integrity.ts`. Its fields are listed there.",
         "x-typescript-type": "ReviewSummary"
+      },
+      "ScormCommitResult": {
+        "type": "object",
+        "description": "TypeScript type `ScormCommitResult` in `packages/shared/src/scorm.ts`. Its fields are listed there.",
+        "x-typescript-type": "ScormCommitResult"
+      },
+      "ScormLaunch": {
+        "type": "object",
+        "description": "TypeScript type `ScormLaunch` in `packages/shared/src/scorm.ts`. Its fields are listed there.",
+        "x-typescript-type": "ScormLaunch"
       },
       "SessionUser": {
         "type": "object",
@@ -1152,7 +1166,9 @@
               "ASSET_QUIZ",
               "PRACTICE_TEST",
               "FLASHCARDS",
-              "GUIDED_LEARNING"
+              "GUIDED_LEARNING",
+              "SCORM_2004",
+              "SCORM_12"
             ]
           },
           "category": {
@@ -1583,6 +1599,74 @@
                 "required": [
                   "enabled",
                   "validMonths"
+                ]
+              },
+              "scorm": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "packageId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "assetId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "fileName": {
+                    "type": "string",
+                    "maxLength": 255
+                  },
+                  "version": {
+                    "type": "string",
+                    "enum": [
+                      "2004",
+                      "1.2"
+                    ]
+                  },
+                  "schemaVersion": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 60
+                  },
+                  "title": {
+                    "type": "string",
+                    "maxLength": 255
+                  },
+                  "launchHref": {
+                    "type": "string",
+                    "maxLength": 1000
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "minLength": 64,
+                    "maxLength": 64
+                  },
+                  "fileCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "unpackedBytes": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "default": null,
+                "required": [
+                  "packageId",
+                  "assetId",
+                  "fileName",
+                  "version",
+                  "schemaVersion",
+                  "title",
+                  "launchHref",
+                  "sha256",
+                  "fileCount",
+                  "unpackedBytes"
                 ]
               }
             }
@@ -2201,6 +2285,35 @@
         },
         "required": [
           "text"
+        ]
+      },
+      "ScormCommit": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "commit",
+              "terminate",
+              "unload"
+            ]
+          },
+          "values": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 65536
+            }
+          }
+        },
+        "required": [
+          "sessionId",
+          "kind",
+          "values"
         ]
       },
       "SaveQuestion": {
@@ -5258,6 +5371,128 @@
         }
       }
     },
+    "/api/v1/courses/{id}/scorm-package": {
+      "post": {
+        "operationId": "ScormAuthor_upload",
+        "summary": "Upload a SCORM package (.zip) to a SCORM course",
+        "description": "Checks the ZIP and its imsmanifest.xml, unpacks it, and puts it on the draft. A package that cannot be used answers 422 `SCORM_INVALID` with `details.problems`, a list of plain-English reasons. Counts toward the storage quota (operations runbook, section 23).\n\n**Access:** permission `content:manage` (by default: Super Admin, L&D Admin). Limited per network address and minute (`upload`).",
+        "tags": [
+          "SCORM"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "content:manage"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "content:manage",
+        "x-rate-limit": "upload",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CourseDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/courses/{id}/scorm-preview": {
+      "post": {
+        "operationId": "ScormAuthor_preview",
+        "summary": "Preview the draft SCORM package",
+        "description": "Opens the package in browse mode. Nothing the package reports is saved.\n\n**Access:** permission `content:manage` (by default: Super Admin, L&D Admin).",
+        "tags": [
+          "SCORM"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "content:manage"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "content:manage",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScormLaunch"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/courses/{id}/versions": {
       "get": {
         "operationId": "Course_versions",
@@ -6755,6 +6990,57 @@
         }
       }
     },
+    "/api/v1/my/enrollments/{id}/scorm/launch": {
+      "post": {
+        "operationId": "ScormLearner_launch",
+        "summary": "Start, resume or review a SCORM course",
+        "description": "Returns a signed link to the package, valid for 4 hours, for the sandboxed player frame.\n\n**Access:** permission `learning:self` (by default: Super Admin, L&D Admin, Manager, Employee).",
+        "tags": [
+          "SCORM"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "learning:self"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "learning:self",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScormLaunch"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/my/enrollments/{id}/steps/{key}": {
       "get": {
         "operationId": "Learning_step",
@@ -7080,6 +7366,67 @@
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/my/scorm-attempts/{id}/commit": {
+      "post": {
+        "operationId": "ScormLearner_commit",
+        "summary": "Save what a SCORM package reported",
+        "description": "Sent by the player page when the package commits, terminates or the page closes.\n\n**Access:** permission `learning:self` (by default: Super Admin, L&D Admin, Manager, Employee).",
+        "tags": [
+          "SCORM"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "learning:self"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "learning:self",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScormCommit"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScormCommitResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -8036,6 +8383,52 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/scorm/play/{token}/{path}": {
+      "get": {
+        "operationId": "ScormContent_file",
+        "summary": "A file from a SCORM package",
+        "description": "The signed link from launch or preview is the key; no cookie or Authorization header is used. HTML pages get the SCORM runtime added. Sent with a sandbox Content-Security-Policy so package scripts cannot reach the app. Supports byte ranges.\n\n**Access:** public, no sign-in.",
+        "tags": [
+          "SCORM"
+        ],
+        "security": [],
+        "x-access": "public",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "token",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "path",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file, with a content type from its extension. 404 when the link or path is not valid.",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"

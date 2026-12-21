@@ -162,6 +162,42 @@ export interface ContentAssetsTable {
   created_at: CreatedAt;
 }
 
+/** SCORM packages (migration 0018, ADR-026). */
+export interface ScormPackagesTable {
+  id: string;
+  tenant_id: string;
+  course_id: string;
+  asset_id: string;
+  scorm_version: '2004' | '1.2';
+  schema_version: string | null;
+  title: string;
+  launch_href: string;
+  manifest: Json<Record<string, unknown>>;
+  file_count: number;
+  unpacked_bytes: number;
+  zip_sha256: string;
+  uploaded_by: string;
+  created_at: CreatedAt;
+}
+
+/** A SCORM attempt's run-time values (migration 0018, ADR-026). */
+export interface ScormRuntimeStateTable {
+  attempt_id: string;
+  tenant_id: string;
+  enrollment_id: string;
+  package_id: string;
+  cmi: Json<Record<string, string>>;
+  completion_status: ColumnType<string, string | undefined, string>;
+  success_status: ColumnType<string, string | undefined, string>;
+  score_scaled: ColumnType<number | null, number | null | undefined, number | null>;
+  progress_measure: ColumnType<number | null, number | null | undefined, number | null>;
+  total_seconds: ColumnType<number, number | undefined, number>;
+  last_exit: ColumnType<string | null, string | null | undefined, string | null>;
+  commit_count: ColumnType<number, number | undefined, number>;
+  counted_sessions: NullableJson<string[]>;
+  updated_at: UpdatedAt;
+}
+
 export interface BundlesTable {
   id: string;
   tenant_id: string;
@@ -603,6 +639,8 @@ export interface Database {
   course_drafts: CourseDraftsTable;
   course_version_assets: CourseVersionAssetsTable;
   content_assets: ContentAssetsTable;
+  scorm_packages: ScormPackagesTable;
+  scorm_runtime_state: ScormRuntimeStateTable;
   bundles: BundlesTable;
   bundle_items: BundleItemsTable;
   assignments: AssignmentsTable;

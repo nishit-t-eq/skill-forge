@@ -90,6 +90,7 @@ managers assign on the Weekly Matrix. Each course has one module type:
 | Practice Test | Takes the test, with hints if L&D turns them on | A test score reaches the passing score; no attempt limit by default |
 | Flashcards | Views any main files, then runs flashcard sessions | The mastery share of cards is learned |
 | Guided Learning | Works through the steps in order | Every step is done |
+| SCORM package | Works through a package made in an authoring tool, in a protected frame | The package reports it is completed and passed (or completed with a score at the pass mark) |
 
 **Flashcards** (ADR-017). On the **Cards** tab, add cards one by one (front, back, an optional hint and an
 optional picture) or choose **Paste many** and paste one card per line: front, a tab, back, and optionally a
@@ -105,6 +106,17 @@ course also has files, the learner views them first; files then count for 20% of
 - **Reflection**: a prompt and a minimum length. The answer is saved once and cannot be changed.
 
 Steps open one at a time: a step opens only when the one before it is done.
+
+**SCORM packages** (ADR-026). Create a course of type **SCORM package**, then upload the `.zip` your authoring
+tool exports (SCORM 2004, 3rd or 4th Edition, or SCORM 1.2; one lesson per package) on the **Package** tab. The
+server checks the ZIP before it accepts it and says in plain words what is wrong, for example "imsmanifest.xml is
+inside the folder 'course'". **Preview** opens the package without saving anything. Learners open it from their
+course page; it plays in a sandboxed frame on the same site that cannot read the app or its sign-in, and what the
+package reports (progress, bookmark, answers, score, pass or fail) is saved as they go, so they can leave and
+**Resume** later. Attempts and the pass mark work as for a Quiz. The demo course **Git Fundamentals** plays the
+starter package in [`templates/scorm2004-starter/`](templates/scorm2004-starter/README.md), a five-question quiz
+that course authors can copy. Limits and failure modes: [runbook section 23](docs/operations-runbook.md#23-scorm-packages);
+authoring steps: [content authoring guide, section 10](docs/content-authoring-guide.md#10-scorm-packages).
 
 **Manager view**: on the Weekly Matrix, the course details drawer shows the flashcard record (cards learned,
 sessions, answers, last activity) or each guided step with its checkpoint tries and the reflection text.

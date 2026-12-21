@@ -34,6 +34,29 @@ export interface FileStorage {
   freeBytes(): Promise<number>;
   /** Deletes temporary files older than `maxAgeMs`; returns how many. */
   cleanTemp(maxAgeMs: number): Promise<number>;
+  /**
+   * SCORM packages (ADR-026): the key of one unpacked file. Throws for an unsafe path (`..`, absolute,
+   * control characters, too long), so a key can never point outside the package folder.
+   */
+  packageFileKey(tenantId: string, packageId: string, relPath: string): string;
+  /** Streams one unpacked file into the package folder; throws FileTooLargeError past `maxBytes`. Returns bytes written. */
+  writePackageFile(tenantId: string, packageId: string, relPath: string, source: Readable, maxBytes: number): Promise<number>;
+  /** Removes a package's whole folder (missing is fine). */
+  removePackage(tenantId: string, packageId: string): Promise<void>;
+}
+
+/**
+ * A safe relative path inside a package: forward slashes, no empty, `.` or `..` segment, no drive letter,
+ * no backslash or control character, at most 240 characters. Returns the path, or null when unsafe.
+ */
+export function safePackagePath(path: string): string | null {
+  if (!path || path.length > 240) return null;
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f\\:*?"<>|]/.test(path)) return null;
+  if (path.startsWith('/')) return null;
+  const parts = path.split('/');
+  if (parts.some((p) => p === '' || p === '.' || p === '..')) return null;
+  return path;
 }
 
 export const FILE_STORAGE = Symbol('FILE_STORAGE');

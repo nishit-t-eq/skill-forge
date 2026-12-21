@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "skillforge-scorm-starter-quiz",
+  "title": "Skill Forge SCORM starter quiz",
+  "description": "The content of quiz-data.js (the object assigned to window.SKILLFORGE_QUIZ).",
+  "type": "object",
+  "required": ["title", "passingScaled", "questions"],
+  "additionalProperties": false,
+  "properties": {
+    "title": { "type": "string", "minLength": 3, "maxLength": 200 },
+    "passingScaled": { "type": "number", "minimum": 0, "maximum": 1, "description": "Share of correct answers needed to pass, used when the course sets no pass mark." },
+    "questions": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "required": ["id", "text", "options", "correct"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9-]{1,40}$" },
+          "text": { "type": "string", "minLength": 3, "maxLength": 1000 },
+          "options": { "type": "array", "minItems": 2, "maxItems": 8, "items": { "type": "string", "minLength": 1, "maxLength": 300 } },
+          "correct": { "type": "integer", "minimum": 0, "description": "Index of the correct option." }
+        }
+      }
+    }
+  }
+}

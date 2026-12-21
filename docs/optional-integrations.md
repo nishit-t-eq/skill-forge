@@ -20,8 +20,8 @@ After changing the settings file, restart: `systemctl restart skillforge-api ski
 | [Data retention purge](#data-retention-purge) | keep everything forever | Super Admin screen | none |
 | [Demo data](#demo-data) | never loaded | a command, development only | none |
 | [Open Badges](#open-badges) | not built (design only) | — | — |
-| [SCORM player](#scorm-player) | to be completed | — | — |
-| [Exam integrity](#exam-integrity) | to be completed | — | — |
+| [SCORM player](#scorm-player) | on (built in; no package until an author uploads one) | an author uploads a package | none |
+| [Exam integrity](#exam-integrity) | on for courses marked **Proctored**; spec rules | course author (per course), L&D Admin (rules) | none |
 
 ## Google sign-in
 - **What it does**: a **Sign in with Google** button; people from the company Google Workspace sign in with their
@@ -165,7 +165,26 @@ After changing the settings file, restart: `systemctl restart skillforge-api ski
 - **More**: [Open Badges 3.0 design](open-badges-design.md).
 
 ## SCORM player
-To be completed by the coordinator.
+- **What it does**: plays SCORM 2004 (4th Edition) and SCORM 1.2 packages exported from authoring tools, records
+  progress and the score, and passes the course through the same path as other course types.
+- **Default**: built in and ready; nothing to turn on. A course has no package until an author uploads one on the
+  course's **Package** tab. Packages run in a locked-down frame that cannot read SkillForge's sign-in or pages.
+- **Limits** (optional settings): `SCORM_MAX_FILES` (default 5000) and `SCORM_MAX_UNPACKED_MB` (default 1024). The
+  250 MB upload limit and the company storage quota also apply.
+- **For the Linux admin**: with Docker, nothing to do. Without Docker, re-render the nginx site once after the update
+  that adds SCORM (admin guide, "SCORM packages: nginx update").
+- **Known limit**: packages that load their own files with script requests, open pop-ups or take over the whole
+  window do not work in the locked-down frame; serving packages from a separate host name would allow it later.
+- **More**: [content authoring guide](content-authoring-guide.md), [runbook section 23](operations-runbook.md#23-scorm-packages).
 
 ## Exam integrity
-To be completed by the coordinator.
+- **What it does**: on a course marked **Proctored**, checks how the exam is taken in a normal browser (full screen,
+  leaving the tab, copy and paste, a second tab, answer speed), scores it, and sends doubtful attempts to the
+  **Review** queue for the manager, with L&D able to change a decision.
+- **Default**: built in; it applies only to courses an author marks **Proctored** (Quiz, and Descriptive Exam when
+  it ships, where Proctored is ticked by default). The score rules are the master spec's; an L&D Admin can change
+  them on **Exam Integrity Settings**. Needs Redis, which SkillForge already uses: if Redis is down, proctored exams
+  cannot start.
+- **Emails**: "Attempt needs your review" goes to the manager only when email is on.
+- **Limits**: it deters casual cheating and records evidence; it cannot see a second device.
+- **More**: [manager guide](manager-guide.md), [runbook section 22](operations-runbook.md#22-exam-integrity-and-the-review-queue).

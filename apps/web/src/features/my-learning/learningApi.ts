@@ -11,6 +11,9 @@ import type {
   ProgressReport,
   ProgressResult,
   StartAttemptInput,
+  ScormCommitInput,
+  ScormCommitResult,
+  ScormLaunch,
   StepResult,
 } from '@skillforge/shared';
 import { api, apiRequest } from '@/lib/apiClient';
@@ -46,4 +49,7 @@ export const learningApi = {
   stepDone: (id: string, key: string) => api.post<StepResult>(`/my/enrollments/${id}/steps/${key}/done`),
   checkpoint: (id: string, key: string, input: CheckpointTryInput) => api.post<StepResult>(`/my/enrollments/${id}/steps/${key}/checkpoint`, input),
   reflection: (id: string, key: string, text: string) => api.post<StepResult>(`/my/enrollments/${id}/steps/${key}/reflection`, { text }),
+  scormLaunch: (id: string) => api.post<ScormLaunch>(`/my/enrollments/${id}/scorm/launch`),
+  scormCommit: (attemptId: string, input: ScormCommitInput, keepalive = false) =>
+    api.post<ScormCommitResult>(`/my/scorm-attempts/${attemptId}/commit`, input, keepalive ? { keepalive } : {}),
 };

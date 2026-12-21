@@ -5,6 +5,7 @@ import {
   CERTIFICATE_MAX_MONTHS,
   CERTIFICATE_MIN_MONTHS,
   GUIDED_STEP_LABELS,
+  isScormType,
   MODULE_TYPE_LABELS,
   updateCourseDetailsSchema,
   updateDraftSchema,
@@ -32,6 +33,7 @@ import { toast } from '@/components/ui/Toast';
 import { api, ApiError } from '@/lib/apiClient';
 import { CardsTab } from './CardsTab';
 import { CourseStatus } from './CoursesPage';
+import { ScormPackageTab } from './ScormPackageTab';
 import { courseApi, courseKeys } from './courseApi';
 import { StepsTab } from './StepsTab';
 import { TestTab } from './TestTab';
@@ -115,7 +117,7 @@ const draftOf = (f: Form) => ({
   isProctored: f.isProctored,
 });
 
-type Tab = 'Details' | 'Content' | 'Test' | 'Settings' | 'Cards' | 'Steps' | 'Versions';
+type Tab = 'Details' | 'Content' | 'Package' | 'Test' | 'Settings' | 'Cards' | 'Steps' | 'Versions';
 
 /** The tabs a course type uses (spec Part 3 section 9): tabs that do not apply are hidden. */
 export const tabsFor = (moduleType: ModuleTypeCode): Tab[] =>
@@ -123,7 +125,9 @@ export const tabsFor = (moduleType: ModuleTypeCode): Tab[] =>
     ? ['Details', 'Content', 'Cards', 'Versions']
     : moduleType === 'GUIDED_LEARNING'
       ? ['Details', 'Steps', 'Versions']
-      : ['Details', 'Content', 'Test', 'Settings', 'Versions'];
+      : isScormType(moduleType)
+        ? ['Details', 'Package', 'Settings', 'Versions']
+        : ['Details', 'Content', 'Test', 'Settings', 'Versions'];
 
 function Field({
   label,
@@ -663,6 +667,10 @@ export function CourseEditorPage() {
             </div>
           )}
 
+          {tab === 'Package' && (
+            <ScormPackageTab course={course.data} dirty={dirty} onUploaded={refresh} />
+          )}
+
           {tab === 'Test' && (
             <TestTab
               moduleType={course.data.draft.moduleType as AuthorableModuleType}
@@ -694,7 +702,11 @@ export function CourseEditorPage() {
               <Field
                 id={ids.pass}
                 label="Pass mark (%)"
-                hint="The score an attempt needs to pass the test."
+                hint={
+                  isScormType(course.data.draft.moduleType)
+                    ? 'Used when the package reports a score but not whether the learner passed.'
+                    : 'The score an attempt needs to pass the test.'
+                }
               >
                 <input
                   id={ids.pass}
@@ -735,6 +747,7 @@ export function CourseEditorPage() {
                   logged.
                 </p>
               </div>
+              {!isScormType(course.data.draft.moduleType) && (
               <Field
                 id={ids.time}
                 label="Time limit (minutes)"
@@ -750,7 +763,9 @@ export function CourseEditorPage() {
                   onChange={(e) => set({ timeLimitMinutes: e.target.value })}
                 />
               </Field>
-              {course.data.draft.moduleType !== 'PRACTICE_TEST' && (
+              )}
+              {course.data.draft.moduleType !== 'PRACTICE_TEST' &&
+                !isScormType(course.data.draft.moduleType) && (
                 <label className="flex items-start gap-2 text-sm text-fg">
                   <input
                     type="checkbox"
@@ -862,6 +877,15 @@ export function CourseEditorPage() {
                   {versionDetail.data.timeLimitMinutes
                     ? `${versionDetail.data.timeLimitMinutes} minutes`
                     : 'None'}
+                </dd>
+              </>
+            )}
+            {versionDetail.data.config.scorm && (
+              <>
+                <dt className="text-fg-secondary">SCORM package</dt>
+                <dd className="text-fg">
+                  {versionDetail.data.config.scorm.fileName} (
+                  {versionDetail.data.config.scorm.sha256.slice(0, 8)})
                 </dd>
               </>
             )}

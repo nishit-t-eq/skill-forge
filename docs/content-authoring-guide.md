@@ -60,6 +60,7 @@ changed later.
 | Practice Test | takes a test, with hints if you allow them | a test score reaches the pass mark |
 | Flashcards | views any main files, then runs card sessions | the mastery share of cards is learned |
 | Guided Learning | works through steps in order | every step is done |
+| SCORM package | works through a package from an authoring tool | the package reports completed and passed |
 
 Every type has a **Details** tab and a **Versions** tab. The other tabs depend on the type.
 
@@ -178,3 +179,49 @@ taken by projects), from the start date, up to the hours per day the manager cho
 - The due date is a target: a later finish date gives a warning, not a refusal.
 
 So the estimated hours you set on each course decide how long the plan is.
+
+## 10. SCORM packages
+
+Use this type for courses made in an authoring tool (Articulate Storyline or Rise, Adobe Captivate, iSpring,
+Elucidat and similar) or written by hand from the starter template.
+
+**What Skill Forge plays**
+- SCORM 2004 (2nd, 3rd or 4th Edition) and SCORM 1.2. Choose **SCORM package** when you create the course; the
+  package you upload decides which of the two the course is.
+- **One lesson (SCO) per package.** A package with several lessons is refused: export the course as one SCO, or
+  upload each lesson as its own course and put them in a bundle.
+- Up to 250 MB for the ZIP, 5,000 files and 1 GB unpacked (an admin can change the last two).
+- The package must load its files with ordinary tags (`<script src>`, `<link>`, `<img>`, `<video>`, `<iframe>`).
+  Packages that read their own files with `fetch` or `XMLHttpRequest` (some newer tools do, for example to load a
+  JSON file) do not work, because the player runs the package in a protected frame with no access to the site.
+  Most tools have a "SCORM" or "LMS" export that does not need this; preview the package to check.
+- Pop-up windows, links that open a new tab and full-page redirects are blocked. Set the tool to open the content
+  in the same window.
+
+**Upload**
+1. Export the course from your tool as a SCORM 2004 or SCORM 1.2 ZIP. `imsmanifest.xml` must be at the top of the
+   ZIP, not in a folder.
+2. Open the course, go to **Package** and choose **Upload package**. Save or discard any unsaved changes first.
+3. If the package cannot be used, the reasons are listed under the button, for example "The start page
+   index_lms.html is not in the ZIP" or "This package has 2 separate lessons (SCOs)". Fix it in the tool and
+   upload again. Nothing is changed by a refused upload.
+4. Use **Preview** to try it. Nothing is saved in preview; the line above the frame shows what the package
+   reports (completed, passed, score), which is what decides a learner's result.
+5. On **Settings**, set the **Pass mark** and **Allowed attempts**. The pass mark is used only when the package
+   reports a score but not whether the learner passed (see below). SCORM courses have no time limit and are not
+   proctored.
+6. **Publish**. Each version keeps the package it was published with; uploading a new package changes only the
+   draft, and the **Versions** tab shows which package each version used.
+
+**How the result is decided.** The course is passed when the package reports **completed** and either
+**passed**, or a score (scaled) at or above the pass mark without reporting failed. A package that reports
+**failed** is not passed, whatever its score. When an attempt is finished without passing, the learner can start
+a new one while attempts are left; a manager or admin can allow more as for a Quiz.
+
+**Learners** open the course from My Learning and choose **Start**, **Resume** or **Review**. Progress, the
+bookmark (location), answers and suspend data are saved a few seconds after each change and when they leave, so
+**Resume** continues where they stopped. After passing, **Review** opens the package again without saving.
+
+**Starter template.** `templates/scorm2004-starter/` in the code is a complete SCORM 2004 4th Edition quiz (the
+demo course "Git Fundamentals"). To make a quiz without an authoring tool, change the questions in `quiz-data.js`
+and the titles in `imsmanifest.xml`, zip the contents of the folder and upload it.

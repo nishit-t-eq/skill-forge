@@ -8,7 +8,7 @@ import { newId } from '../db/ids';
 import type { ModuleType, ResourceModel } from '../db/types';
 import { CertificateIssuer } from '../modules/certificates/certificate-issuer';
 import { snapshotHash, type CourseSnapshot } from '../modules/content/course-snapshot';
-import { assetIdsOf } from '../modules/content/course.service';
+import { storedFileIdsOf } from '../modules/content/course.service';
 import type { FileStorage } from '../modules/content/storage/file-storage';
 import { loadBank, publishSnapshot } from '../modules/content/test-freeze';
 import { POLICY_NAME } from '../modules/integrity/integrity-policy';
@@ -26,6 +26,7 @@ import {
   pitchGuided,
   type DemoQuestion,
 } from './demo-tests';
+import { seedStarterPackage } from './demo-scorm';
 
 /**
  * Demo data (spec Section 17) with made-up names (user decision 2026-12-16).
@@ -104,7 +105,7 @@ interface SeedCourse {
 }
 
 const COURSES: SeedCourse[] = [
-  { key: 'git', hours: 3, title: 'Git Fundamentals', category: 'Engineering', moduleType: 'SCORM_2004', passing: 70, config: { launch: 'index.html', questions: 5 } },
+  { key: 'git', hours: 3, title: 'Git Fundamentals', category: 'Engineering', moduleType: 'SCORM_2004', passing: 70, config: {} },
   { key: 'security', hours: 1.5, title: 'Security Awareness', category: 'Compliance', moduleType: 'ASSET_QUIZ', passing: 80, config: { assets: [], quiz: { question_ids: [], shuffle_questions: true, shuffle_options: true, show_explanations: true } } },
   { key: 'objections', hours: 2, title: 'Sales Objection Terms', category: 'Sales', moduleType: 'FLASHCARDS', passing: null, config: {} },
   { key: 'crm', hours: 2, title: 'CRM Scenarios', category: 'Sales', moduleType: 'PRACTICE_TEST', passing: 70, config: { question_ids: [], time_limit_minutes: null, allow_hints: true, unlimited_attempts: true, show_answers_after_submit: true } },
@@ -284,12 +285,16 @@ export async function seedDemo(db: DB, opts: SeedOptions = {}): Promise<{ tenant
     const securityItems: ContentItem[] = handbookId ? [{ assetId: handbookId, role: 'PRIMARY', requiredPct: 100 }] : [];
     const authoredConfig: Record<string, CourseConfig> = {
       // Quizzes issue a certificate when passed (ADR-018): Security Awareness for a year, the AI quiz for good.
-      security: { contentItems: securityItems, test: SECURITY_TEST, flashcards: null, guided: null, certificate: { enabled: true, validMonths: 12 } },
-      crm: { contentItems: [], test: crmTest(crmQuestionIds), flashcards: null, guided: null, certificate: null },
-      objections: { contentItems: [], test: null, flashcards: OBJECTION_DECK, guided: null, certificate: null },
-      pitch: { contentItems: [], test: null, flashcards: null, guided: pitchGuided(pitchQuestionIds, pitchGuideId), certificate: null },
-      aiTools: { contentItems: [], test: null, flashcards: null, guided: null, certificate: { enabled: true, validMonths: null } },
+      security: { contentItems: securityItems, test: SECURITY_TEST, flashcards: null, guided: null, certificate: { enabled: true, validMonths: 12 }, scorm: null },
+      crm: { contentItems: [], test: crmTest(crmQuestionIds), flashcards: null, guided: null, certificate: null, scorm: null },
+      objections: { contentItems: [], test: null, flashcards: OBJECTION_DECK, guided: null, certificate: null, scorm: null },
+      pitch: { contentItems: [], test: null, flashcards: null, guided: pitchGuided(pitchQuestionIds, pitchGuideId), certificate: null, scorm: null },
+      aiTools: { contentItems: [], test: null, flashcards: null, guided: null, certificate: { enabled: true, validMonths: null }, scorm: null },
     };
+
+    // Git Fundamentals plays the SCORM 2004 starter package (master spec 5.3) when there is file storage.
+    const starter = opts.storage ? await seedStarterPackage(tx, opts.storage, tenantId, lndId) : null;
+    authoredConfig.git = { contentItems: [], test: null, flashcards: null, guided: null, certificate: null, scorm: starter?.ref ?? null };
 
     const courseInfo: Record<string, { id: string; versionId: string; moduleType: ModuleType; title: string; maxAttempts: number | null }> = {};
     for (const c of COURSES) {
@@ -349,7 +354,8 @@ export async function seedDemo(db: DB, opts: SeedOptions = {}): Promise<{ tenant
           updated_by: adminId,
         })
         .execute();
-      for (const assetId of authorable ? assetIdsOf(snapshot.config) : []) {
+      if (c.key === 'git' && starter) await starter.record(id);
+      for (const assetId of authorable ? storedFileIdsOf(snapshot.config) : []) {
         await tx.insertInto('course_version_assets').values({ course_version_id: versionId, asset_id: assetId }).execute();
       }
       await tx.updateTable('courses').set({ current_version_id: versionId }).where('id', '=', id).execute();

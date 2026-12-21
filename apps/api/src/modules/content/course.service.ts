@@ -6,6 +6,8 @@ import {
   defaultCertificateFor,
   type CertificateConfig,
   emptyDeck,
+  isScormType,
+  type ScormPackageRef,
   FLASHCARD_IMAGE_KINDS,
   GUIDED_FILE_KINDS,
   type AssetKind,
@@ -95,6 +97,12 @@ export const certificateOf = (config: Record<string, unknown>): CertificateConfi
   return c?.enabled ? { enabled: true, validMonths: c.validMonths ?? null } : null;
 };
 
+/** The SCORM package of a stored config (ADR-026), or null. */
+export const scormOf = (config: Record<string, unknown>): ScormPackageRef | null => {
+  const s = config.scorm as ScormPackageRef | null | undefined;
+  return s && typeof s.packageId === 'string' ? s : null;
+};
+
 /** A stored config as the editor sees it: no frozen questions anywhere. */
 export const editableConfigOf = (config: Record<string, unknown>): CourseConfig => ({
   contentItems: itemsOf(config),
@@ -102,7 +110,14 @@ export const editableConfigOf = (config: Record<string, unknown>): CourseConfig 
   flashcards: deckOf(config),
   guided: guidedSettingsOf(config),
   certificate: certificateOf(config),
+  scorm: scormOf(config),
 });
+
+/** Every stored file a config depends on, the SCORM package ZIP included (purge and restore checks). */
+export const storedFileIdsOf = (config: Record<string, unknown>): string[] => {
+  const pkg = scormOf(config);
+  return pkg ? [...assetIdsOf(config), pkg.assetId] : assetIdsOf(config);
+};
 
 /** Every library file a config uses: course files, card images and step files, without repeats. */
 export const assetIdsOf = (config: Record<string, unknown>): string[] => {
@@ -118,11 +133,13 @@ export const assetIdsOf = (config: Record<string, unknown>): string[] => {
  * have no test; Guided Learning keeps its files in Reading steps, not in the Content tab.
  */
 const configForType = (moduleType: string, config: CourseConfig): CourseConfig => ({
-  contentItems: moduleType === 'GUIDED_LEARNING' ? [] : config.contentItems,
+  contentItems: moduleType === 'GUIDED_LEARNING' || isScormType(moduleType) ? [] : config.contentItems,
   test: moduleType === 'ASSET_QUIZ' || moduleType === 'PRACTICE_TEST' ? config.test : null,
   flashcards: moduleType === 'FLASHCARDS' ? (config.flashcards ?? emptyDeck()) : null,
   guided: moduleType === 'GUIDED_LEARNING' ? (config.guided ?? { steps: [] }) : null,
   certificate: certificateOf(config),
+  // Set by the package upload only; saveDraft puts back the stored value (ADR-026).
+  scorm: null,
 });
 
 /** Course types without a test: no pass mark, attempts, time limit or proctoring. */
@@ -269,13 +286,16 @@ export class CourseService {
               ? { contentItems: [], flashcards: emptyDeck() }
               : input.moduleType === 'GUIDED_LEARNING'
                 ? { contentItems: [], guided: { steps: [] } }
-                : { contentItems: [] }),
+                : isScormType(input.moduleType)
+                  ? { contentItems: [], scorm: null }
+                  : { contentItems: [] }),
             ...(defaultCertificateFor(input.moduleType) ? { certificate: defaultCertificateFor(input.moduleType) } : {}),
           }),
           estimated_hours: null,
-          passing_score: null,
-          // Quizzes default to three attempts (spec 5.4); Practice Tests are unlimited; Flashcards and
-          // Guided Learning have no test.
+          // SCORM courses pass at 70% when the package reports a score but not passed or failed (ADR-026).
+          passing_score: isScormType(input.moduleType) ? 70 : null,
+          // Quizzes default to three attempts (spec 5.4); Practice Tests and SCORM are unlimited; Flashcards
+          // and Guided Learning have no test.
           max_attempts: input.moduleType === 'ASSET_QUIZ' ? 3 : null,
           time_limit_minutes: null,
           is_proctored: false,
@@ -357,13 +377,15 @@ export class CourseService {
       throw AppError.unprocessable('CERTIFICATE_NOT_ALLOWED', 'A Practice Test is for practice only and cannot issue a certificate.');
     const config = configForType(draftType.module_type, input.config);
     const noTest = hasNoTest(draftType.module_type);
+    // A SCORM package runs at its own pace: a pass mark and attempts, but no time limit or proctoring.
+    const scorm = isScormType(draftType.module_type);
     const settings = {
       estimatedHours: input.estimatedHours,
       passingScore: noTest ? null : input.passingScore,
       maxAttempts: noTest ? null : input.maxAttempts,
-      timeLimitMinutes: noTest ? null : input.timeLimitMinutes,
-      // A Practice Test is never proctored (ADR-024).
-      isProctored: noTest || draftType.module_type === 'PRACTICE_TEST' ? false : input.isProctored,
+      timeLimitMinutes: noTest || scorm ? null : input.timeLimitMinutes,
+      // A Practice Test is never proctored (ADR-024); nor is a SCORM course (ADR-026).
+      isProctored: noTest || scorm || draftType.module_type === 'PRACTICE_TEST' ? false : input.isProctored,
     };
 
     const allIds = assetIdsOf(config);
@@ -417,6 +439,7 @@ export class CourseService {
     }
     await this.uow.run(toUowActor(actor), meta, async (ctx) => {
       const prev = await this.lockDraft(ctx.tx, actor.tenantId, id);
+      if (scorm) config.scorm = scormOf(prev.config);
       const next: DraftRow = {
         module_type: prev.module_type,
         config,
@@ -515,6 +538,12 @@ export class CourseService {
       problems.push({ field: 'passingScore', message: 'Enter the pass mark (0 to 100).' });
     }
     if (draft.moduleType === 'FLASHCARDS') problems.push(...flashcardProblems(deckOf(draft.config)));
+    if (isScormType(draft.moduleType)) {
+      const pkg = scormOf(draft.config);
+      if (!pkg) problems.push({ field: 'scorm', message: 'Upload a SCORM package (.zip file).' });
+      else if ((await this.purgedFiles(actor.tenantId, [pkg.assetId])).size > 0)
+        problems.push({ field: 'scorm', message: 'The SCORM package was removed from storage. Upload it again.' });
+    }
     if (draft.moduleType === 'GUIDED_LEARNING')
       problems.push(...guidedProblems(draft.config.guided as GuidedConfig | null | undefined));
     problems.push(...testProblems);
@@ -577,7 +606,8 @@ export class CourseService {
           'There are no changes since the last published version.',
         );
 
-      const versionAssets = assetIdsOf(draft.config);
+      // The SCORM ZIP is listed too, so the storage purge never removes a published package.
+      const versionAssets = storedFileIdsOf(draft.config);
       const names = new Map(
         (
           await this.assetSummaries(
@@ -716,13 +746,13 @@ export class CourseService {
       .where('c.deleted_at', 'is not', null)
       .orderBy('c.deleted_at', 'desc')
       .execute();
-    const purged = await this.purgedFiles(actor.tenantId, rows.flatMap((r) => (r.config ? assetIdsOf(r.config as Record<string, unknown>) : [])));
+    const purged = await this.purgedFiles(actor.tenantId, rows.flatMap((r) => (r.config ? storedFileIdsOf(r.config as Record<string, unknown>) : [])));
     return rows.map((r) => ({
       id: r.id,
       title: r.title,
       deletedAt: new Date(r.deleted_at!).toISOString(),
       publishedVersions: Number(r.versions ?? 0),
-      purgedFiles: (r.config ? assetIdsOf(r.config as Record<string, unknown>) : []).flatMap((id) => {
+      purgedFiles: (r.config ? storedFileIdsOf(r.config as Record<string, unknown>) : []).flatMap((id) => {
         const name = purged.get(id);
         return name ? [name] : [];
       }),
@@ -746,7 +776,7 @@ export class CourseService {
       if (!course) throw AppError.notFound('Course');
       if (!course.deleted_at) throw AppError.conflict('NOT_DELETED', `“${course.title}” is not deleted.`);
       const draft = await ctx.tx.selectFrom('course_drafts').select('config').where('course_id', '=', id).executeTakeFirst();
-      const purged = [...(await this.purgedFiles(actor.tenantId, draft ? assetIdsOf(draft.config as Record<string, unknown>) : [])).values()];
+      const purged = [...(await this.purgedFiles(actor.tenantId, draft ? storedFileIdsOf(draft.config as Record<string, unknown>) : [])).values()];
       if (purged.length > 0) {
         throw AppError.conflict(
           'FILES_PURGED',

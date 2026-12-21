@@ -10,6 +10,7 @@ import {
   type FrozenQuestion,
   type FrozenTest,
   type ModuleTypeCode,
+  type ScormPackageRef,
 } from '@skillforge/shared';
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '../../common/canonical-json';
@@ -103,10 +104,21 @@ export function diffSnapshots(
   out.push(...diffTests(testOf(prev.config), testOf(next.config)));
   out.push(...diffFlashcards(deckOf(prev.config), deckOf(next.config)));
   out.push(...diffGuided(stepsOf(prev.config), stepsOf(next.config)));
+  out.push(...diffScorm(prev.config.scorm as ScormPackageRef | null | undefined, next.config.scorm as ScormPackageRef | null | undefined));
   const cert = (config: Record<string, unknown>) => certificateSettingLabel(config.certificate as CertificateConfig | null | undefined);
   if (cert(prev.config) !== cert(next.config))
     out.push({ field: 'certificate', label: 'Certificate when passed', before: cert(prev.config), after: cert(next.config) });
   return out;
+}
+
+/** A replaced SCORM package (ADR-026), by file name, with its SHA-256 start so equal names can be told apart. */
+export function diffScorm(prev: ScormPackageRef | null | undefined, next: ScormPackageRef | null | undefined): ChangeSummaryEntry[] {
+  const label = (p: ScormPackageRef) => `${p.fileName} (${p.sha256.slice(0, 8)})`;
+  if (!prev && !next) return [];
+  if (!prev) return [{ field: 'scorm', label: 'SCORM package added', after: label(next!) }];
+  if (!next) return [{ field: 'scorm', label: 'SCORM package removed', before: label(prev) }];
+  if (prev.packageId === next.packageId) return [];
+  return [{ field: 'scorm', label: 'SCORM package replaced', before: label(prev), after: label(next) }];
 }
 
 const deckOf = (config: Record<string, unknown>) => (config.flashcards ?? null) as FlashcardDeck | null;

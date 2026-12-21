@@ -4,10 +4,12 @@ import type {
   CourseVersionDetail,
   CourseVersionItem,
   CreateCourseInput,
+  ScormLaunch,
   UpdateCourseDetailsInput,
   UpdateDraftInput,
 } from '@skillforge/shared';
 import { api } from '@/lib/apiClient';
+import { uploadTo } from '@/lib/upload';
 
 export const courseKeys = {
   all: ['courses'] as const,
@@ -28,4 +30,7 @@ export const courseApi = {
   remove: (id: string) => api.delete(`/courses/${id}`),
   versions: (id: string, signal?: AbortSignal) => api.get<CourseVersionItem[]>(`/courses/${id}/versions`, undefined, signal),
   version: (id: string, n: number, signal?: AbortSignal) => api.get<CourseVersionDetail>(`/courses/${id}/versions/${n}`, undefined, signal),
+  /** SCORM package (.zip) for a SCORM course, with upload progress (ADR-026). */
+  uploadScorm: (id: string, file: File, onProgress: (fraction: number) => void) => uploadTo<CourseDetail>(`/courses/${id}/scorm-package`, file, onProgress),
+  scormPreview: (id: string) => api.post<ScormLaunch>(`/courses/${id}/scorm-preview`),
 };
