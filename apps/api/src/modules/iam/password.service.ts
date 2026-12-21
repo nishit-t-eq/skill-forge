@@ -19,6 +19,7 @@ import { generateTemporaryPassword, hashPassword, spendVerifyTime, verifyPasswor
 import { RefreshStore } from './refresh-store';
 import { ScopeService } from './scope.service';
 import { TokenService } from './token.service';
+import { clock } from '../../common/clock';
 
 const WRONG = 'The email or password is wrong.';
 
@@ -33,7 +34,7 @@ const fingerprint = (hash: string) => createHash('sha256').update(hash).digest('
 /** The state shown to admins on the Users page. */
 export function passwordStatusOf(
   u: { password_hash: string | null; password_temporary: number; password_expires_at: Date | null; locked_until: Date | null },
-  now = new Date(),
+  now = clock.now(),
 ): PasswordStatus {
   if (u.locked_until && new Date(u.locked_until) > now) return 'LOCKED';
   if (!u.password_hash) return 'NONE';
@@ -63,7 +64,7 @@ export class PasswordService {
       else markNothingToAudit(); // not one of our companies: nothing to record against
       throw AppError.unauthorized(WRONG, 'WRONG_CREDENTIALS');
     }
-    const now = new Date();
+    const now = clock.now();
     if (user.locked_until && new Date(user.locked_until) > now) {
       await this.recordFailure(user.tenant_id, user.email, user.id, 'locked', meta);
       throw this.lockedError(new Date(user.locked_until), now);
@@ -135,7 +136,7 @@ export class PasswordService {
     if (!user.password_hash) {
       throw AppError.unprocessable('NO_PASSWORD', 'You do not have a password yet. Ask an admin for a temporary one.');
     }
-    const now = new Date();
+    const now = clock.now();
     if (user.locked_until && new Date(user.locked_until) > now) throw this.lockedError(new Date(user.locked_until), now);
     if (!(await verifyPassword(currentPassword, user.password_hash)).ok) {
       const lockedUntil = await this.countFailure(user, meta);
@@ -159,7 +160,7 @@ export class PasswordService {
         'You need your own password to confirm this. Ask another Super Admin for a temporary password, sign in with it once and choose your own, or use Change password.',
       );
     }
-    const now = new Date();
+    const now = clock.now();
     if (user.locked_until && new Date(user.locked_until) > now) throw this.lockedError(new Date(user.locked_until), now);
     if (!(await verifyPassword(password, user.password_hash)).ok) {
       const lockedUntil = await this.countFailure(user, meta);
@@ -174,7 +175,7 @@ export class PasswordService {
     const target = await this.manageable(actor, userId);
     const temporaryPassword = generateTemporaryPassword();
     const hash = await hashPassword(temporaryPassword);
-    const expiresAt = new Date(Date.now() + TEMPORARY_PASSWORD_HOURS * 3600 * 1000);
+    const expiresAt = new Date(clock.ms() + TEMPORARY_PASSWORD_HOURS * 3600 * 1000);
     await this.uow.run(toUowActor(actor), meta, async (ctx) => {
       await ctx.tx
         .updateTable('users')
@@ -242,7 +243,7 @@ export class PasswordService {
     await this.uow.run({ tenantId: user.tenant_id, userId: user.id, email: user.email }, meta, async (ctx) => {
       await ctx.tx
         .updateTable('users')
-        .set({ password_hash: hash, password_temporary: 0, password_expires_at: null, password_changed_at: new Date(), failed_sign_ins: 0, locked_until: null })
+        .set({ password_hash: hash, password_temporary: 0, password_expires_at: null, password_changed_at: clock.now(), failed_sign_ins: 0, locked_until: null })
         .where('id', '=', user.id)
         .execute();
       await ctx.audit({ action: 'user.password.changed', resourceType: 'user', resourceId: user.id, details: { reason } });
@@ -258,7 +259,7 @@ export class PasswordService {
       await ctx.tx.updateTable('users').set((eb) => ({ failed_sign_ins: eb('failed_sign_ins', '+', 1) })).where('id', '=', user.id).execute();
       const row = await ctx.tx.selectFrom('users').select('failed_sign_ins').where('id', '=', user.id).forUpdate().executeTakeFirstOrThrow();
       if (row.failed_sign_ins >= MAX_FAILED_SIGN_INS) {
-        lockedUntil = new Date(Date.now() + LOCK_MINUTES * 60 * 1000);
+        lockedUntil = new Date(clock.ms() + LOCK_MINUTES * 60 * 1000);
         await ctx.tx.updateTable('users').set({ failed_sign_ins: 0, locked_until: lockedUntil }).where('id', '=', user.id).execute();
         await ctx.audit({ action: 'auth.account_locked', resourceType: 'user', resourceId: user.id, details: { minutes: LOCK_MINUTES } });
       }

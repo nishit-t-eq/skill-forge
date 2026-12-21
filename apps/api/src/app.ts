@@ -8,13 +8,14 @@ import pino from 'pino';
 import { pinoHttp } from 'pino-http';
 import { AppModule } from './app.module';
 import { auditContextMiddleware } from './common/audit-context';
-import type { AppConfig } from './config/config';
+import { applyClockSetting, type AppConfig } from './config/config';
 
 /** Every API route starts with this, except the health check (load balancers call `/health`). */
 export const GLOBAL_PREFIX = 'api/v1';
 export const GLOBAL_PREFIX_EXCLUDE = ['health'];
 
 export async function createApp(config: AppConfig): Promise<NestExpressApplication> {
+  applyClockSetting(config);
   const app = await NestFactory.create<NestExpressApplication>(AppModule.forConfig(config), {
     logger: config.NODE_ENV === 'test' ? false : ['error', 'warn'],
     bodyParser: true,

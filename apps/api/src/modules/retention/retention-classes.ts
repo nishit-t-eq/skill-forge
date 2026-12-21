@@ -1,6 +1,7 @@
 import { auditLogFloor, type RetentionDataClass } from '@skillforge/shared';
 import { sql, type Kysely, type RawBuilder, type Transaction } from 'kysely';
 import type { Database } from '../../db/types';
+import { clock } from '../../common/clock';
 
 /**
  * The data classes a retention purge may remove (ADR-022). Each one knows which rows are in scope for a
@@ -33,13 +34,13 @@ export interface DataClassSpec {
 
 /** Start of a YYYY-MM-DD day in UTC. */
 export const startOfUtcDay = (ymd: string) => new Date(`${ymd}T00:00:00.000Z`);
-export const todayUtc = (now = new Date()) => now.toISOString().slice(0, 10);
+export const todayUtc = (now = clock.now()) => now.toISOString().slice(0, 10);
 
 /**
  * The cutoff a batch uses: the job's, and never newer than one year back for the audit log, checked
  * against today's date on every batch (hard floor).
  */
-export function effectiveCutoff(dataClass: RetentionDataClass, cutoff: Date, now = new Date()): Date {
+export function effectiveCutoff(dataClass: RetentionDataClass, cutoff: Date, now = clock.now()): Date {
   if (dataClass !== 'audit_logs') return cutoff;
   const floor = startOfUtcDay(auditLogFloor(todayUtc(now)));
   return cutoff < floor ? cutoff : floor;

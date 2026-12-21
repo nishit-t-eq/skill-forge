@@ -5,6 +5,7 @@ import { AppError } from '../../common/errors';
 import { toUowActor, UnitOfWork } from '../../common/unit-of-work';
 import { DB } from '../../db/database';
 import { newId } from '../../db/ids';
+import { clock } from '../../common/clock';
 
 /** Bundles: ordered sets of published courses that managers assign (spec 4.7). */
 @Injectable()
@@ -136,7 +137,7 @@ export class BundleService {
       );
     }
     await this.uow.run(toUowActor(actor), meta, async (ctx) => {
-      await ctx.tx.updateTable('bundles').set({ deleted_at: new Date() }).where('id', '=', id).execute();
+      await ctx.tx.updateTable('bundles').set({ deleted_at: clock.now() }).where('id', '=', id).execute();
       await ctx.audit({ action: 'bundle.delete', resourceType: 'bundle', resourceId: id, details: { title: b.title } });
     });
   }

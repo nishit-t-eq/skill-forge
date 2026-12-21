@@ -20,6 +20,7 @@ import { ScopeService } from '../iam/scope.service';
 import { verifyPathFor } from './certificate-issuer';
 import { checkSignature } from './certificate-signing';
 import { InternalPdfExporter, type CertificateEntity, type CertificateExporter, type ExportedCertificate } from './exporters';
+import { clock } from '../../common/clock';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -69,7 +70,7 @@ export class CertificateService {
 
   /** Everyone's certificates in the viewer's scope: all for tenant-wide roles, the team for managers. */
   async list(actor: Actor, query: CertificateListQuery): Promise<CertificateListResponse> {
-    const now = new Date();
+    const now = clock.now();
     const scoped = await this.registerQuery(actor, query, now);
     if (!scoped) return { items: [], total: 0, courses: [] };
     const [courses, count, rows] = await Promise.all([
@@ -95,7 +96,7 @@ export class CertificateService {
     query: { status?: CertificateStatus | 'EXPIRING'; expiringWithinDays?: number; courseId?: string; q?: string },
     limit?: number,
   ): Promise<{ total: number; courses: { id: string; title: string }[]; items: (CertificateItem & { employeeCode: string | null; verifyUrl: string })[] }> {
-    const now = new Date();
+    const now = clock.now();
     const scoped = await this.registerQuery(actor, query, now);
     if (!scoped) return { total: 0, courses: [], items: [] };
     let rowsQ = scoped.filtered
@@ -161,14 +162,14 @@ export class CertificateService {
       .where('cert.user_id', '=', actor.userId)
       .orderBy('cert.issued_at', 'desc')
       .execute();
-    const now = new Date();
+    const now = clock.now();
     return rows.map((r) => this.toItem(r as Row, now));
   }
 
   /** The certificate an enrollment earned, for the course details drawer (the caller checks scope). */
   async forEnrollment(enrollmentId: string, db: Kysely<Database> = this.db): Promise<CertificateItem | null> {
     const row = await db.selectFrom('certificates as cert').select([...COLUMNS]).where('cert.enrollment_id', '=', enrollmentId).executeTakeFirst();
-    return row ? this.toItem(row as Row, new Date()) : null;
+    return row ? this.toItem(row as Row, clock.now()) : null;
   }
 
   /** The PDF, for the owner, managers in scope, L&D Admins, Super Admins and Auditors; anyone else gets 404. */
@@ -186,7 +187,7 @@ export class CertificateService {
     return this.uow.run(toUowActor(actor), meta, async (ctx) => {
       const row = (await ctx.tx.selectFrom('certificates as cert').select([...COLUMNS]).where('cert.id', '=', id).forUpdate().executeTakeFirstOrThrow()) as Row;
       if (row.revoked_at) throw AppError.conflict('ALREADY_REVOKED', 'This certificate is already revoked.');
-      const now = new Date();
+      const now = clock.now();
       await ctx.tx.updateTable('certificates').set({ revoked_at: now, revoked_by: actor.userId, revoke_reason: input.reason }).where('id', '=', id).execute();
       const payload = row.payload_json as unknown as CertificatePayload;
       await ctx.audit({
@@ -232,7 +233,7 @@ export class CertificateService {
       courseVersion: p.achievement.course_version,
       issuedAt: iso(row.issued_at)!,
       expiresAt: iso(row.expires_at),
-      status: certificateStatus(row.revoked_at, row.expires_at),
+      status: certificateStatus(row.revoked_at, row.expires_at, clock.now()),
       revokedAt: iso(row.revoked_at),
       issuerName: p.issuer.name,
       signature: this.signatureOf(row),

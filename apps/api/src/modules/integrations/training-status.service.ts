@@ -3,6 +3,7 @@ import { certificateStatus, type TrainingStatusResponse } from '@skillforge/shar
 import { AppError } from '../../common/errors';
 import { DB } from '../../db/database';
 import { todayUtc } from '../matrix/matrix.service';
+import { clock } from '../../common/clock';
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
@@ -85,7 +86,7 @@ export class TrainingStatusService {
       if (a.dueDate && a.dueDate < today && a.courses.some((c) => c.status !== 'PASSED')) a.status = 'OVERDUE';
     }
 
-    const now = new Date();
+    const now = clock.now();
     return {
       employee: { email: user.email, fullName: user.full_name, status: user.status, resourceModel: user.resource_model },
       date: today,

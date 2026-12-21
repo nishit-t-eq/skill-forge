@@ -26,6 +26,7 @@ import type { CertificateIssuer } from '../certificates/certificate-issuer';
 import { appendEvent } from './attempt-events';
 import { LearningService, type EnrollmentRow } from './learning.service';
 import { contentDone } from './progress';
+import { clock } from '../../common/clock';
 
 /** Answer saves allowed per attempt per minute (spec 5.5). */
 export const ANSWER_SAVES_PER_MINUTE = 120;
@@ -84,7 +85,7 @@ export class AttemptService {
       const e = await this.learning.enrollment(actor, enrollmentId, ctx.tx, true);
       const test = e.version.test;
       if (!test) throw AppError.unprocessable('NO_TEST', 'This course has no test.');
-      const now = new Date();
+      const now = clock.now();
       let open = await this.openAttempt(ctx.tx, e.id);
       if (open && expired(open, now)) {
         await this.finish(ctx, e, open, true, now);
@@ -155,7 +156,7 @@ export class AttemptService {
     return this.uow.run(toUowActor(actor), null, async (ctx) => {
       const { attempt, enrollmentId } = await this.attemptFor(actor, attemptId, ctx.tx, true);
       const e = await this.learning.enrollment(actor, enrollmentId, ctx.tx);
-      const now = new Date();
+      const now = clock.now();
       if (attempt.status !== 'IN_PROGRESS') throw AppError.conflict('ATTEMPT_CLOSED', 'This attempt has been submitted.');
       if (expired(attempt, now)) throw AppError.conflict('ATTEMPT_TIME_UP', 'The time for this attempt is up. Your saved answers will be submitted.');
       const draw = attempt.draw!;
@@ -182,7 +183,7 @@ export class AttemptService {
       const e = await this.learning.enrollment(actor, owned.enrollmentId, ctx.tx, true);
       const { attempt } = await this.attemptFor(actor, attemptId, ctx.tx, true);
       if (attempt.status !== 'IN_PROGRESS') throw AppError.conflict('ATTEMPT_CLOSED', 'This attempt has been submitted.');
-      const now = new Date();
+      const now = clock.now();
       await this.finish(ctx, e, attempt, expired(attempt, now), now);
     });
     return this.get(actor, attemptId);
@@ -197,7 +198,7 @@ export class AttemptService {
   }
 
   /** Submits every open attempt whose deadline and grace have passed (worker, every minute). */
-  async submitExpired(now = new Date()): Promise<number> {
+  async submitExpired(now = clock.now()): Promise<number> {
     const due = await this.db
       .selectFrom('attempts')
       .select(['id', 'enrollment_id'])
@@ -289,7 +290,7 @@ export class AttemptService {
       score: a.score == null ? null : Number(a.score),
       passed: a.passed == null ? null : !!a.passed,
       deadlineAt: a.deadline_at ? new Date(a.deadline_at).toISOString() : null,
-      serverNow: new Date().toISOString(),
+      serverNow: clock.now().toISOString(),
       // Built field by field: a frozen question also holds the answer key, explanation and tags.
       questions: draw.questionKeys.map((key) => {
         const q = byKey.get(key)!;

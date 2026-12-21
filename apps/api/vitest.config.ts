@@ -6,6 +6,7 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['src/**/*.test.ts'],
+    setupFiles: ['src/test/setup-clock.ts'],
     fileParallelism: false,
     hookTimeout: 60000,
     testTimeout: 30000,

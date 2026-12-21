@@ -13,10 +13,18 @@ export const API_URL = `http://localhost:${API_PORT}`;
 export const ROOT = resolve(__dirname, '..');
 export const FILE_STORAGE_DIR = resolve(__dirname, '.data/files');
 
+/**
+ * The moment the browser tests run at: inside the demo week (Dec 14–18, 2026), so "overdue", "due soon"
+ * and "today" give the same results on any real date. The API gets it as SKILLFORGE_FIXED_NOW (honoured
+ * only with NODE_ENV test or development) and every page gets it through Playwright's clock.
+ */
+export const FIXED_NOW = '2026-12-16T10:00:00Z';
+
 /** Environment for the API process and for the migrate and seed commands. */
 export function apiEnv(): Record<string, string> {
   return {
     NODE_ENV: 'test',
+    SKILLFORGE_FIXED_NOW: FIXED_NOW,
     PORT: String(API_PORT),
     HOST: '127.0.0.1',
     DATABASE_URL: process.env.E2E_DATABASE_URL ?? 'mysql://skillforge:skillforge@127.0.0.1:3306/skillforge_e2e?allowPublicKeyRetrieval=true',

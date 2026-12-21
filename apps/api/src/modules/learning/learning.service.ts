@@ -29,6 +29,7 @@ import { DB } from '../../db/database';
 import type { Database, EnrollmentStatus } from '../../db/types';
 import { CertificateIssuer } from '../certificates/certificate-issuer';
 import { allowanceSeconds, applyReport, contentDone, enrollmentPercent, markdownSeconds, type UnitsSeen } from './progress';
+import { clock } from '../../common/clock';
 
 /** An enrollment as the learning screens need it, always one of the signed-in employee's own. */
 export interface EnrollmentRow {
@@ -203,7 +204,7 @@ export class LearningService {
       const file = await this.fileFor(ctx.tx, item.assetId, report);
 
       const before = await this.items(e, ctx.tx);
-      const now = new Date();
+      const now = clock.now();
       const percent = await this.recordView(ctx.tx, e, file, report, now);
       const items = before.map((i) => (i.assetId === file.id ? { ...i, percent } : i));
       const wasDone = contentDone(before);
@@ -246,7 +247,7 @@ export class LearningService {
     const rows = await this.stepRows(e.id, ctx.tx);
     this.assertOpen(e, rows, index);
     const file = await this.fileFor(ctx.tx, step.assetId, report);
-    const now = new Date();
+    const now = clock.now();
     const percent = await this.recordView(ctx.tx, e, file, report, now);
     const row = rows.find((r) => r.stepKey === stepKey);
     if (percent >= step.requiredPct && row?.status !== 'DONE') {
@@ -470,7 +471,7 @@ export class LearningService {
         certificate: e.version.certificate,
       },
       attemptId,
-      now: new Date(),
+      now: clock.now(),
     });
     const open = await ctx.tx
       .selectFrom('enrollments')

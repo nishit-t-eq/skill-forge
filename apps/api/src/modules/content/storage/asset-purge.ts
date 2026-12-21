@@ -2,6 +2,7 @@ import { sql } from 'kysely';
 import { UnitOfWork } from '../../../common/unit-of-work';
 import type { DB } from '../../../db/database';
 import type { FileStorage } from './file-storage';
+import { clock } from '../../../common/clock';
 
 export interface PurgeOptions {
   /** Files of assets deleted at least this many days ago are removed (STORAGE_PURGE_AFTER_DAYS). */
@@ -37,7 +38,7 @@ export interface PurgeResult {
 export async function purgeDeletedFiles(db: DB, storage: FileStorage, opts: PurgeOptions): Promise<PurgeResult> {
   const batchSize = opts.batchSize ?? 100;
   const maxPerRun = opts.maxPerRun ?? 2000;
-  const cutoff = new Date((opts.now ?? new Date()).getTime() - opts.afterDays * 24 * 60 * 60 * 1000);
+  const cutoff = new Date((opts.now ?? clock.now()).getTime() - opts.afterDays * 24 * 60 * 60 * 1000);
   const uow = new UnitOfWork(db);
   const result: PurgeResult = { purged: 0, alreadyMissing: 0, bytes: 0, failed: 0 };
   const skip = new Set<string>();
@@ -86,7 +87,7 @@ export async function purgeDeletedFiles(db: DB, storage: FileStorage, opts: Purg
             },
           );
           await storage.remove(asset.storage_key);
-          await ctx.tx.updateTable('content_assets').set({ purged_at: new Date() }).where('id', '=', asset.id).execute();
+          await ctx.tx.updateTable('content_assets').set({ purged_at: clock.now() }).where('id', '=', asset.id).execute();
           await ctx.audit({
             action: 'asset.purge',
             resourceType: 'asset',

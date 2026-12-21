@@ -1,5 +1,6 @@
 import { isIP } from 'node:net';
 import { z } from 'zod';
+import { clock } from '../common/clock';
 
 const bool = z
   .enum(['true', 'false', '1', '0', ''])
@@ -81,6 +82,13 @@ const schema = z.object({
     .max(2000)
     .refine((v) => v.split(',').every((e) => isAllowListEntry(e.trim())), 'WEBHOOK_ALLOW_PRIVATE_HOSTS must list host names, IP addresses or ranges such as 10.20.0.0/16, separated by commas')
     .optional(),
+  // Tests and local development only: pins the server clock to this moment (ISO 8601 with a time zone,
+  // e.g. 2026-12-16T10:00:00Z), so date rules such as "overdue" give the same results every day.
+  // Refused when NODE_ENV is production.
+  SKILLFORGE_FIXED_NOW: z
+    .string()
+    .datetime({ offset: true, message: 'SKILLFORGE_FIXED_NOW must be a date and time such as 2026-12-16T10:00:00Z' })
+    .optional(),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
 });
 
@@ -115,6 +123,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   if (c.AUTH_DEV_LOGIN && c.NODE_ENV === 'production') {
     throw new Error('AUTH_DEV_LOGIN is only allowed when NODE_ENV is explicitly development or test');
   }
+  // Fail closed, like development login: a pinned clock is for tests and local development only.
+  if (c.SKILLFORGE_FIXED_NOW && c.NODE_ENV === 'production') {
+    throw new Error('SKILLFORGE_FIXED_NOW is only allowed when NODE_ENV is explicitly development or test');
+  }
   if (!c.CERT_SIGNING_SECRET && c.NODE_ENV === 'production') {
     throw new Error('Invalid configuration: CERT_SIGNING_SECRET is required in production (at least 32 characters; generate with: openssl rand -base64 48)');
   }
@@ -133,4 +145,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const cookieSecure = cleaned.COOKIE_SECURE === undefined ? !appBaseUrl.startsWith('http://') : c.COOKIE_SECURE;
   const certSecret = c.CERT_SIGNING_SECRET ?? DEV_CERT_SIGNING_SECRET;
   return { ...c, CERT_SIGNING_SECRET: certSecret, APP_BASE_URL: appBaseUrl, GOOGLE_REDIRECT_URI: googleRedirectUri, googleEnabled, cookieSecure, emailEnabled };
+}
+
+/**
+ * Pins the server clock when SKILLFORGE_FIXED_NOW is set (development and tests only; loadConfig refuses
+ * it in production). Does nothing otherwise, so a clock pinned by a test stays pinned.
+ */
+export function applyClockSetting(config: Pick<AppConfig, 'NODE_ENV' | 'SKILLFORGE_FIXED_NOW'>): void {
+  if (!config.SKILLFORGE_FIXED_NOW) return;
+  if (config.NODE_ENV === 'production') throw new Error('SKILLFORGE_FIXED_NOW is only allowed when NODE_ENV is explicitly development or test');
+  clock.pin(config.SKILLFORGE_FIXED_NOW);
 }

@@ -1,5 +1,18 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, type APIRequestContext, type Page } from '@playwright/test';
+import { test as base, expect, type APIRequestContext, type Page } from '@playwright/test';
+import { FIXED_NOW } from '../env';
+
+/**
+ * Playwright's `test`, with every page's clock pinned to the same moment as the API's (FIXED_NOW), so
+ * "today" on the page matches "today" on the server. Timers keep running. Use this `test` in every spec.
+ */
+export const test = base.extend({
+  page: async ({ page }, use) => {
+    await page.clock.setFixedTime(new Date(FIXED_NOW));
+    await use(page);
+  },
+});
+export { expect };
 
 /** Demo accounts are `<who>@skillforge.test` (README "Local development"). */
 export const email = (who: string) => `${who}@skillforge.test`;

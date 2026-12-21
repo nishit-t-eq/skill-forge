@@ -6,6 +6,7 @@ import { toUowActor, UnitOfWork } from '../../common/unit-of-work';
 import { DB } from '../../db/database';
 import { newId } from '../../db/ids';
 import { displayPrefix, generateApiKey, hashApiKey } from '../iam/api-key-auth';
+import { clock } from '../../common/clock';
 
 const iso = (d: Date | string | null) => (d === null ? null : new Date(d).toISOString());
 
@@ -22,7 +23,7 @@ interface KeyRow {
   creator_name: string | null;
 }
 
-function toItem(r: KeyRow, now = new Date()): ApiKeyItem {
+function toItem(r: KeyRow, now = clock.now()): ApiKeyItem {
   return {
     id: r.id,
     name: r.name,
@@ -61,7 +62,7 @@ export class ApiKeyService {
   async create(actor: Actor, input: CreateApiKeyInput, meta: RequestMeta): Promise<CreatedApiKey> {
     // The key works until the end of the chosen day (UTC).
     const expiresAt = input.expiresOn ? new Date(`${input.expiresOn}T23:59:59.999Z`) : null;
-    if (expiresAt && expiresAt.getTime() <= Date.now()) throw AppError.unprocessable('EXPIRY_IN_PAST', 'The expiry date must be today or later.');
+    if (expiresAt && expiresAt.getTime() <= clock.ms()) throw AppError.unprocessable('EXPIRY_IN_PAST', 'The expiry date must be today or later.');
     const { publicId, token } = generateApiKey();
     const id = newId();
     const scopes = [...new Set(input.scopes)].sort();
@@ -82,7 +83,7 @@ export class ApiKeyService {
       const key = await ctx.tx.selectFrom('api_keys').select(['id', 'name', 'public_id', 'revoked_at']).where('id', '=', id).where('tenant_id', '=', actor.tenantId).forUpdate().executeTakeFirst();
       if (!key) throw AppError.notFound('API key');
       if (key.revoked_at) throw AppError.conflict('ALREADY_REVOKED', 'This API key was already revoked.');
-      await ctx.tx.updateTable('api_keys').set({ revoked_at: new Date(), revoked_by: actor.userId }).where('id', '=', id).execute();
+      await ctx.tx.updateTable('api_keys').set({ revoked_at: clock.now(), revoked_by: actor.userId }).where('id', '=', id).execute();
       await ctx.audit({ action: 'api_key.revoke', resourceType: 'api_key', resourceId: id, details: { name: key.name, prefix: displayPrefix(key.public_id) } });
     });
     const row = await this.query().where('k.id', '=', id).executeTakeFirstOrThrow();

@@ -24,6 +24,7 @@ import { newId } from '../../db/ids';
 import { PasswordService } from '../iam/password.service';
 import { openArchive } from './retention-archive';
 import { approxBytes, DATA_CLASSES, startOfUtcDay, todayUtc } from './retention-classes';
+import { clock } from '../../common/clock';
 
 const JOB_LIST_LIMIT = 50;
 const isDuplicate = (err: unknown) => (err as { code?: string } | null)?.code === 'ER_DUP_ENTRY';
@@ -98,6 +99,7 @@ export class RetentionService {
             dry_run_counts: JSON.stringify(measured),
             archive_requested: input.archive,
             confirmation_phrase: phrase,
+            created_at: clock.now(),
             expected_row_count: measured.rows,
             approx_bytes: measured.approxBytes,
             status: 'QUEUED',

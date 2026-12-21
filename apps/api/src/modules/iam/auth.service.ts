@@ -7,6 +7,7 @@ import { DB } from '../../db/database';
 import { newId } from '../../db/ids';
 import type { User } from '../../db/types';
 import { loadRolesAndPermissions } from './role-permissions';
+import { clock } from '../../common/clock';
 
 export interface GoogleIdentity {
   sub: string;
@@ -188,7 +189,7 @@ export class AuthService {
 
   async recordLogin(user: User, action: string, meta: RequestMeta) {
     await this.uow.run({ tenantId: user.tenant_id, userId: user.id, email: user.email }, meta, async (ctx) => {
-      await ctx.tx.updateTable('users').set({ last_login_at: new Date() }).where('id', '=', user.id).execute();
+      await ctx.tx.updateTable('users').set({ last_login_at: clock.now() }).where('id', '=', user.id).execute();
       await ctx.audit({ action, resourceType: 'user', resourceId: user.id });
     });
   }

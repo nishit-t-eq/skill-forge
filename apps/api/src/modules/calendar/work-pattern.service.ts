@@ -16,6 +16,7 @@ import { newId } from '../../db/ids';
 import type { Database } from '../../db/types';
 import { ScopeService } from '../iam/scope.service';
 import { HolidayService } from './holiday.service';
+import { clock } from '../../common/clock';
 
 interface PatternRow {
   user_id: string;
@@ -169,7 +170,7 @@ export class WorkPatternService {
       resourceId: userId,
       details: { effectiveFrom: input.effectiveFrom, hours, previousHours: previous ? toHours(previous) : [...DEFAULT_WORK_WEEK] },
     });
-    return { id, effectiveFrom: input.effectiveFrom, hours, createdAt: new Date().toISOString() };
+    return { id, effectiveFrom: input.effectiveFrom, hours, createdAt: clock.now().toISOString() };
   }
 
   private async assertVisible(actor: Actor, userId: string): Promise<void> {

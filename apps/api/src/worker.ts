@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import pino from 'pino';
-import { loadConfig } from './config/config';
+import { applyClockSetting, loadConfig } from './config/config';
 import { createDatabase } from './db/database';
 import { purgeDeletedFiles } from './modules/content/storage/asset-purge';
 import { LocalDiskStorage } from './modules/content/storage/local-disk.storage';
@@ -31,6 +31,7 @@ const WEBHOOK_SEND_EVERY_MS = 5 * 1000;
  */
 async function main() {
   const config = loadConfig();
+  applyClockSetting(config);
   const log = pino({ level: config.LOG_LEVEL, base: { process: 'worker' } });
   // The relay holds one connection for its transaction while handlers use others.
   const db = createDatabase(config.DATABASE_URL, 4);

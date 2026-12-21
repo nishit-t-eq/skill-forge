@@ -14,6 +14,7 @@ import { toUowActor, UnitOfWork } from '../../common/unit-of-work';
 import { DB } from '../../db/database';
 import { newId } from '../../db/ids';
 import { LearningService, type EnrollmentRow } from './learning.service';
+import { clock } from '../../common/clock';
 
 /**
  * Flashcard sessions and answers (spec Part 3 section 4.2, ADR-017). The server chooses the cards and
@@ -48,10 +49,10 @@ export class FlashcardService {
       });
       await ctx.tx
         .insertInto('flashcard_sessions')
-        .values({ id: newId(), tenant_id: e.tenantId, enrollment_id: e.id, card_count: cards.length })
+        .values({ id: newId(), tenant_id: e.tenantId, enrollment_id: e.id, card_count: cards.length, started_at: clock.now() })
         .execute();
       if (e.status === 'NOT_STARTED') {
-        await ctx.tx.updateTable('enrollments').set({ status: 'IN_PROGRESS', started_at: new Date() }).where('id', '=', e.id).execute();
+        await ctx.tx.updateTable('enrollments').set({ status: 'IN_PROGRESS', started_at: clock.now() }).where('id', '=', e.id).execute();
       }
       return { cards, summary };
     });
@@ -67,7 +68,7 @@ export class FlashcardService {
       const locked = this.learning.flashcardSummary(e, items, before).lockedReason;
       if (locked) throw AppError.conflict('FLASHCARDS_LOCKED', locked);
 
-      const now = new Date();
+      const now = clock.now();
       const next = applyAnswer(before.get(input.cardKey) ?? newCardState(input.cardKey), input.answer, now);
       const values = {
         box: next.box,

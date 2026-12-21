@@ -1,5 +1,4 @@
-import { expect, test } from '@playwright/test';
-import { DEMO_WEEK, signIn } from './helpers';
+import { DEMO_WEEK, expect, signIn, test } from './helpers';
 
 test.describe('Weekly Matrix (spec 17.4 #2 and #3)', () => {
   test('renders the demo week with stacks, managers, models and blocks; the theme switch works', async ({ page }) => {

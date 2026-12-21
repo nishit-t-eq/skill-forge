@@ -4,6 +4,7 @@ import { UnitOfWork } from '../../common/unit-of-work';
 import type { DB } from '../../db/database';
 import { ArchiveWriter, freeBytes, type FinishedArchive } from './retention-archive';
 import { DATA_CLASSES, effectiveCutoff, startOfUtcDay } from './retention-classes';
+import { clock } from '../../common/clock';
 
 /** A RUNNING job without a heartbeat for this long is taken as stopped (the worker died). */
 export const PURGE_STALE_MS = 10 * 60 * 1000;
@@ -37,7 +38,7 @@ const shortError = (err: unknown) => (err instanceof Error ? err.message : Strin
  * Returns null when no job was waiting.
  */
 export async function runNextPurge(db: DB, opts: PurgeRunOptions): Promise<PurgeRunResult | null> {
-  const now = opts.now ?? (() => new Date());
+  const now = opts.now ?? (() => clock.now());
   const next = await db.selectFrom('purge_jobs').select('id').where('status', '=', 'QUEUED').orderBy('created_at').limit(1).executeTakeFirst();
   if (!next) return null;
   const claimed = await db
@@ -132,7 +133,7 @@ export async function runNextPurge(db: DB, opts: PurgeRunOptions): Promise<Purge
  * Marks RUNNING jobs whose worker stopped (no heartbeat for 10 minutes) as failed, so the company can
  * start a new purge. Rows already deleted stay deleted; the archive is left as `<name>.jsonl.gz.part`.
  */
-export async function failStalePurges(db: DB, now = new Date()): Promise<number> {
+export async function failStalePurges(db: DB, now = clock.now()): Promise<number> {
   const stale = await db
     .selectFrom('purge_jobs')
     .select(['id', 'tenant_id', 'data_class', 'cutoff_date', 'deleted_row_count'])

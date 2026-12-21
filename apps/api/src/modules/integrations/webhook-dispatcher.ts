@@ -18,6 +18,7 @@ import type { DB } from '../../db/database';
 import type { DomainEvent } from '../../worker/outbox-relay';
 import { blockedAddressReason, guardedLookup, parseAllowList, type TargetPolicy } from './ssrf';
 import { decryptWebhookSecret, signWebhook, webhookEncryptionKey } from './webhook-secret';
+import { clock } from '../../common/clock';
 
 /** A claimed delivery is held this long by one worker before another may try it (crash safety). */
 const CLAIM_LEASE_MINUTES = 2;
@@ -67,7 +68,7 @@ export class WebhookDispatcher {
   constructor(
     private readonly db: DB,
     private readonly opts: WebhookDispatcherOptions,
-    private readonly now: () => Date = () => new Date(),
+    private readonly now: () => Date = () => clock.now(),
   ) {}
 
   static fromConfig(db: DB, config: AppConfig, now?: () => Date): WebhookDispatcher {
@@ -110,7 +111,7 @@ export class WebhookDispatcher {
     await this.db
       .insertInto('webhook_deliveries')
       .ignore() // relayed again after a restart: the unique key keeps one delivery per endpoint
-      .values(subs.map((s) => ({ tenant_id: event.tenant_id, subscription_id: s.id, domain_event_id: event.id, event_type: type, body, next_retry_at: this.now() })))
+      .values(subs.map((s) => ({ tenant_id: event.tenant_id, subscription_id: s.id, domain_event_id: event.id, event_type: type, body, next_retry_at: this.now(), created_at: this.now() })))
       .execute();
   };
 
@@ -215,7 +216,7 @@ export class WebhookDispatcher {
     });
     const inserted = await this.db
       .insertInto('webhook_deliveries')
-      .values({ tenant_id: tenantId, subscription_id: sub.id, domain_event_id: null, event_type: WEBHOOK_TEST_EVENT, body, is_test: 1, attempts: 1, last_attempt_at: now, next_retry_at: null })
+      .values({ tenant_id: tenantId, subscription_id: sub.id, domain_event_id: null, event_type: WEBHOOK_TEST_EVENT, body, is_test: 1, attempts: 1, last_attempt_at: now, next_retry_at: null, created_at: now })
       .executeTakeFirstOrThrow();
     const id = Number(inserted.insertId);
     const outcome = await this.deliver({ id, tenant_id: tenantId, subscription_id: sub.id, event_type: WEBHOOK_TEST_EVENT, body, is_test: 1, attempts: 1 });
@@ -297,6 +298,7 @@ export class WebhookDispatcher {
             resource_type: 'webhook',
             resource_id: subId,
             details: JSON.stringify({ name, consecutiveFailures: WEBHOOK_AUTO_DISABLE_AFTER }),
+            created_at: this.now(),
           })
           .execute();
       }

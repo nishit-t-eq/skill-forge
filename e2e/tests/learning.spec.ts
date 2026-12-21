@@ -1,6 +1,7 @@
-import { expect, test, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { SECURITY_QUESTIONS } from '../../apps/api/src/seed/demo-tests';
-import { signIn } from './helpers';
+import { FIXED_NOW } from '../env';
+import { expect, signIn, test } from './helpers';
 
 /** The right options for each Security Awareness question, read from the demo data. */
 const RIGHT_ANSWERS = new Map(SECURITY_QUESTIONS.map((q) => [q.prompt, q.options.filter((o) => o.isCorrect).map((o) => o.text)]));
@@ -62,6 +63,7 @@ test.describe('My Learning (spec 17.4 #4, #5 and #6)', () => {
 
     // The public check works without signing in.
     const visitor = await page.context().browser()!.newPage();
+    await visitor.clock.setFixedTime(new Date(FIXED_NOW));
     await visitor.goto(new URL(href!, page.url()).toString());
     await expect(visitor.getByText('Valid certificate')).toBeVisible();
     await expect(visitor.getByText('OMAR FARUK')).toBeVisible();

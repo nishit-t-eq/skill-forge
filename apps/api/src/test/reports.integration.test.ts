@@ -6,6 +6,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DB } from '../db/database';
 import { bootApp, login, resetDatabase } from './helpers';
+import { clock } from '../common/clock';
 
 const WEEK = { from: '2026-12-14', to: '2026-12-18' };
 
@@ -177,7 +178,7 @@ describe('reports and exports (ADR-019)', () => {
 
     it('finds certificates expiring within the chosen number of days', async () => {
       // Liam's Security Awareness certificate (12 months) expires 2027-12-04.
-      const days = Math.ceil((Date.parse('2027-12-05T00:00:00Z') - Date.now()) / 86_400_000);
+      const days = Math.ceil((Date.parse('2027-12-05T00:00:00Z') - clock.ms()) / 86_400_000);
       expect((await preview('lnd', 'certificate-register', { status: 'EXPIRING', expiringWithinDays: '30' })).total).toBe(0);
       if (days <= 365) {
         const soon = await preview('lnd', 'certificate-register', { status: 'EXPIRING', expiringWithinDays: String(days) });

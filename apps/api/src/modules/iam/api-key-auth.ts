@@ -7,6 +7,7 @@ import { AppError } from '../../common/errors';
 import { REDIS } from '../../common/redis';
 import type { UowActor } from '../../common/unit-of-work';
 import { DB } from '../../db/database';
+import { clock } from '../../common/clock';
 
 /** The company system calling with an API key (ADR-023). Set on the request instead of `actor`. */
 export interface ApiKeyCaller {
@@ -80,7 +81,7 @@ export class ApiKeyAuthenticator {
     const expected = Buffer.from(row?.secret_sha256 ?? '0'.repeat(64), 'hex');
     const given = Buffer.from(hashApiKey(token), 'hex');
     if (!row || !timingSafeEqual(expected, given)) throw invalid();
-    if (row.revoked_at || (row.expires_at && new Date(row.expires_at).getTime() <= Date.now())) throw invalid();
+    if (row.revoked_at || (row.expires_at && new Date(row.expires_at).getTime() <= clock.ms())) throw invalid();
 
     const windowId = Math.floor(Date.now() / 60000);
     const rlKey = `rl:apikey:${row.id}:${windowId}`;
@@ -93,10 +94,10 @@ export class ApiKeyAuthenticator {
     }
 
     // At most one write a minute per key.
-    if (!row.last_used_at || Date.now() - new Date(row.last_used_at).getTime() > 60_000) {
+    if (!row.last_used_at || clock.ms() - new Date(row.last_used_at).getTime() > 60_000) {
       await this.db
         .updateTable('api_keys')
-        .set({ last_used_at: new Date() })
+        .set({ last_used_at: clock.now() })
         .where('id', '=', row.id)
         .execute();
     }

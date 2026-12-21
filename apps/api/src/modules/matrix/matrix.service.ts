@@ -15,12 +15,14 @@ import { DB } from '../../db/database';
 import { HolidayService } from '../calendar/holiday.service';
 import { WorkPatternService } from '../calendar/work-pattern.service';
 import { ScopeService } from '../iam/scope.service';
+import { clock } from '../../common/clock';
 
 /** A matrix block plus whether its training is done (for reports). */
 export type DayBlock = MatrixBlock & { completed: boolean };
 
+/** Today's date in UTC, from the server clock. */
 export function todayUtc(): string {
-  return new Date().toISOString().slice(0, 10);
+  return clock.todayUtc();
 }
 
 /**

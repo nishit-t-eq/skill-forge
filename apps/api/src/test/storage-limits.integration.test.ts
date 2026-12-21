@@ -12,6 +12,7 @@ import { FILE_STORAGE, type FileStorage } from '../modules/content/storage/file-
 import { UploadLimiter } from '../modules/content/upload-limiter';
 import { pdf, png } from './fixtures/files';
 import { bootApp, login, resetDatabase, TEST_FILE_DIR, testConfig } from './helpers';
+import { clock } from '../common/clock';
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -129,7 +130,7 @@ describe('storage limits and purge of deleted files', () => {
     for (const a of [old, gone, inVersion, recent]) {
       await request(app.getHttpServer()).delete(`/api/v1/assets/${a.id}`).set({ authorization: `Bearer ${lnd.token}` }).expect(204);
     }
-    const now = new Date();
+    const now = clock.now();
     await db
       .updateTable('content_assets')
       .set({ deleted_at: new Date(now.getTime() - 31 * DAY) })

@@ -7,6 +7,7 @@ import { AppError } from '../../common/errors';
 import { parse } from '../../common/zod';
 import { writeCsv, writeXlsx } from './export-writers';
 import { ReportsService } from './reports.service';
+import { clock } from '../../common/clock';
 
 function reportKey(value: string): ExportKey {
   if (!(EXPORT_KEYS as readonly string[]).includes(value)) throw AppError.notFound('Report');
@@ -57,7 +58,7 @@ export class ReportsController {
       else
         await writeXlsx(
           res,
-          { title: run.title, generatedAt: new Date(), generatedBy: actor.email, rowCount: run.total, filters: run.filterLabels, help: run.help },
+          { title: run.title, generatedAt: clock.now(), generatedBy: actor.email, rowCount: run.total, filters: run.filterLabels, help: run.help },
           run.columns,
           run.rows(),
         );

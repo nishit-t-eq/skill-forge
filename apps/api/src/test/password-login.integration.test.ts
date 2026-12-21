@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DB } from '../db/database';
 import { DEMO_DOMAIN } from '../seed/demo-seed';
 import { bootApp, login, resetDatabase, testConfig } from './helpers';
+import { clock } from '../common/clock';
 
 const GOOD = 'river lantern copper ninety';
 const NEWER = 'maple orbit violet harbour';
@@ -46,7 +47,7 @@ describe('password sign-in (ADR-015)', () => {
 
   it('goes from a temporary password to a chosen one, then signs in normally', async () => {
     const { temporaryPassword, expiresAt } = await setTemporary('lnd', users.ravi!);
-    expect(new Date(expiresAt).getTime()).toBeGreaterThan(Date.now() + 71 * 3600 * 1000);
+    expect(new Date(expiresAt).getTime()).toBeGreaterThan(clock.ms() + 71 * 3600 * 1000);
 
     const step = await signIn(email('ravi'), temporaryPassword).expect(200);
     expect(step.body).toMatchObject({ passwordChangeRequired: true, email: email('ravi') });
@@ -107,7 +108,7 @@ describe('password sign-in (ADR-015)', () => {
 
   it('refuses an expired temporary password', async () => {
     const { temporaryPassword } = await setTemporary('lnd', users.kiran!);
-    await db.updateTable('users').set({ password_expires_at: new Date(Date.now() - 1000) }).where('id', '=', users.kiran!).execute();
+    await db.updateTable('users').set({ password_expires_at: new Date(clock.ms() - 1000) }).where('id', '=', users.kiran!).execute();
     const res = await signIn(email('kiran'), temporaryPassword).expect(401);
     expect(res.body.error.code).toBe('TEMPORARY_EXPIRED');
   });

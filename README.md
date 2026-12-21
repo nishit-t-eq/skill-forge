@@ -313,6 +313,12 @@ After changing an API route, a request schema, a role's permissions or the menu,
 regenerated files (runbook section 20).
 API integration tests use the `skillforge_test` database and Redis database 1 (override with `TEST_DATABASE_URL` / `TEST_REDIS_URL`). They drop and recreate all tables in the test database.
 
+Tests do not depend on today's date. The demo data is fixed to the week Dec 14–18, 2026, so every API test runs with
+the server clock pinned to Wednesday 2026-12-16 10:00 UTC (`apps/api/src/test/setup-clock.ts`); the clock still moves
+forward from there. Server code reads the time from `clock` (`apps/api/src/common/clock.ts`), never from `new Date()`,
+for anything date-based (overdue, due soon, today, expiry, retention cutoffs, timestamps it writes). A test that needs
+another moment calls `clock.pin(...)` and pins `TEST_NOW` again afterwards.
+
 ### Browser tests (end to end)
 ```bash
 pnpm e2e
@@ -324,7 +330,8 @@ password, and an accessibility check (axe, WCAG 2.1 A and AA; serious and critic
 They are not part of `pnpm test`; CI runs them in the `e2e` job.
 
 `pnpm e2e` builds everything, then Playwright starts its own servers and stops them at the end:
-- the built API on port 3100 with `NODE_ENV=test` and `AUTH_DEV_LOGIN=true`, on a fresh database: every run migrates
+- the built API on port 3100 with `NODE_ENV=test`, `AUTH_DEV_LOGIN=true` and the clock pinned to 2026-12-16 10:00 UTC
+  (`SKILLFORGE_FIXED_NOW`; every browser page gets the same time through Playwright's clock), on a fresh database: every run migrates
   `skillforge_e2e` and loads the demo data with `seed:demo --reset`, so **never point it at a database you want to keep**;
 - the production build of the web app with `vite preview` on port 4173, which sends `/api` to that API.
 

@@ -6,6 +6,7 @@ import { newId } from '../../db/ids';
 import type { DomainEvent } from '../../worker/outbox-relay';
 import { renderEmail, type TemplateData } from './email-templates';
 import { shortMailError, smtpTransport, type MailTransport } from './mail-transport';
+import { clock } from '../../common/clock';
 
 /** How long a claimed email is held by one worker before another may try it (crash safety). */
 const CLAIM_LEASE_MINUTES = 10;
@@ -46,7 +47,7 @@ export class EmailNotifier {
     private readonly opts: EmailNotifierOptions,
     /** The mail server connection; null when email is off. Replaced by a fake in tests. */
     public transport: MailTransport | null,
-    private readonly now: () => Date = () => new Date(),
+    private readonly now: () => Date = () => clock.now(),
   ) {}
 
   static fromConfig(db: DB, config: AppConfig, transport: MailTransport | null = smtpTransport(config)): EmailNotifier {
@@ -99,6 +100,7 @@ export class EmailNotifier {
           status: skip ? 'SKIPPED' : 'PENDING',
           skip_reason: skip,
           next_attempt_at: this.now(),
+          created_at: this.now(),
         })
         .execute();
     } catch (err) {

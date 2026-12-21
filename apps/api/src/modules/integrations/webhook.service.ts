@@ -24,6 +24,7 @@ import { newId } from '../../db/ids';
 import { checkTargetAddress } from './ssrf';
 import { WebhookDispatcher, type SendOutcome } from './webhook-dispatcher';
 import { encryptWebhookSecret, generateWebhookSecret, webhookEncryptionKey } from './webhook-secret';
+import { clock } from '../../common/clock';
 
 const iso = (d: Date | string | null) => (d === null ? null : new Date(d).toISOString());
 
@@ -150,7 +151,7 @@ export class WebhookService {
       if (input.active !== undefined && input.active !== Boolean(sub.is_active)) {
         changes.active = { before: Boolean(sub.is_active), after: input.active };
         set.is_active = input.active ? 1 : 0;
-        Object.assign(set, input.active ? { consecutive_failures: 0, disabled_at: null, disabled_reason: null } : { disabled_at: new Date(), disabled_reason: null });
+        Object.assign(set, input.active ? { consecutive_failures: 0, disabled_at: null, disabled_reason: null } : { disabled_at: clock.now(), disabled_reason: null });
       }
       if (Object.keys(set).length > 0) await ctx.tx.updateTable('webhook_subscriptions').set(set).where('id', '=', id).execute();
       await ctx.audit({ action: 'webhook.update', resourceType: 'webhook', resourceId: id, details: { name: sub.name, changes } });
@@ -173,7 +174,7 @@ export class WebhookService {
   async remove(actor: Actor, id: string, meta: RequestMeta): Promise<void> {
     await this.uow.run(toUowActor(actor), meta, async (ctx) => {
       const sub = await this.locked(ctx, actor, id);
-      await ctx.tx.updateTable('webhook_subscriptions').set({ deleted_at: new Date(), is_active: 0 }).where('id', '=', id).execute();
+      await ctx.tx.updateTable('webhook_subscriptions').set({ deleted_at: clock.now(), is_active: 0 }).where('id', '=', id).execute();
       await ctx.tx
         .updateTable('webhook_deliveries')
         .set({ status: 'FAILED', last_error: 'The endpoint was deleted.', next_retry_at: null })

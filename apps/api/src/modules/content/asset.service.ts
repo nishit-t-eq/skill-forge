@@ -22,6 +22,7 @@ import { loadRolesAndPermissions } from '../iam/role-permissions';
 import type { IncomingFile } from './multipart';
 import { isDocx, isUtf8Prefix, mp4DurationSeconds, pdfPageCount, sniffKind } from './storage/file-sniff';
 import { FILE_STORAGE, type FileStorage, FileTooLargeError, type TempFile } from './storage/file-storage';
+import { clock } from '../../common/clock';
 
 const MAX_MARKDOWN_BYTES = 5 * 1024 * 1024;
 const MB = 1024 * 1024;
@@ -247,7 +248,7 @@ export class AssetService {
       );
     }
     await this.uow.run(toUowActor(actor), meta, async (ctx) => {
-      await ctx.tx.updateTable('content_assets').set({ deleted_at: new Date() }).where('id', '=', id).execute();
+      await ctx.tx.updateTable('content_assets').set({ deleted_at: clock.now() }).where('id', '=', id).execute();
       await ctx.audit({
         action: 'asset.delete',
         resourceType: 'asset',

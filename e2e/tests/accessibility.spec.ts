@@ -1,5 +1,4 @@
-import { expect, test } from '@playwright/test';
-import { DEMO_WEEK, expectNoSeriousA11yViolations, signIn } from './helpers';
+import { DEMO_WEEK, expect, expectNoSeriousA11yViolations, signIn, test } from './helpers';
 
 /** Automated accessibility check (axe, WCAG 2.1 A and AA rules): no serious or critical problems on the main pages. */
 test.describe('Accessibility', () => {

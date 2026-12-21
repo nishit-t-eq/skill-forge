@@ -16,10 +16,11 @@ import { failStalePurges, runNextPurge } from '../modules/retention/purge-runner
 import { pdf as pdfFile } from './fixtures/files';
 import { bootApp, login, resetDatabase, TEST_FILE_DIR } from './helpers';
 import { publishCourse } from './learning-fixtures';
+import { clock } from '../common/clock';
 
 const PASSWORD = 'Retention-check-2026!';
 const OLD = new Date('2015-03-01T10:00:00Z');
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => clock.now().toISOString().slice(0, 10);
 
 describe('retention console (ADR-022)', () => {
   let app: NestExpressApplication;
@@ -109,7 +110,7 @@ describe('retention console (ADR-022)', () => {
     const a = await addAttempt('PASSED', 3);
     const b = await addAttempt('FAILED', 2);
     const running = await addAttempt('IN_PROGRESS', 2);
-    const late = await addAttempt('PASSED', 2, OLD, new Date()); // has an event after the cutoff: kept whole
+    const late = await addAttempt('PASSED', 2, OLD, clock.now()); // has an event after the cutoff: kept whole
 
     const preview = async (dataClass: string) =>
       (await http().post('/api/v1/retention/preview').set(as('admin')).send({ dataClass, window: '5y' }).expect(200)).body as RetentionPreview;
@@ -296,7 +297,7 @@ describe('retention console (ADR-022)', () => {
   it('marks a purge whose worker stopped as failed, so a new one can start', async () => {
     await db
       .insertInto('purge_jobs')
-      .values({ id: newId(), tenant_id: tenantId, requested_by: users.admin!, data_class: 'domain_events', cutoff_date: '2020-01-01', dry_run_counts: '{}', confirmation_phrase: 'x', expected_row_count: 0, approx_bytes: 0, status: 'RUNNING', started_at: new Date(Date.now() - 3600_000) })
+      .values({ id: newId(), tenant_id: tenantId, requested_by: users.admin!, data_class: 'domain_events', cutoff_date: '2020-01-01', dry_run_counts: '{}', confirmation_phrase: 'x', expected_row_count: 0, approx_bytes: 0, status: 'RUNNING', started_at: new Date(clock.ms() - 3600_000) })
       .execute();
     expect(await failStalePurges(db)).toBe(1);
     const job = await db.selectFrom('purge_jobs').selectAll().executeTakeFirstOrThrow();
@@ -311,7 +312,7 @@ describe('retention console (ADR-022)', () => {
     expect(deleted[0]).toMatchObject({ id: course.courseId, title: 'Restore drill', publishedVersions: 1, purgedFiles: [] });
     await http().get('/api/v1/courses/deleted').set(as('manager.eng')).expect(403);
 
-    await db.updateTable('content_assets').set({ purged_at: new Date() }).where('id', '=', course.assetIds[0]!).execute();
+    await db.updateTable('content_assets').set({ purged_at: clock.now() }).where('id', '=', course.assetIds[0]!).execute();
     expect((await http().get('/api/v1/courses/deleted').set(as('lnd')).expect(200)).body[0].purgedFiles).toEqual(['drill.pdf']);
     const refused = await http().post(`/api/v1/courses/${course.courseId}/restore`).set(as('lnd')).expect(409);
     expect(refused.body.error).toMatchObject({ code: 'FILES_PURGED' });
@@ -325,7 +326,7 @@ describe('retention console (ADR-022)', () => {
     expect((await audits('course.restore'))[0]).toMatchObject({ actor_id: users.lnd, resource_id: course.courseId });
 
     const bundleId = newId();
-    await db.insertInto('bundles').values({ id: bundleId, tenant_id: tenantId, title: 'Old starter pack', created_by: users.lnd!, deleted_at: new Date() }).execute();
+    await db.insertInto('bundles').values({ id: bundleId, tenant_id: tenantId, title: 'Old starter pack', created_by: users.lnd!, deleted_at: clock.now() }).execute();
     await db.insertInto('bundle_items').values({ id: newId(), bundle_id: bundleId, course_id: course.courseId, sequence_order: 1 }).execute();
     const bundles = (await http().get('/api/v1/bundles/deleted').set(as('lnd')).expect(200)).body;
     expect(bundles).toEqual([expect.objectContaining({ id: bundleId, title: 'Old starter pack', courseCount: 1 })]);

@@ -23,6 +23,7 @@ import { DB } from '../../db/database';
 import { newId } from '../../db/ids';
 import type { Database } from '../../db/types';
 import { LearningService, type EnrollmentRow, type StepRow } from './learning.service';
+import { clock } from '../../common/clock';
 
 /**
  * Guided Learning steps for the learner (spec Part 3 section 5.2, ADR-017). Steps open one at a time,
@@ -92,7 +93,7 @@ export class GuidedService {
       const { e, step, row } = await this.openStep(ctx, actor, id, key);
       if (step.type !== 'READING' || step.assetId)
         throw AppError.unprocessable('NOT_A_TEXT_STEP', 'Only a text Reading step is marked done this way.');
-      const now = new Date();
+      const now = clock.now();
       if (row?.status !== 'DONE') await this.learning.markStepDone(ctx, e, step, now, {});
       return this.result(ctx, e, now, true);
     });
@@ -107,7 +108,7 @@ export class GuidedService {
       if (unknown.length > 0) throw AppError.unprocessable('UNKNOWN_QUESTION', 'Some answers are for questions that are not in this step.');
 
       const grade = gradeCheckpoint(step.questions, input.answers, step.passPct);
-      const now = new Date();
+      const now = clock.now();
       const tries = (row?.tries ?? 0) + 1;
       const best = Math.max(row?.bestScore ?? 0, grade.score);
       await ctx.tx
@@ -153,7 +154,7 @@ export class GuidedService {
           length: input.text.length,
         });
       }
-      const now = new Date();
+      const now = clock.now();
       await this.learning.markStepDone(ctx, e, step, now, { reflection_text: input.text });
       // The audit entry has the length, never the text.
       await ctx.audit({

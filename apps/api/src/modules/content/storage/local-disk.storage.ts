@@ -7,6 +7,7 @@ import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { v4 as uuidv4 } from 'uuid';
 import { type ByteRange, type FileStorage, FileTooLargeError, type TempFile } from './file-storage';
+import { clock } from '../../../common/clock';
 
 const HEAD_BYTES = 4096;
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -58,7 +59,7 @@ export class LocalDiskStorage implements FileStorage {
   }
 
   async commit(temp: TempFile, tenantId: string): Promise<string> {
-    const now = new Date();
+    const now = clock.now();
     const key = `tenants/${tenantId}/assets/${now.getUTCFullYear()}/${String(now.getUTCMonth() + 1).padStart(2, '0')}/${uuidv4()}`;
     const target = this.resolveKey(key);
     await mkdir(join(target, '..'), { recursive: true, mode: 0o750 });

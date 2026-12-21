@@ -11,6 +11,7 @@ import { WebhookDispatcher } from '../modules/integrations/webhook-dispatcher';
 import { todayUtc } from '../modules/matrix/matrix.service';
 import { relayBatch } from '../worker/outbox-relay';
 import { bootApp, login, resetDatabase, TEST_REDIS_URL, testConfig } from './helpers';
+import { clock } from '../common/clock';
 
 interface Received {
   headers: IncomingHttpHeaders;
@@ -49,7 +50,7 @@ describe('integration API (ADR-023)', () => {
   let tenantId: string;
   const tokens: Record<string, string> = {};
   let receiver: Awaited<ReturnType<typeof startReceiver>>;
-  let clock: Date;
+  let dispatchNow: Date;
   let dispatcher: WebhookDispatcher;
   const http = () => request(app.getHttpServer());
   const as = (who: string) => ({ authorization: `Bearer ${tokens[who]}` });
@@ -63,7 +64,7 @@ describe('integration API (ADR-023)', () => {
     app = await bootApp();
     for (const who of ['admin', 'lnd', 'manager.eng', 'omar']) tokens[who] = (await login(app, who)).token;
     receiver = await startReceiver();
-    dispatcher = WebhookDispatcher.fromConfig(db, testConfig(), () => clock);
+    dispatcher = WebhookDispatcher.fromConfig(db, testConfig(), () => dispatchNow);
   });
   afterAll(async () => {
     await receiver.close();
@@ -73,8 +74,8 @@ describe('integration API (ADR-023)', () => {
   beforeEach(async () => {
     receiver.received.length = 0;
     receiver.state.reply = () => 200;
-    clock = new Date();
-    await db.updateTable('domain_events').set({ published_at: new Date() }).where('published_at', 'is', null).execute();
+    dispatchNow = clock.now();
+    await db.updateTable('domain_events').set({ published_at: clock.now() }).where('published_at', 'is', null).execute();
   });
 
   describe('API keys', () => {
@@ -124,7 +125,7 @@ describe('integration API (ADR-023)', () => {
       // Made-up, tampered and expired keys.
       await http().get('/api/v1/integrations/users/omar@skillforge.test/training-status').set(key('sfk_nothing')).expect(401);
       await http().get('/api/v1/integrations/users/omar@skillforge.test/training-status').set(key(`${token.slice(0, -1)}${token.endsWith('A') ? 'B' : 'A'}`)).expect(401);
-      await db.updateTable('api_keys').set({ expires_at: new Date(Date.now() - 1000) }).where('id', '=', k.id).execute();
+      await db.updateTable('api_keys').set({ expires_at: new Date(clock.ms() - 1000) }).where('id', '=', k.id).execute();
       await http().get('/api/v1/integrations/users/omar@skillforge.test/training-status').set(key(token)).expect(401);
     });
 
@@ -238,7 +239,7 @@ describe('integration API (ADR-023)', () => {
       (await http().post('/api/v1/admin/webhooks').set(as('admin')).send({ name: 'HR system', url: receiver.url, events }).expect(201)).body as WebhookWithSecret;
 
     afterEach(async () => {
-      await db.updateTable('webhook_subscriptions').set({ deleted_at: new Date(), is_active: 0 }).where('deleted_at', 'is', null).execute();
+      await db.updateTable('webhook_subscriptions').set({ deleted_at: clock.now(), is_active: 0 }).where('deleted_at', 'is', null).execute();
     });
 
     it('refuse addresses that are not https or that point inside the network', async () => {
@@ -278,10 +279,10 @@ describe('integration API (ADR-023)', () => {
       let d = await db.selectFrom('webhook_deliveries').selectAll().where('subscription_id', '=', endpoint.id).executeTakeFirstOrThrow();
       expect(d).toMatchObject({ status: 'RETRYING', attempts: 1, last_status_code: 500 });
       expect(d.response_excerpt!.length).toBe(500);
-      expect(d.next_retry_at!.getTime() - clock.getTime()).toBe(60_000);
+      expect(d.next_retry_at!.getTime() - dispatchNow.getTime()).toBe(60_000);
       // Not due yet.
       expect(await dispatcher.sendDue()).toBe(0);
-      clock = new Date(clock.getTime() + 61_000);
+      dispatchNow = new Date(dispatchNow.getTime() + 61_000);
       expect(await dispatcher.sendDue()).toBe(1);
       d = await db.selectFrom('webhook_deliveries').selectAll().where('subscription_id', '=', endpoint.id).executeTakeFirstOrThrow();
       expect(d).toMatchObject({ status: 'DELIVERED', attempts: 2, last_status_code: 200 });
@@ -304,7 +305,7 @@ describe('integration API (ADR-023)', () => {
       const { endpoint } = await addEndpoint(['certificate.issued']);
       const cert = await db.selectFrom('certificates').select(['id']).where('user_id', '=', users.kiran!).executeTakeFirstOrThrow();
       receiver.state.reply = () => 503;
-      await dispatcher.handleEvent({ id: 999_001, tenant_id: tenantId, aggregate_type: 'certificate', aggregate_id: cert.id, event_type: 'certificate.issued', actor_id: null, occurred_at: new Date(), payload: {}, published_at: null });
+      await dispatcher.handleEvent({ id: 999_001, tenant_id: tenantId, aggregate_type: 'certificate', aggregate_id: cert.id, event_type: 'certificate.issued', actor_id: null, occurred_at: clock.now(), payload: {}, published_at: null });
       const payload = JSON.parse((await db.selectFrom('webhook_deliveries').select('body').where('subscription_id', '=', endpoint.id).executeTakeFirstOrThrow()).body);
       expect(payload.data.certificate).toMatchObject({ status: 'VALID', employee: { email: 'kiran@skillforge.test' } });
 
@@ -321,7 +322,7 @@ describe('integration API (ADR-023)', () => {
       expect(audit.actor_id).toBeNull();
 
       // New events are not queued for a turned-off endpoint; turning it on again clears the count.
-      await dispatcher.handleEvent({ id: 999_002, tenant_id: tenantId, aggregate_type: 'certificate', aggregate_id: cert.id, event_type: 'certificate.issued', actor_id: null, occurred_at: new Date(), payload: {}, published_at: null });
+      await dispatcher.handleEvent({ id: 999_002, tenant_id: tenantId, aggregate_type: 'certificate', aggregate_id: cert.id, event_type: 'certificate.issued', actor_id: null, occurred_at: clock.now(), payload: {}, published_at: null });
       expect(await db.selectFrom('webhook_deliveries').select('id').where('subscription_id', '=', endpoint.id).execute()).toHaveLength(1);
       const on = (await http().patch(`/api/v1/admin/webhooks/${endpoint.id}`).set(as('admin')).send({ active: true }).expect(200)).body;
       expect(on).toMatchObject({ active: true, disabledReason: null, consecutiveFailures: 0 });

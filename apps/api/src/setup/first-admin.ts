@@ -2,6 +2,7 @@ import { DEFAULT_ROLE_PERMISSIONS, ROLE_CODES, ROLE_NAMES, TEMPORARY_PASSWORD_HO
 import type { DB } from '../db/database';
 import { newId } from '../db/ids';
 import { generateTemporaryPassword, hashPassword } from '../modules/iam/password.service';
+import { clock } from '../common/clock';
 
 export interface FirstAdminInput {
   /** Company name shown in the app. Needed only when the company record does not exist yet. */
@@ -41,7 +42,7 @@ export async function setUpFirstAdmin(db: DB, input: FirstAdminInput): Promise<F
 
   const temporaryPassword = generateTemporaryPassword();
   const hash = await hashPassword(temporaryPassword);
-  const expiresAt = new Date(Date.now() + TEMPORARY_PASSWORD_HOURS * 3600 * 1000);
+  const expiresAt = new Date(clock.ms() + TEMPORARY_PASSWORD_HOURS * 3600 * 1000);
   const password = { password_hash: hash, password_temporary: 1, password_expires_at: expiresAt, failed_sign_ins: 0, locked_until: null };
 
   return db.transaction().execute(async (tx) => {
@@ -105,6 +106,7 @@ export async function setUpFirstAdmin(db: DB, input: FirstAdminInput): Promise<F
         resource_type: 'user',
         resource_id: userId,
         details: JSON.stringify({ via: 'setup-cli first-admin', action, email, expiresAt: expiresAt.toISOString() }),
+        created_at: clock.now(),
       })
       .execute();
 

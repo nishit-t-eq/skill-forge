@@ -35,6 +35,7 @@ import type { Database } from '../../db/types';
 import type { Kysely } from 'kysely';
 import { diffSnapshots, snapshotHash, type CourseSnapshot } from './course-snapshot';
 import { loadBank, needsBank, publishSnapshot, type BankQuestion } from './test-freeze';
+import { clock } from '../../common/clock';
 
 type AssetSummary = CourseDetail['assets'][number];
 
@@ -614,7 +615,7 @@ export class CourseService {
           integrity_policy_id: null,
           content_hash: hash,
           change_summary: JSON.stringify(changeSummary),
-          published_at: new Date(),
+          published_at: clock.now(),
           published_by: actor.userId,
           created_by: actor.userId,
         })
@@ -687,7 +688,7 @@ export class CourseService {
       await ctx.tx.deleteFrom('bundle_items').where('course_id', '=', id).execute();
       await ctx.tx
         .updateTable('courses')
-        .set({ deleted_at: new Date() })
+        .set({ deleted_at: clock.now() })
         .where('id', '=', id)
         .execute();
       await ctx.audit({

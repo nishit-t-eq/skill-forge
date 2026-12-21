@@ -58,6 +58,8 @@ sha256sum -c skillforge-<version>.tar.gz.sha256
   - `STORAGE_PURGE_AFTER_DAYS=30`: deleted files are removed from disk after this many days, unless a published course uses them.
   - `UPLOAD_MAX_CONCURRENT_PER_USER=3`: uploads one person may run at once.
 - Optional email settings; leave `SMTP_HOST` empty to keep email off for now ([Turn email on](#turn-email-on)).
+- Never add `SKILLFORGE_FIXED_NOW` or `AUTH_DEV_LOGIN=true`: they are for tests and development only, and SkillForge
+  refuses to start with them in production ([runbook section 21](operations-runbook.md#21-server-clock-tests-and-development-only)).
 
 ### 5. Install, start and connect nginx
 1. [README: steps 6 and 7](../README.md#deploy-without-docker): install the two services and activate the release:

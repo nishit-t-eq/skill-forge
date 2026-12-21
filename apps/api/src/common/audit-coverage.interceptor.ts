@@ -5,6 +5,7 @@ import { Observable, mergeMap } from 'rxjs';
 import { CONFIG, type AppConfig } from '../config/config';
 import { DB } from '../db/database';
 import { NO_AUDIT_KEY, wasAudited } from './audit-context';
+import { clock } from './clock';
 
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
@@ -56,6 +57,7 @@ export class AuditCoverageInterceptor implements NestInterceptor {
               ip_address: req.ip ?? null,
               user_agent: req.get('user-agent')?.slice(0, 255) ?? null,
               details: JSON.stringify({ route, status: res.statusCode }),
+              created_at: clock.now(),
             })
             .execute()
             .catch((err: unknown) => this.logger.error(`Could not write fallback audit entry: ${String(err)}`));

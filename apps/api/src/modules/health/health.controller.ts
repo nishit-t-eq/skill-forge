@@ -7,6 +7,7 @@ import { REDIS } from '../../common/redis';
 import { CONFIG, type AppConfig } from '../../config/config';
 import { DB } from '../../db/database';
 import { FILE_STORAGE, type FileStorage } from '../content/storage/file-storage';
+import { clock } from '../../common/clock';
 
 async function check(fn: () => Promise<unknown>): Promise<'up' | 'down'> {
   try {
@@ -50,6 +51,6 @@ export class HealthController {
     const ok = mysql === 'up' && redis === 'up' && files === 'up';
     res.status(ok ? 200 : 503);
     // Low disk space refuses uploads only; everything else works, so it does not fail the check.
-    return { status: ok ? 'ok' : 'degraded', checks: { mysql, redis, files }, details: { filesDiskSpace: diskSpace }, time: new Date().toISOString() };
+    return { status: ok ? 'ok' : 'degraded', checks: { mysql, redis, files }, details: { filesDiskSpace: diskSpace }, time: clock.now().toISOString() };
   }
 }

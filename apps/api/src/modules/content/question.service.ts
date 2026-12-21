@@ -5,6 +5,7 @@ import { AppError } from '../../common/errors';
 import { toUowActor, UnitOfWork } from '../../common/unit-of-work';
 import { DB } from '../../db/database';
 import { newId } from '../../db/ids';
+import { clock } from '../../common/clock';
 
 type Row = {
   id: string;
@@ -130,7 +131,7 @@ export class QuestionService {
         .forUpdate()
         .executeTakeFirst();
       if (!row) throw AppError.notFound('Question');
-      await ctx.tx.updateTable('question_bank_items').set({ deleted_at: new Date(), updated_by: actor.userId }).where('id', '=', id).execute();
+      await ctx.tx.updateTable('question_bank_items').set({ deleted_at: clock.now(), updated_by: actor.userId }).where('id', '=', id).execute();
       const drafts = (await this.usage(actor.tenantId, ctx.tx)).get(id) ?? [];
       await ctx.audit({
         action: 'question.delete',

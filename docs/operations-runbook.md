@@ -110,6 +110,7 @@ still works with the newer schema. Never edit an applied migration (the runner r
 | A data purge "Stopped with an error" | Error on the Purges list; worker logs `retention purge finished` | See section 18, "When a purge fails" |
 | A company system says it gets no webhooks | Webhooks card: endpoint On? Deliveries list | See section 19, "Delivery troubleshooting" |
 | The resource system gets `401 INVALID_API_KEY` or `429` | API keys card: status, last used | See section 19, "API keys" |
+| API or worker does not start: "SKILLFORGE_FIXED_NOW is only allowed when NODE_ENV is explicitly development or test" | Settings file | Remove `SKILLFORGE_FIXED_NOW`; it is a test setting (section 21) |
 
 ## 8. Yearly maintenance
 - Before 2028: split the `pmax` partition of `attempt_events` into yearly partitions (`ALTER TABLE attempt_events REORGANIZE PARTITION pmax INTO (...)`).
@@ -759,3 +760,18 @@ not be edited by hand:
   there is no Swagger UI page; it lists routes, not data. API keys cannot fetch it.
 - Nothing to configure, and no new setting. A running server serves the document of the release it runs; a release
   built without running `pnpm openapi` still serves the last committed copy, which the tests keep current.
+
+## 21. Server clock (tests and development only)
+Everything date-based in the API and worker (overdue and due-soon, "today", certificate and API key expiry, email
+reminders, retention cutoffs, the timestamps the server writes) reads the time from one place,
+`apps/api/src/common/clock.ts`. In production that is always the server's real time, so keep the server clock right
+(`timedatectl`).
+
+- **`SKILLFORGE_FIXED_NOW`** (tests and local development only): a date and time with a time zone, for example
+  `2026-12-16T10:00:00Z`. The API and worker start as if it were that moment, and the clock moves forward from there.
+  The browser tests (`pnpm e2e`) use it to stay inside the demo week. It is **refused when `NODE_ENV` is `production`**
+  (also when `NODE_ENV` is not set, since it then defaults to production): the API and worker do not start and say
+  why. Never put it in a production settings file.
+- When it is set, the API's start-up log line shows `fixedNow`.
+- Not affected: sign-in token lifetimes, per-minute rate limits and the age of files on disk always use the real time.
+

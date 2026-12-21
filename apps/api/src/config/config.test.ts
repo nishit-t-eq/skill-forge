@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { DEV_CERT_SIGNING_SECRET, loadConfig } from './config';
+import { clock } from '../common/clock';
+import { TEST_NOW } from '../test/setup-clock';
+import { applyClockSetting, DEV_CERT_SIGNING_SECRET, loadConfig } from './config';
 
 const base = { JWT_SECRET: 'x'.repeat(40), CERT_SIGNING_SECRET: 'c'.repeat(40) };
 
@@ -50,6 +52,24 @@ describe('loadConfig', () => {
     expect(loadConfig(base).NODE_ENV).toBe('production');
     expect(() => loadConfig({ ...base, AUTH_DEV_LOGIN: 'true' })).toThrow(/AUTH_DEV_LOGIN/);
     expect(loadConfig({ ...base, NODE_ENV: 'development', AUTH_DEV_LOGIN: 'true' }).AUTH_DEV_LOGIN).toBe(true);
+  });
+
+  it('pins the clock with SKILLFORGE_FIXED_NOW only in development and tests, and refuses it in production', () => {
+    expect(() => loadConfig({ ...base, SKILLFORGE_FIXED_NOW: '2026-12-16T10:00:00Z' })).toThrow(/SKILLFORGE_FIXED_NOW is only allowed/);
+    expect(() => loadConfig({ ...base, NODE_ENV: 'production', SKILLFORGE_FIXED_NOW: '2026-12-16T10:00:00Z' })).toThrow(/SKILLFORGE_FIXED_NOW/);
+    expect(() => loadConfig({ ...base, NODE_ENV: 'test', SKILLFORGE_FIXED_NOW: 'next tuesday' })).toThrow(/SKILLFORGE_FIXED_NOW must be a date and time/);
+    // Even a hand-built production config is refused when applied.
+    expect(() => applyClockSetting({ NODE_ENV: 'production', SKILLFORGE_FIXED_NOW: '2026-12-16T10:00:00Z' })).toThrow(/SKILLFORGE_FIXED_NOW/);
+    try {
+      applyClockSetting(loadConfig({ ...base, NODE_ENV: 'development', SKILLFORGE_FIXED_NOW: '2030-02-03T04:05:06Z' }));
+      expect(clock.todayUtc()).toBe('2030-02-03');
+      expect(Math.abs(clock.ms() - Date.parse('2030-02-03T04:05:06Z'))).toBeLessThan(5_000);
+      // Unset: a pinned clock is left alone, and production never pins.
+      applyClockSetting(loadConfig(base));
+      expect(clock.todayUtc()).toBe('2030-02-03');
+    } finally {
+      clock.pin(TEST_NOW);
+    }
   });
 
   it('uses secure cookies unless the app is served over plain http', () => {

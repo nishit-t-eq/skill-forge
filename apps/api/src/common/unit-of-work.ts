@@ -4,6 +4,7 @@ import { DB } from '../db/database';
 import type { Database } from '../db/types';
 import type { Actor, RequestMeta } from './actor';
 import { markAudited } from './audit-context';
+import { clock } from './clock';
 
 export interface DomainEventInput {
   aggregateType: string;
@@ -56,6 +57,7 @@ export class UnitOfWork {
               event_type: e.eventType,
               actor_id: actor.userId,
               payload: JSON.stringify(e.payload),
+              occurred_at: clock.now(),
             })
             .execute();
         },
@@ -72,6 +74,7 @@ export class UnitOfWork {
               ip_address: meta?.ip ?? null,
               user_agent: meta?.userAgent ?? null,
               details: a.details ? JSON.stringify(a.details) : null,
+              created_at: clock.now(),
             })
             .execute();
           markAudited();

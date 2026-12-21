@@ -17,6 +17,7 @@ import { toUowActor, UnitOfWork } from '../../common/unit-of-work';
 import { CONFIG, type AppConfig } from '../../config/config';
 import { DB } from '../../db/database';
 import { EmailNotifier } from './email-notifier';
+import { clock } from '../../common/clock';
 
 const RECENT_LIMIT = 50;
 
@@ -46,7 +47,7 @@ export class EmailService {
         .selectFrom('email_notifications')
         .select(['status', sql<number>`COUNT(*)`.as('n')])
         .where('tenant_id', '=', actor.tenantId)
-        .where('created_at', '>=', new Date(Date.now() - 7 * 86400_000))
+        .where('created_at', '>=', new Date(clock.ms() - 7 * 86400_000))
         .groupBy('status')
         .execute(),
     ]);

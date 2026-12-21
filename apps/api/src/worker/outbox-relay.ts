@@ -1,6 +1,7 @@
 import type { Selectable } from 'kysely';
 import type { DB } from '../db/database';
 import type { DomainEventsTable } from '../db/types';
+import { clock } from '../common/clock';
 
 export type DomainEvent = Selectable<DomainEventsTable>;
 export type EventHandler = (event: DomainEvent) => Promise<void>;
@@ -30,7 +31,7 @@ export async function relayBatch(db: DB, handlers: EventHandler[], batchSize = 1
       }
     }
     if (done.length > 0) {
-      await tx.updateTable('domain_events').set({ published_at: new Date() }).where('id', 'in', done).execute();
+      await tx.updateTable('domain_events').set({ published_at: clock.now() }).where('id', 'in', done).execute();
     }
     return done.length;
   });

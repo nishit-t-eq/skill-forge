@@ -10,6 +10,7 @@ import { autoSubmitter } from '../modules/learning/attempt.service';
 import { pdf } from './fixtures/files';
 import { bootApp, login, resetDatabase, TEST_FILE_DIR, testConfig } from './helpers';
 import { enroll, mcq, publishCourse, type PublishedCourse } from './learning-fixtures';
+import { clock } from '../common/clock';
 
 /** Anything that would give an answer away before the reveal rule allows it. */
 const ANSWER_LEAK = /isCorrect|correctOptionIds|explanation|Because of/;
@@ -71,7 +72,7 @@ describe('test attempts', () => {
   const finishContent = async (who: string, enrollmentId: string) => {
     const body = { kind: 'PDF', assetId: quiz.assetIds[0], page: 1 };
     await http().post(`/api/v1/my/enrollments/${enrollmentId}/progress`).set(as(who)).send(body).expect(200);
-    await db.updateTable('asset_progress').set({ last_report_at: new Date(Date.now() - 10_000) }).where('enrollment_id', '=', enrollmentId).execute();
+    await db.updateTable('asset_progress').set({ last_report_at: new Date(clock.ms() - 10_000) }).where('enrollment_id', '=', enrollmentId).execute();
     await http().post(`/api/v1/my/enrollments/${enrollmentId}/progress`).set(as(who)).send(body).expect(200);
   };
   const answerAll = async (who: string, a: LearnerAttempt, pick: (key: string) => string) => {
@@ -187,7 +188,7 @@ describe('test attempts', () => {
     await finishContent('tomas', id);
     const a = keep(await start('tomas', id).expect(201)).body as LearnerAttempt;
     keep(await save('tomas', a.id, a.questions[0]!.key, [correct(a.questions[0]!.key)]).expect(200));
-    await db.updateTable('attempts').set({ deadline_at: new Date(Date.now() - 6_000) }).where('id', '=', a.id).execute();
+    await db.updateTable('attempts').set({ deadline_at: new Date(clock.ms() - 6_000) }).where('id', '=', a.id).execute();
     expect((await save('tomas', a.id, a.questions[1]!.key, ['a']).expect(409)).body.error.code).toBe('ATTEMPT_TIME_UP');
 
     expect(await autoSubmitter(db, CertificateIssuer.fromConfig(testConfig())).submitExpired()).toBe(1);

@@ -10,6 +10,7 @@ import { checkSignature } from '../modules/certificates/certificate-signing';
 import { pdf as pdfFile } from './fixtures/files';
 import { bootApp, login, resetDatabase, TEST_FILE_DIR, testConfig } from './helpers';
 import { enroll, mcq, publishCourse, type PublishedCourse } from './learning-fixtures';
+import { clock } from '../common/clock';
 
 describe('certificates (ADR-018)', () => {
   let app: NestExpressApplication;
@@ -147,7 +148,7 @@ describe('certificates (ADR-018)', () => {
           course: { id: quiz.courseId, title: 'Clean Desk Quiz' },
           version: { id: quiz.versionId, number: 2, moduleType: 'ASSET_QUIZ', passingScore: 50, estimatedHours: 1, certificate: { enabled: true, validMonths: null } },
           attemptId: null,
-          now: new Date(),
+          now: clock.now(),
         }),
       );
       expect(again).toBeNull();

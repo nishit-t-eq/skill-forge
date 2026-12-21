@@ -4,6 +4,7 @@ import type { Actor, RequestMeta } from '../../common/actor';
 import { Authenticated, CurrentActor, ReqMeta, RequirePermission } from '../../common/decorators';
 import { parse } from '../../common/zod';
 import { HolidayService } from './holiday.service';
+import { clock } from '../../common/clock';
 
 @Controller('holidays')
 export class HolidayController {
@@ -13,7 +14,7 @@ export class HolidayController {
   @Authenticated()
   @Get()
   list(@CurrentActor() actor: Actor, @Query() query: unknown): Promise<PublicHoliday[]> {
-    const { year = new Date().getUTCFullYear() } = parse(holidayQuerySchema, query);
+    const { year = clock.now().getUTCFullYear() } = parse(holidayQuerySchema, query);
     return this.holidays.between(actor.tenantId, `${year}-01-01`, `${year}-12-31`);
   }
 

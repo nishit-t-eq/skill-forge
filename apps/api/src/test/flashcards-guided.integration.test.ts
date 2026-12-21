@@ -16,6 +16,7 @@ import type { DB } from '../db/database';
 import { pdf, png } from './fixtures/files';
 import { bootApp, login, resetDatabase, TEST_FILE_DIR } from './helpers';
 import { enroll, mcq } from './learning-fixtures';
+import { clock } from '../common/clock';
 
 /** Content Studio Part 3 (ADR-017): authoring, publishing and learning Flashcards and Guided Learning. */
 describe('Flashcards and Guided Learning', () => {
@@ -175,7 +176,7 @@ describe('Flashcards and Guided Learning', () => {
       const locked = await http().post(`/api/v1/my/enrollments/${id}/flashcards/session`).set(as('ravi')).expect(409);
       expect(locked.body.error.message).toBe('Finish the main content first: deck-notes.pdf (0% of 100%).');
       // Reading the only page passes the file but not the course: the deck decides.
-      await db.insertInto('asset_progress').values({ enrollment_id: id, asset_id: notes, units_seen: '{}', percent: 0, last_report_at: new Date(Date.now() - 60_000) }).execute();
+      await db.insertInto('asset_progress').values({ enrollment_id: id, asset_id: notes, units_seen: '{}', percent: 0, last_report_at: new Date(clock.ms() - 60_000) }).execute();
       const read = await http().post(`/api/v1/my/enrollments/${id}/progress`).set(as('ravi')).send({ kind: 'PDF', assetId: notes, page: 1 }).expect(200);
       expect(read.body).toMatchObject({ status: 'IN_PROGRESS', progressPct: 20, testUnlocked: true, item: { percent: 100 } });
       await http().post(`/api/v1/my/enrollments/${id}/flashcards/session`).set(as('ravi')).expect(200);
@@ -284,7 +285,7 @@ describe('Flashcards and Guided Learning', () => {
       await http().post(`/api/v1/my/enrollments/${enrollmentId}/steps/step-file/done`).set(as('ravi')).expect(422);
       const step = (await http().get(`/api/v1/my/enrollments/${enrollmentId}/steps/step-file`).set(as('ravi')).expect(200)).body as LearnerStepDetail;
       expect(step).toMatchObject({ type: 'READING', file: { assetId: fileId, name: 'pitch-guide.pdf', requiredPct: 100, percent: 0 } });
-      await db.insertInto('asset_progress').values({ enrollment_id: enrollmentId, asset_id: fileId, units_seen: '{}', percent: 0, last_report_at: new Date(Date.now() - 60_000) }).execute();
+      await db.insertInto('asset_progress').values({ enrollment_id: enrollmentId, asset_id: fileId, units_seen: '{}', percent: 0, last_report_at: new Date(clock.ms() - 60_000) }).execute();
       const res = await http()
         .post(`/api/v1/my/enrollments/${enrollmentId}/progress`)
         .set(as('ravi'))

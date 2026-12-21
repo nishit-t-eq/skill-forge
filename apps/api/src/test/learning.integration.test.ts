@@ -7,6 +7,7 @@ import type { DB } from '../db/database';
 import { pdf } from './fixtures/files';
 import { bootApp, login, resetDatabase, TEST_FILE_DIR } from './helpers';
 import { enroll, mcq, publishCourse, type PublishedCourse } from './learning-fixtures';
+import { clock } from '../common/clock';
 
 describe('My Learning: course view and viewing progress', () => {
   let app: NestExpressApplication;
@@ -44,7 +45,7 @@ describe('My Learning: course view and viewing progress', () => {
   const rewind = (id: string, assetId: string, seconds: number) =>
     db
       .updateTable('asset_progress')
-      .set({ last_report_at: new Date(Date.now() - seconds * 1000) })
+      .set({ last_report_at: new Date(clock.ms() - seconds * 1000) })
       .where('enrollment_id', '=', id)
       .where('asset_id', '=', assetId)
       .execute();

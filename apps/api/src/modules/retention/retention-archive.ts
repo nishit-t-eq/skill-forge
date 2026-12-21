@@ -4,6 +4,7 @@ import { mkdir, open, rename, rm, stat, statfs, type FileHandle } from 'node:fs/
 import { join, resolve, sep } from 'node:path';
 import type { Readable } from 'node:stream';
 import { constants, createGzip, type Gzip } from 'node:zlib';
+import { clock } from '../../common/clock';
 
 /**
  * Purge archives (ADR-022): `<FILE_STORAGE_DIR>/retention-archives/<company id>/<name>.jsonl.gz` with a
@@ -67,7 +68,7 @@ export class ArchiveWriter {
     });
   }
 
-  static async create(root: string, companyId: string, jobId: string, dataClass: string, cutoffDate: string, now = new Date()): Promise<ArchiveWriter> {
+  static async create(root: string, companyId: string, jobId: string, dataClass: string, cutoffDate: string, now = clock.now()): Promise<ArchiveWriter> {
     const stamp = now.toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
     const fileName = `${stamp}-${dataClass}-before-${cutoffDate}-${jobId.slice(0, 8)}.jsonl.gz`;
     if (!NAME.test(fileName)) throw new Error('Invalid archive name');
@@ -116,7 +117,7 @@ export class ArchiveWriter {
       rows: this.rows,
       bytes: this.bytes,
       sha256,
-      createdAt: new Date().toISOString(),
+      createdAt: clock.now().toISOString(),
       ...meta,
     };
     const mh = await open(finalPath.replace(/\.jsonl\.gz$/, '.manifest.json'), 'w', 0o640);
