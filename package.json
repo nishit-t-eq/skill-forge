@@ -11,6 +11,7 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "test": "pnpm -r test",
+    "e2e": "pnpm build && pnpm --filter @skillforge/e2e e2e",
     "dev:api": "pnpm --filter @skillforge/api dev",
     "dev:web": "pnpm --filter @skillforge/web dev",
     "migrate": "pnpm --filter @skillforge/api migrate",

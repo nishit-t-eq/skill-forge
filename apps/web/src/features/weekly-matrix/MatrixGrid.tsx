@@ -45,9 +45,9 @@ export function MatrixGrid({ days, holidays = [], rows, today, canAssign, onAssi
                   className={cx(headCell, 'px-2', d === today && 'text-brand')}
                 >
                   {formatWeekday(d)}
-                  <span className="block font-medium normal-case tracking-normal text-fg-muted">{formatShortDate(d)}</span>
+                  <span className="block font-medium normal-case tracking-normal text-fg-secondary">{formatShortDate(d)}</span>
                   {holidayName.has(d) && (
-                    <span className="block font-medium normal-case tracking-normal text-fg-muted">Holiday · {holidayName.get(d)}</span>
+                    <span className="block font-medium normal-case tracking-normal text-fg-secondary">Holiday · {holidayName.get(d)}</span>
                   )}
                 </th>
               ))}

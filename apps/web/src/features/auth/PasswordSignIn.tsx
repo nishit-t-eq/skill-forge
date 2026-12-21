@@ -81,7 +81,7 @@ export function PasswordSignIn({ onSession }: { onSession: (session: SessionResp
       <Button type="submit" variant="primary" className="w-full" disabled={signIn.isPending}>
         {signIn.isPending ? 'Signing in…' : 'Sign in'}
       </Button>
-      <p className="text-xs text-fg-muted">No password yet, or forgot it? Ask your L&amp;D administrator for a temporary one.</p>
+      <p className="text-xs text-fg-secondary">No password yet, or forgot it? Ask your L&amp;D administrator for a temporary one.</p>
     </form>
   );
 }

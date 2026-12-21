@@ -25,7 +25,7 @@ export function ResourceCard({ row, today, canAssign, onAssign }: ResourceRowPro
           <div key={day.date} className="grid grid-cols-[72px_1fr] gap-2 py-2">
             <dt className="text-xs font-medium text-fg-secondary">
               {formatWeekday(day.date)}
-              <span className="block text-fg-muted">{formatShortDate(day.date)}</span>
+              <span className="block text-fg-secondary">{formatShortDate(day.date)}</span>
             </dt>
             <dd>
               <DayCellBlock

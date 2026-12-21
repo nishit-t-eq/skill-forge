@@ -120,7 +120,7 @@ export function LoginPage() {
             <h2 id="dev-login-heading" className="text-sm font-semibold uppercase tracking-wide text-fg-secondary">
               Development login
             </h2>
-            <p className="mt-1 text-xs text-fg-muted">For local development and demos only. Not available in production.</p>
+            <p className="mt-1 text-xs text-fg-secondary">For local development and demos only. Not available in production.</p>
             <form onSubmit={submit} className="mt-3 flex gap-2">
               <label htmlFor={emailId} className="sr-only">
                 Email address

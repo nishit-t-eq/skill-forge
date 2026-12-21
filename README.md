@@ -313,6 +313,37 @@ After changing an API route, a request schema, a role's permissions or the menu,
 regenerated files (runbook section 20).
 API integration tests use the `skillforge_test` database and Redis database 1 (override with `TEST_DATABASE_URL` / `TEST_REDIS_URL`). They drop and recreate all tables in the test database.
 
+### Browser tests (end to end)
+```bash
+pnpm e2e
+```
+Playwright tests in `e2e/` click through the app in Chromium: the Weekly Matrix demo week and the theme switch,
+assigning a bundle, passing the Security Awareness quiz (certificate and verification page), flashcards to mastery,
+the Guided Learning step lock, a report preview and CSV download, the retention dry run and wrong phrase, a wrong
+password, and an accessibility check (axe, WCAG 2.1 A and AA; serious and critical problems fail) of the main pages.
+They are not part of `pnpm test`; CI runs them in the `e2e` job.
+
+`pnpm e2e` builds everything, then Playwright starts its own servers and stops them at the end:
+- the built API on port 3100 with `NODE_ENV=test` and `AUTH_DEV_LOGIN=true`, on a fresh database: every run migrates
+  `skillforge_e2e` and loads the demo data with `seed:demo --reset`, so **never point it at a database you want to keep**;
+- the production build of the web app with `vite preview` on port 4173, which sends `/api` to that API.
+
+Needs: MySQL and Redis running, and once:
+```sql
+CREATE DATABASE skillforge_e2e CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+GRANT ALL ON skillforge_e2e.* TO 'skillforge'@'%';
+```
+and the Playwright browser: `pnpm --filter @skillforge/e2e exec playwright install chromium` (on Linux CI add
+`--with-deps`). To use a Chromium already on the machine instead, set `E2E_CHROMIUM_PATH` to its executable.
+Other settings: `E2E_DATABASE_URL` (default `mysql://skillforge:skillforge@127.0.0.1:3306/skillforge_e2e?allowPublicKeyRetrieval=true`),
+`E2E_REDIS_URL` (default Redis database 2), `E2E_API_PORT`, `E2E_WEB_PORT`. A run takes about half a minute.
+After a failure, open `e2e/playwright-report/index.html`; traces are recorded only when CI retries a failed test.
+Run one file with `pnpm --filter @skillforge/e2e e2e tests/matrix.spec.ts` (after `pnpm build`).
+
+Known accessibility issue: in the dark theme, some colours from the design tokens (brand-coloured text on dark
+surfaces, text on completed blocks) are below the 4.5:1 contrast ratio, so the dark Weekly Matrix check leaves out
+the colour contrast rule until the palette is changed.
+
 ## Sign-in
 - **Google** (production): set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `GOOGLE_HOSTED_DOMAIN`, and register `https://<SERVER_NAME>/api/v1/auth/google/callback` as a redirect address in the Google client. The redirect address is worked out from `SERVER_NAME`; set `GOOGLE_REDIRECT_URI` only to override it. Only accounts from the tenant's primary domain can sign in.
 - **Password** (fallback, ADR-015): on by default (`AUTH_PASSWORD_LOGIN=true`), so sign-in still works on a day Google is unavailable. Anyone can use it once an admin (Super Admin or L&D Admin) sets a temporary password for them on **Users & Roles**; it is shown once, works for 72 hours, and must be replaced at the first sign-in. Passwords need at least 12 characters. Five wrong passwords in a row lock the account for 15 minutes; an admin can unlock it sooner. Everyone can change their own password from the header. Every step is in the audit log; passwords never are. Set `AUTH_PASSWORD_LOGIN=false` to allow Google only.

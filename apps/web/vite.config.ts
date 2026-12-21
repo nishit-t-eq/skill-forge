@@ -4,6 +4,8 @@ import { defineConfig } from 'vite';
 
 const sharedSrc = fileURLToPath(new URL('../../packages/shared/src/index.ts', import.meta.url));
 const srcDir = fileURLToPath(new URL('./src', import.meta.url));
+// Where `/api` is sent in development and in `vite preview` (the browser tests point it at their own API).
+const apiProxy = { '/api': { target: process.env.API_PROXY_TARGET ?? 'http://localhost:3000', changeOrigin: false } };
 
 export default defineConfig({
   plugins: [react()],
@@ -15,8 +17,9 @@ export default defineConfig({
   },
   server: {
     port: 5173,
-    proxy: {
-      '/api': { target: 'http://localhost:3000', changeOrigin: false },
-    },
+    proxy: apiProxy,
+  },
+  preview: {
+    proxy: apiProxy,
   },
 });

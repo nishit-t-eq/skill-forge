@@ -231,7 +231,7 @@ export function ReportsPage() {
           <ReportPanel key={active.key} tab={active} />
         </div>
       </Card>
-      <p className="px-1 text-sm text-fg-muted">
+      <p className="px-1 text-sm text-fg-secondary">
         Coming later: the integrity report and activity over time. They need the exam integrity engine and activity tracking, which are not built yet.
       </p>
     </div>
@@ -385,7 +385,13 @@ function ReportResult({ preview, tooBig, children }: { preview: ReportPreview; t
       {preview.total === 0 ? (
         <StateMessage icon={ChartBar} title="Nothing to show" body="Try a wider date range or fewer filters." />
       ) : (
-        <div className="overflow-x-auto rounded-md border border-border-subtle">
+        // Focusable so the table can be scrolled sideways with the keyboard.
+        <div
+          role="region"
+          aria-label={preview.title}
+          tabIndex={0}
+          className="overflow-x-auto rounded-md border border-border-subtle focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand"
+        >
           <table className="w-full border-collapse">
             <caption className="sr-only">
               {preview.title}
