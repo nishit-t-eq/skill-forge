@@ -45,7 +45,7 @@ describe('UsersPage', () => {
 
   it('saves new hours from a start date', async () => {
     const calls = setup();
-    await userEvent.click(await screen.findByRole('button', { name: 'Edit working hours for SOFIA ROSSI' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit hours for SOFIA ROSSI' }));
     expect(await screen.findByText('From Dec 1, 2026')).toBeInTheDocument();
     for (const [day, value] of [['Monday', '6'], ['Tuesday', '6'], ['Wednesday', '6'], ['Thursday', '6'], ['Friday', '0']]) {
       const input = screen.getByLabelText(`${day} hours`);
@@ -63,7 +63,7 @@ describe('UsersPage', () => {
 
   it('refuses hours outside 0 to 12', async () => {
     const calls = setup();
-    await userEvent.click(await screen.findByRole('button', { name: 'Edit working hours for KIRAN JOSHI' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit hours for KIRAN JOSHI' }));
     const mon = screen.getByLabelText('Monday hours');
     await userEvent.clear(mon);
     await userEvent.type(mon, '13');

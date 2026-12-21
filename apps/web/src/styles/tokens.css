@@ -1,4 +1,8 @@
-/* Design tokens copied verbatim from the master spec §7.1. Do not edit by hand. */
+/*
+ * Design tokens from the master spec §7.1, with lightness adjusted on 2026-12-21 so every text and control
+ * colour meets WCAG 2.1 AA contrast (4.5:1 text, 3:1 control borders) in both themes. Hues are unchanged.
+ * `apps/web/src/styles/tokens.contrast.test.ts` checks the pairs; change a colour only with that test green.
+ */
 :root {
   /* Core Surfaces - Light */
   --bg-app: #F3F4F8;
@@ -6,17 +10,19 @@
   --bg-surface-subtle: #F8FAFC;
   --bg-surface-hover: #F1F5F9;
   --border-subtle: #E2E8F0;
-  --border-strong: #CBD5E1;
+  --border-strong: #748EAF; /* spec #CBD5E1 */
 
   /* Text */
   --text-primary: #0F172A;
   --text-secondary: #475569;
-  --text-muted: #94A3B8;
+  --text-muted: #5A6D88; /* spec #94A3B8 */
 
   /* Brand / Primary (Indigo-Violet) */
   --brand-primary: #4F46E5;
   --brand-primary-hover: #4338CA;
   --brand-primary-soft: #EEF2FF;
+  /* Brand colour for text and icons on surfaces (`text-brand`); the same as --brand-primary in light. */
+  --brand-text: #4F46E5;
   --brand-text-on-primary: #FFFFFF;
 
   /* Navigation Rail */
@@ -70,15 +76,16 @@
   --bg-surface-subtle: #1E293B;
   --bg-surface-hover: #1E293B;
   --border-subtle: #1F2937;
-  --border-strong: #334155;
+  --border-strong: #5B7497; /* spec #334155 */
 
   --text-primary: #F8FAFC;
   --text-secondary: #CBD5E1;
-  --text-muted: #64748B;
+  --text-muted: #8392A6; /* spec #64748B */
 
-  --brand-primary: #6366F1;
-  --brand-primary-hover: #818CF8;
+  --brand-primary: #6063F1; /* spec #6366F1 */
+  --brand-primary-hover: #5664F6; /* spec #818CF8 */
   --brand-primary-soft: #1E1B4B;
+  --brand-text: #8285F4;
 
   --nav-bg: #0F172A;
   --nav-icon-default: #94A3B8;
@@ -94,5 +101,5 @@
   --cell-bg-active-alt: #4338CA;
   --cell-bg-warn: #92400E;
   --cell-bg-exam: #6D28D9;
-  --cell-bg-completed: #059669;
+  --cell-bg-completed: #06B27C; /* spec #059669 */
 }

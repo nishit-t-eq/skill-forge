@@ -99,7 +99,7 @@ export function UsersPage() {
                   <td className="px-3 py-3">
                     <div className="flex flex-wrap justify-end gap-2">
                       <PasswordActions user={u} />
-                      <Button size="sm" onClick={() => setEditing(u)} aria-label={`Edit working hours for ${u.fullName}`}>
+                      <Button size="sm" onClick={() => setEditing(u)} aria-label={`Edit hours for ${u.fullName}`}>
                         Edit hours
                       </Button>
                     </div>

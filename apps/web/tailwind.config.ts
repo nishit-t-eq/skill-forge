@@ -40,6 +40,8 @@ export default {
           border: v('cell-border'),
         },
       },
+      // Brand-coloured text uses its own token: in dark mode it must be lighter than the brand fill behind white text.
+      textColor: { brand: { DEFAULT: v('brand-text') } },
       borderRadius: { sm: v('radius-sm'), md: v('radius-md'), lg: v('radius-lg'), pill: v('radius-pill') },
       boxShadow: { card: v('shadow-card'), popover: v('shadow-popover') },
       fontFamily: { sans: v('font-sans'), mono: v('font-mono') },

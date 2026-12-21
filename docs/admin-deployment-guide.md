@@ -18,9 +18,9 @@ Commands run as root (or with `sudo`) on the server unless a step says otherwise
 | A Linux server (Ubuntu 24.04 tested) with disk space for uploaded course files (up to 250 MB a file) | IT | Step 1 |
 | DNS record: `skillforge.equest.solutions` pointing at the server | Whoever manages the `equest.solutions` domain | Step 5 |
 | TLS certificate covering `skillforge.equest.solutions` (`fullchain.pem`, `privkey.pem`) | IT, or Let's Encrypt | Step 5 |
-| The company's Google Workspace domain (the part after `@` in work email addresses) | IT | Steps 4 and 6 |
-| Google sign-in client ID and secret | Google Workspace admin ([Google sign-in](#7-set-up-google-sign-in)) | Step 7; not needed to go live, people can use passwords until then |
-| Optional: an SMTP relay and a sender address for emails | Google Workspace admin or the mail admin ([Turn email on](#turn-email-on)) | Emails about training; SkillForge works without them, email simply stays off |
+| The company's Google Workspace domain (the part after `@` in work email addresses): `equest.solutions` | IT | Steps 4 and 6 |
+| Google sign-in client ID and secret | Google Workspace admin ([Google sign-in](#7-set-up-google-sign-in)) | Step 7; not needed to go live. **Decided 2026-12-21: go live with password sign-in only**; add Google sign-in later |
+| Optional: the Brevo SMTP login and SMTP key, and the sender address | The product owner ([Turn email on](#turn-email-on)) | Emails about training; SkillForge works without them, email simply stays off |
 
 ## First installation (without Docker)
 
@@ -90,7 +90,10 @@ From then on, admins add people and passwords in the app (**Users & Roles**). Th
 no admin can sign in ([Recovery](#recovery-no-admin-can-sign-in)).
 
 ### 7. Set up Google sign-in
-Can be done on the same day or later; people use passwords until then.
+Can be done on the same day or later; people use passwords until then. The company has decided to go live with
+password sign-in only (2026-12-21): skip this step for now, leave `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`
+empty and keep `AUTH_PASSWORD_LOGIN=true`. People get accounts from a Super Admin or a people import (CSV), and a
+temporary password from a Super Admin. When Google sign-in is wanted, follow the steps below; no update is needed.
 1. The Google Workspace admin creates an OAuth client of type "Web application" in Google Cloud Console, with this authorised redirect address:
    `https://skillforge.equest.solutions/api/v1/auth/google/callback`
 2. Put the client ID and secret in `/etc/skillforge/skillforge.env` (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`), then:
@@ -171,36 +174,44 @@ SkillForge emails people about new training, due dates, overdue training (with a
 certificates. Email is off until `SMTP_HOST` is set; nothing else depends on it. More:
 [runbook section 17](operations-runbook.md#17-email-notifications).
 
-**1. Ask the Google Workspace admin for the SMTP relay** (Admin console → Apps → Google Workspace → Gmail →
-Routing → **SMTP relay service**). Send them this request:
-> Please add an SMTP relay entry for SkillForge: allowed senders "Only addresses in my domains"; authentication
-> "Only accept mail from the specified IP addresses" with the server's public IP address `<server public IP>`;
-> encryption "Require TLS encryption". Sender address: `skillforge@<your company domain>` (a real mailbox or a group
-> that people can reply to).
+The company sends email through **Brevo** (decided 2026-12-21). Brevo needs a sign-in, so unlike an IP-allowed
+Google relay, the settings file holds an SMTP login and key.
 
-Find the server's public IP address with `curl -s https://ifconfig.me` from the server (or ask IT if outgoing
-traffic goes through a gateway). If the company uses another mail server, ask its admin for the host name, port,
-whether a sign-in is needed, and an allowed sender address.
+**1. Get the Brevo details from the product owner.** You need:
+- the Brevo **SMTP login** (Brevo: **SMTP & API** → **SMTP** tab; it looks like `xxxxxx@smtp-brevo.com`);
+- the Brevo **SMTP key** (same page, **Generate a new SMTP key**; it is shown once). Receive it in person or through
+  the company password manager, never by email or chat;
+- the **sender address**. Its domain must be verified in Brevo (**Senders, Domains & Dedicated IPs** →
+  **Domains**), or Brevo refuses the email.
+
+Brevo's free plan sends at most 300 emails a day; the default of 20 a minute is fine for a paid plan or a small
+company. Emails above the daily limit fail and are retried, then marked FAILED.
 
 **2. Add the settings** to `/etc/skillforge/skillforge.env` (Docker: `deploy/.env.prod`). Placeholders only; use the
 values you were given:
 ```
-SMTP_HOST=smtp-relay.gmail.com
+SMTP_HOST=smtp-relay.brevo.com
 SMTP_PORT=587
 SMTP_SECURE=false
-# Only if the relay asks for a sign-in (an IP-allowed Google relay does not):
-#SMTP_USER=
-#SMTP_PASSWORD=
-MAIL_FROM="SkillForge <skillforge@your-company.example>"
+SMTP_USER=<Brevo SMTP login>
+SMTP_PASSWORD='<Brevo SMTP key>'
+MAIL_FROM="SkillForge <sender@your-verified-domain.example>"
 #MAIL_MAX_PER_MINUTE=20
 ```
 Keep the double quotes around `MAIL_FROM`: the value has spaces and `<` `>`, and the update scripts read the file
-with the shell. Keep the file at mode 600 if it holds `SMTP_PASSWORD`.
+with the shell. Keep the single quotes around the key. The file must stay at mode 600, because it holds
+`SMTP_PASSWORD`: `chmod 600 /etc/skillforge/skillforge.env`.
+
+*Another mail server instead of Brevo:* for the Google Workspace SMTP relay, the Workspace admin adds a relay entry
+(Admin console → Apps → Google Workspace → Gmail → Routing → **SMTP relay service**) that accepts the server's public
+IP address (`curl -s https://ifconfig.me`) and requires TLS; then use `SMTP_HOST=smtp-relay.gmail.com`, port 587 and
+no `SMTP_USER` or `SMTP_PASSWORD`. For a company mail server, ask its admin for the host name, port, sign-in and an
+allowed sender address.
 
 **3. Restart and test.** `systemctl restart skillforge-api skillforge-worker` (Docker: `docker compose ... up -d`).
 The worker log shows `email notifications on`. Sign in as a Super Admin, open **Integrations & Retention** and press
 **Send test email to me**. If it fails, the reason is on screen; the runbook lists the usual ones (wrong port,
-sign-in refused, relay does not accept the server's IP address).
+sign-in refused, relay does not accept the server's IP address, sender domain not verified in Brevo).
 
 To turn email off again, empty `SMTP_HOST` and restart. Waiting emails are then marked skipped, not sent later.
 

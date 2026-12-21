@@ -201,8 +201,8 @@ Google directory sync is built, and works on its own.
   the same import ID, plus the usual `work_pattern.set` entry for each person whose hours changed. Details: [runbook section 16](docs/operations-runbook.md#16-people-import-from-a-csv-file).
 
 ## Features: Email notifications
-SkillForge can email people about their training over SMTP (ADR-021), for example through the Google Workspace
-SMTP relay or the company mail server. **Email is off until `SMTP_HOST` is set**: nothing is sent, the app works as
+SkillForge can email people about their training over SMTP (ADR-021). The company uses Brevo; the Google
+Workspace SMTP relay or a company mail server also work (admin guide, "Turn email on"). **Email is off until `SMTP_HOST` is set**: nothing is sent, the app works as
 usual, and each email is recorded as **Skipped (email is off)**.
 
 | Email | Goes to | When |
@@ -347,9 +347,16 @@ Other settings: `E2E_DATABASE_URL` (default `mysql://skillforge:skillforge@127.0
 After a failure, open `e2e/playwright-report/index.html`; traces are recorded only when CI retries a failed test.
 Run one file with `pnpm --filter @skillforge/e2e e2e tests/matrix.spec.ts` (after `pnpm build`).
 
-Known accessibility issue: in the dark theme, some colours from the design tokens (brand-coloured text on dark
-surfaces, text on completed blocks) are below the 4.5:1 contrast ratio, so the dark Weekly Matrix check leaves out
-the colour contrast rule until the palette is changed.
+The accessibility check opens every main page (sign-in, Weekly Matrix, My Learning and a course page, each Content
+Studio tab and the course editor, Reports, Certificates, Public Holidays, Users & Roles, Audit Log, Integrations and
+data retention, and the public certificate check) and runs axe in the light theme and then the dark theme, with no
+rule left out.
+
+Colours come from the design tokens in `apps/web/src/styles/tokens.css` (light in `:root`, dark in
+`[data-theme="dark"]`). They keep the spec's hues, with lightness adjusted so text meets the WCAG 2.1 AA contrast
+ratio of 4.5:1 and control borders 3:1 in both themes. Brand-coloured text uses `--brand-text` (Tailwind
+`text-brand`), which is lighter than the brand fill in the dark theme. `apps/web/src/styles/tokens.contrast.test.ts`
+(part of `pnpm test`) checks every text and background pair the pages use, so run it after changing a colour.
 
 ## Sign-in
 - **Google** (production): set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `GOOGLE_HOSTED_DOMAIN`, and register `https://<SERVER_NAME>/api/v1/auth/google/callback` as a redirect address in the Google client. The redirect address is worked out from `SERVER_NAME`; set `GOOGLE_REDIRECT_URI` only to override it. Only accounts from the tenant's primary domain can sign in.

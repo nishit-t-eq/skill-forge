@@ -457,12 +457,12 @@ API and the rest of the worker work the same either way.
 **Settings** (settings file; restart the API and the worker after a change)
 | Setting | Default | Notes |
 |---|---|---|
-| `SMTP_HOST` | empty = email off | Google Workspace relay: `smtp-relay.gmail.com`. Or the company mail server |
+| `SMTP_HOST` | empty = email off | The company uses Brevo: `smtp-relay.brevo.com`. Alternatives: Google Workspace relay `smtp-relay.gmail.com`, or the company mail server |
 | `SMTP_PORT` | `587` | 587 with STARTTLS is the usual choice; 465 needs `SMTP_SECURE=true`; 25 is often blocked by the network |
 | `SMTP_SECURE` | `false` | `true` only for port 465 (TLS from the start) |
-| `SMTP_USER`, `SMTP_PASSWORD` | empty | Only if the relay asks for a sign-in. Never logged, never shown on screen, removed from stored error text. Put a password with `$`, spaces or quotes in single quotes |
+| `SMTP_USER`, `SMTP_PASSWORD` | empty | Brevo needs both: the SMTP login and the SMTP key. A relay that allows the server by IP address needs neither. Never logged, never shown on screen, removed from stored error text. Put a password with `$`, spaces or quotes in single quotes |
 | `MAIL_FROM` | empty | Required when `SMTP_HOST` is set, or the API and worker refuse to start. For example `"SkillForge <skillforge@your-company.example>"`, in double quotes in the settings file; the address must be one the relay accepts as a sender |
-| `MAIL_MAX_PER_MINUTE` | `20` | Most tries per minute across the whole server. Google's relay allows far more; keep it low on a shared mail server |
+| `MAIL_MAX_PER_MINUTE` | `20` | Most tries per minute across the whole server. Brevo's free plan also caps 300 emails a day; keep it low on a shared mail server |
 
 At start the worker logs `email notifications on` with host, port and limit, or `email notifications off`.
 
@@ -504,9 +504,9 @@ Skipped emails are never sent later, so turning email on does not send a pile of
 |---|---|---|
 | `ECONNECTION` / `ETIMEDOUT` / `ECONNREFUSED` | Wrong host or port, or a firewall blocks outgoing mail | Check `SMTP_HOST` and `SMTP_PORT`; from the server, `nc -vz <host> 587`. Ask the network team to allow outgoing 587 |
 | `ESOCKET` with "wrong version number" | TLS setting does not match the port | Port 587 or 25: `SMTP_SECURE=false`. Port 465: `SMTP_SECURE=true` |
-| `EAUTH 535` | Wrong user name or password, or the relay does not take a sign-in | Fix `SMTP_USER`/`SMTP_PASSWORD`; for an IP-allowed relay leave both empty |
+| `EAUTH 535` | Wrong user name or password, or the relay does not take a sign-in | Fix `SMTP_USER`/`SMTP_PASSWORD`; for an IP-allowed relay leave both empty. Brevo: use the SMTP login (not the account email) and an SMTP key (not the account password or an API key) |
 | `550` / `5.7.1` "Invalid credentials for relay" / "relay access denied" | The relay does not accept this server | Google Workspace: the admin adds the server's public IP address to the SMTP relay service (admin guide). Company server: ask the mail admin to allow the IP |
-| `553` / "sender address rejected" | `MAIL_FROM` is not an address the relay allows | Use an address on the company's domain |
+| `553` / "sender address rejected" | `MAIL_FROM` is not an address the relay allows | Use an address on the company's domain. Brevo: the sender's domain must be verified in Brevo (Senders, Domains & Dedicated IPs) |
 | `421` / `450` / `4.7.0` "try again later" | The relay is limiting the server | Nothing to do: emails are tried again. Lower `MAIL_MAX_PER_MINUTE` if it happens often |
 | Everything `SKIPPED` with `EMAIL_OFF` | `SMTP_HOST` empty, or the worker was not restarted | Set the settings and restart the API and the worker |
 
