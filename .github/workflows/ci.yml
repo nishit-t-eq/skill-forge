@@ -132,7 +132,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Compose file renders with the example settings
+        # The example leaves CERT_SIGNING_SECRET empty on purpose. Shell variables take precedence over
+        # --env-file values when Compose fills in ${...}, so this dummy value is the one used.
+        env:
+          CERT_SIGNING_SECRET: ci-only-not-a-real-secret-0123456789abcdef
         run: IMAGE_TAG=ci docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod.example config --quiet
+      - name: Compose refuses to render without a certificate signing secret
+        run: |
+          if IMAGE_TAG=ci docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod.example config --quiet 2>err.txt; then
+            echo "The CERT_SIGNING_SECRET guard did not fire"; exit 1
+          fi
+          cat err.txt
+          grep -q CERT_SIGNING_SECRET err.txt
       - name: Shell scripts parse
         run: for f in deploy/backup.sh deploy/docker/*.sh deploy/without-docker/*.sh; do bash -n "$f"; done
       - name: nginx template is valid
