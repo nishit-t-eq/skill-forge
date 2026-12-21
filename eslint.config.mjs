@@ -2,7 +2,7 @@ import js from '@eslint/js';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['**/dist/**', '**/node_modules/**', '**/coverage/**', '.10x/**', 'release/**', 'apps/web/vite.config.ts', '**/*.config.*'] },
+  { ignores: ['**/dist/**', '**/node_modules/**', '**/coverage/**', '.10x/**', 'release/**', 'templates/**', 'apps/web/vite.config.ts', '**/*.config.*'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

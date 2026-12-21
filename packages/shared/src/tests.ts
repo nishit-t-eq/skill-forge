@@ -1,3 +1,4 @@
+import type { LearnerScormInfo } from './scorm';
 import { z } from 'zod';
 import type { LearnerFlashcardSummary } from './flashcards';
 import type { LearnerGuidedStep } from './guided';
@@ -242,6 +243,8 @@ export interface LearnerEnrollment {
   flashcards: LearnerFlashcardSummary | null;
   /** Guided Learning courses only. */
   steps: LearnerGuidedStep[] | null;
+  /** SCORM courses only (ADR-026). */
+  scorm?: LearnerScormInfo | null;
 }
 
 /** Set when the file belongs to a Guided Learning step rather than to the course's files. */

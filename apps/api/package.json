@@ -22,6 +22,7 @@
     "busboy": "^1.6.0",
     "cookie-parser": "^1.4.7",
     "exceljs": "^4.4.0",
+    "fast-xml-parser": "^5.12.1",
     "helmet": "^9.0.0",
     "ioredis": "^6.2.0",
     "jose": "^5.10.0",
@@ -35,6 +36,7 @@
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
     "uuid": "^14.0.3",
+    "yauzl": "^3.4.0",
     "zod": "^3.25.76"
   },
   "devDependencies": {
@@ -48,6 +50,7 @@
     "@types/pdfkit": "^0.17.7",
     "@types/qrcode": "^1.5.6",
     "@types/supertest": "^7.2.1",
+    "@types/yauzl": "^3.4.0",
     "supertest": "^7.3.2",
     "typescript": "~5.9.3",
     "unplugin-swc": "^2.0.0",

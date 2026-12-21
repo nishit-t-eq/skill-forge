@@ -12,16 +12,14 @@ import { toast } from '@/components/ui/Toast';
 import { AssetViewer } from '@/features/content-studio/viewer/AssetViewer';
 import { ApiError } from '@/lib/apiClient';
 import { humanize } from '@/lib/formatters';
+import { attemptsText } from './attemptsText';
 import { FlashcardSession, FlashcardsCard, useFlashcardSession } from './FlashcardPlayer';
 import { GuidedPlayer } from './GuidedPlayer';
 import { learningApi, learningKeys } from './learningApi';
+import { ScormPlayer } from './ScormPlayer';
 import { useProgressReporter } from './useProgressReporter';
 
-/** "2 of 3 attempts used", or with no limit "2 attempts used, no limit" (spec 5.6). */
-export const attemptsText = (used: number, allowed: number | null) =>
-  allowed == null
-    ? `${used} attempt${used === 1 ? '' : 's'} used, no limit`
-    : `${used} of ${allowed} attempts used`;
+export { attemptsText };
 
 const dateTime = new Intl.DateTimeFormat('en-US', {
   month: 'short',
@@ -171,7 +169,8 @@ function TestCard({ e }: { e: LearnerEnrollment }) {
 
 /**
  * Course player (spec 5.4): the files with their progress, then the test once the main files are done.
- * Flashcards courses show the deck after the files; Guided Learning courses show their steps (Part 3).
+ * Flashcards courses show the deck after the files; Guided Learning courses show their steps (Part 3);
+ * SCORM courses show the package player (ADR-026).
  */
 export function CoursePlayerPage() {
   const { enrollmentId = '' } = useParams();
@@ -237,6 +236,8 @@ function CourseView({
       )}
       {e.steps ? (
         <GuidedPlayer e={e} />
+      ) : e.scorm ? (
+        <ScormPlayer e={e} />
       ) : (
         <div className="grid gap-4 lg:grid-cols-[18rem_1fr]">
           <div className="space-y-4">

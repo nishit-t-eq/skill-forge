@@ -120,6 +120,7 @@ Every route of the API, grouped by what it needs. Paths start with `/api/v1` exc
 - `POST /api/v1/auth/password/first`
 - `POST /api/v1/auth/refresh`
 - `GET /api/v1/public/certificates/{uuid}`
+- `GET /api/v1/scorm/play/{token}/{path}`
 - `GET /health`
 
 **Any signed-in user**
@@ -192,6 +193,8 @@ Every route of the API, grouped by what it needs. Paths start with `/api/v1` exc
 - `PUT /api/v1/courses/{id}/draft`
 - `POST /api/v1/courses/{id}/draft/discard`
 - `POST /api/v1/courses/{id}/restore`
+- `POST /api/v1/courses/{id}/scorm-package`
+- `POST /api/v1/courses/{id}/scorm-preview`
 - `GET /api/v1/courses/{id}/versions`
 - `GET /api/v1/courses/{id}/versions/{n}`
 - `GET /api/v1/questions`
@@ -239,10 +242,12 @@ Every route of the API, grouped by what it needs. Paths start with `/api/v1` exc
 - `POST /api/v1/my/enrollments/{id}/flashcards/answers`
 - `POST /api/v1/my/enrollments/{id}/flashcards/session`
 - `POST /api/v1/my/enrollments/{id}/progress`
+- `POST /api/v1/my/enrollments/{id}/scorm/launch`
 - `GET /api/v1/my/enrollments/{id}/steps/{key}`
 - `POST /api/v1/my/enrollments/{id}/steps/{key}/checkpoint`
 - `POST /api/v1/my/enrollments/{id}/steps/{key}/done`
 - `POST /api/v1/my/enrollments/{id}/steps/{key}/reflection`
+- `POST /api/v1/my/scorm-attempts/{id}/commit`
 
 **`matrix:read`**
 

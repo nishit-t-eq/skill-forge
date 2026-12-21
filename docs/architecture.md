@@ -41,6 +41,7 @@ packages/shared  zod request schemas, response types, permissions and pure rules
 | `notifications` | email over SMTP through the outbox, email settings (ADR-021) |
 | `retention` | preview and purge of old records with archive and receipt (ADR-022) |
 | `integrations` | API keys, training status, signed webhooks (ADR-023) |
+| `scorm` | SCORM package upload and checks, the package files for the sandboxed player frame, launch and commits (ADR-026) |
 | `audit` | audit log search |
 | `health` | `/health` for monitors |
 

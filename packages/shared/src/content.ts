@@ -3,6 +3,7 @@ import type { BundleSummary } from './api-types';
 import { certificateConfigSchema } from './certificates';
 import { flashcardDeckSchema } from './flashcards';
 import { guidedConfigSchema } from './guided';
+import { scormPackageRefSchema } from './scorm';
 import { testConfigSchema } from './tests';
 
 /** Content Studio shared definitions (spec 2026-12-16-content-studio-design, ADR-011/012). */
@@ -20,7 +21,7 @@ export const MODULE_TYPES = [
 export type ModuleTypeCode = (typeof MODULE_TYPES)[number];
 
 /** Module types that can be authored in Content Studio today. The others arrive in later parts. */
-export const AUTHORABLE_MODULE_TYPES = ['ASSET_QUIZ', 'PRACTICE_TEST', 'FLASHCARDS', 'GUIDED_LEARNING'] as const satisfies readonly ModuleTypeCode[];
+export const AUTHORABLE_MODULE_TYPES = ['ASSET_QUIZ', 'PRACTICE_TEST', 'FLASHCARDS', 'GUIDED_LEARNING', 'SCORM_2004', 'SCORM_12'] as const satisfies readonly ModuleTypeCode[];
 export type AuthorableModuleType = (typeof AUTHORABLE_MODULE_TYPES)[number];
 
 export const MODULE_TYPE_LABELS: Record<ModuleTypeCode, string> = {
@@ -97,6 +98,11 @@ export const courseConfigSchema = z.object({
   flashcards: flashcardDeckSchema.nullable().default(null),
   guided: guidedConfigSchema.nullable().default(null),
   certificate: certificateConfigSchema.nullable().default(null),
+  /**
+   * SCORM courses only: the uploaded package (ADR-026). Set by the package upload, never by a draft
+   * save: the server keeps its own value and ignores this field in a save.
+   */
+  scorm: scormPackageRefSchema.nullable().default(null),
 });
 export type CourseConfig = z.infer<typeof courseConfigSchema>;
 

@@ -74,6 +74,9 @@ const schema = z.object({
   // Files of deleted assets are removed from disk this many days after deletion, unless a published version uses them.
   STORAGE_PURGE_AFTER_DAYS: z.coerce.number().int().min(1).default(30),
   UPLOAD_MAX_CONCURRENT_PER_USER: z.coerce.number().int().min(1).max(50).default(3),
+  // SCORM packages (ADR-026): most files and most unpacked megabytes one ZIP may hold (zip bomb guard).
+  SCORM_MAX_FILES: z.coerce.number().int().min(10).max(100000).default(5000),
+  SCORM_MAX_UNPACKED_MB: z.coerce.number().int().min(10).max(20000).default(1024),
   // Email over SMTP (ADR-021). Email is off while SMTP_HOST is empty: nothing is sent and the app works as usual.
   SMTP_HOST: z.string().optional(),
   SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(587),

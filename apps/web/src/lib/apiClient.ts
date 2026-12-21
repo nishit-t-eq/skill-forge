@@ -109,6 +109,8 @@ export interface RequestOptions {
   noRetry?: boolean;
   /** Extra request headers, e.g. Accept for a file download. */
   headers?: Record<string, string>;
+  /** Let the request finish after the page closes (small bodies only, such as a last SCORM commit). */
+  keepalive?: boolean;
 }
 
 function buildUrl(path: string, query?: Record<string, string | undefined>): string {
@@ -133,6 +135,7 @@ async function send(path: string, opts: RequestOptions): Promise<Response> {
     credentials: 'include',
     body: isForm ? (opts.body as FormData) : opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
     signal: opts.signal,
+    ...(opts.keepalive ? { keepalive: true } : {}),
   });
 }
 

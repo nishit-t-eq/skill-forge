@@ -102,7 +102,7 @@ export class AssetService {
    * company past its quota. Before receiving, `incomingBytes` is the request size; after, the file is
    * already on disk, so only the floor is checked against what is left.
    */
-  private async checkSpace(actor: Actor, meta: RequestMeta, name: string, incomingBytes: number, received: boolean) {
+  async checkSpace(actor: Actor, meta: RequestMeta, name: string, incomingBytes: number, received: boolean) {
     const free = await this.storage.freeBytes();
     if (free - (received ? 0 : incomingBytes) < this.config.STORAGE_MIN_FREE_MB * MB) {
       this.logger.error(
@@ -118,6 +118,18 @@ export class AssetService {
       await this.rejectAudit(actor, meta, name, 'quota_exceeded');
       throw this.quotaExceeded(usedBytes, quota);
     }
+  }
+
+  /**
+   * Inside an insert transaction: takes the per-company lock and refuses `incomingBytes` that would pass
+   * the quota (security review finding 6). Used by uploads that insert their own rows (SCORM, ADR-026).
+   */
+  async checkQuotaLocked(tx: DB, tenantId: string, incomingBytes: number): Promise<void> {
+    const quota = this.quotaBytes;
+    if (quota === null) return;
+    await tx.selectFrom('tenants').select('id').where('id', '=', tenantId).forUpdate().executeTakeFirst();
+    const used = await this.usedBytes(tx, tenantId);
+    if (exceedsQuota(used, incomingBytes, quota)) throw this.quotaExceeded(used, quota);
   }
 
   /** Records an upload refused before its file was read (for example, too many at once). */
@@ -344,7 +356,9 @@ export class AssetService {
         'u.id as uploader_id',
         'u.full_name as uploader_name',
       ])
-      .where('a.tenant_id', '=', tenantId);
+      .where('a.tenant_id', '=', tenantId)
+      // SCORM package ZIPs belong to their course, not to the library (ADR-026).
+      .where('a.asset_role', '!=', 'SCORM_ZIP');
   }
 
   private async withUsage(

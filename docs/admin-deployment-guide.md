@@ -166,6 +166,23 @@ limit, edit it in `/etc/skillforge/skillforge.env` (Docker: `deploy/.env.prod`),
 `systemctl restart skillforge-api skillforge-worker` (Docker: `docker compose ... up -d`). What to check first:
 [runbook section 13](operations-runbook.md#13-file-storage-limits-and-purge).
 
+### SCORM packages: nginx update
+The update that brings SCORM courses (ADR-026) changes the nginx site: package files under
+`/api/v1/scorm/play/` get their own security headers, and package uploads up to 250 MB stream to the API.
+- **With Docker**: nothing to do; the web image renders the new template when it starts.
+- **Without Docker**: after `activate-release.sh`, render the site again from the new release with the server
+  name you already use:
+  ```bash
+  /opt/skillforge/current/deploy/set-server-name.sh <current server name>
+  ```
+  It checks the nginx settings and puts the old file back if nginx rejects them. It also restarts SkillForge,
+  so run it in the same quiet hour as the update. If you keep your own nginx file
+  instead of the rendered one, copy the two new `location` blocks (`scorm-package` and `/api/v1/scorm/play/`) from
+  `deploy/nginx/default.conf.template`.
+
+Optional limits `SCORM_MAX_FILES` and `SCORM_MAX_UNPACKED_MB` are described in
+[runbook section 23](operations-runbook.md#23-scorm-packages); the defaults suit most packages.
+
 ### Turn password sign-in off or on
 Set `AUTH_PASSWORD_LOGIN=false` (or `true`) in `/etc/skillforge/skillforge.env`, then `systemctl restart skillforge-api`. Stored passwords are kept. More: [runbook section 11](operations-runbook.md#11-password-sign-in-fallback-to-google).
 

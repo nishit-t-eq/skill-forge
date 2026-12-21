@@ -17,6 +17,7 @@ import { MatrixModule } from './modules/matrix/matrix.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { ReportsModule } from './modules/reports/reports.module';
 import { RetentionModule } from './modules/retention/retention.module';
+import { ScormModule } from './modules/scorm/scorm.module';
 import { OrgController } from './modules/org/org.controller';
 import { PeopleImportController } from './modules/org/people-import.controller';
 import { PeopleImportService } from './modules/org/people-import.service';
@@ -27,7 +28,7 @@ export class AppModule {
   static forConfig(config: AppConfig): DynamicModule {
     return {
       module: AppModule,
-      imports: [CoreModule.forConfig(config), IamModule, CalendarModule, MatrixModule, DeliveryModule, ContentModule, LearningModule, CertificatesModule, ReportsModule, NotificationsModule, RetentionModule, IntegrationsModule],
+      imports: [CoreModule.forConfig(config), IamModule, CalendarModule, MatrixModule, DeliveryModule, ContentModule, LearningModule, CertificatesModule, ReportsModule, NotificationsModule, RetentionModule, IntegrationsModule, ScormModule],
       controllers: [HealthController, OrgController, PeopleImportController, AuditController, OpenApiController],
       providers: [
         PeopleImportService,

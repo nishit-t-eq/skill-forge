@@ -98,7 +98,8 @@ function joinPath(...parts: string[]): string {
   return `/${joined}`;
 }
 
-const toOpenApiPath = (nestPath: string) => nestPath.replace(/:([A-Za-z0-9_]+)/g, '{$1}');
+/** `:id` and a named wildcard `*path` (rest of the URL) both become `{name}`. */
+const toOpenApiPath = (nestPath: string) => nestPath.replace(/[:*]([A-Za-z0-9_]+)/g, '{$1}');
 
 function metadata<T>(key: string, handler: object, controller: Type): T | undefined {
   return (

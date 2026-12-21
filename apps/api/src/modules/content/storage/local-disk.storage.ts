@@ -6,13 +6,16 @@ import type { Readable } from 'node:stream';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { v4 as uuidv4 } from 'uuid';
-import { type ByteRange, type FileStorage, FileTooLargeError, type TempFile } from './file-storage';
+import { type ByteRange, type FileStorage, FileTooLargeError, safePackagePath, type TempFile } from './file-storage';
 import { clock } from '../../../common/clock';
 
 const HEAD_BYTES = 4096;
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 /** Keys are generated here only; anything else is refused before touching the disk. */
 export const STORAGE_KEY_PATTERN = new RegExp(`^tenants/${UUID}/assets/\\d{4}/\\d{2}/${UUID}$`);
+/** Unpacked SCORM files: tenants/{tenant}/scorm/{package}/files/{safe relative path} (ADR-026). */
+const PACKAGE_KEY_PATTERN = new RegExp(`^tenants/(${UUID})/scorm/(${UUID})/files/(.+)$`);
+const UUID_ONLY = new RegExp(`^${UUID}$`);
 
 /** Files on the server disk under FILE_STORAGE_DIR (ADR-011). Same folder with and without Docker. */
 export class LocalDiskStorage implements FileStorage {
@@ -122,7 +125,48 @@ export class LocalDiskStorage implements FileStorage {
     return removed;
   }
 
+  packageFileKey(tenantId: string, packageId: string, relPath: string): string {
+    if (!UUID_ONLY.test(tenantId) || !UUID_ONLY.test(packageId) || !safePackagePath(relPath)) throw new Error('Invalid package path');
+    return `tenants/${tenantId}/scorm/${packageId}/files/${relPath}`;
+  }
+
+  async writePackageFile(tenantId: string, packageId: string, relPath: string, source: Readable, maxBytes: number): Promise<number> {
+    const target = this.resolveKey(this.packageFileKey(tenantId, packageId, relPath));
+    await mkdir(join(target, '..'), { recursive: true, mode: 0o750 });
+    let size = 0;
+    const meter = new Transform({
+      transform(chunk: Buffer, _enc, done) {
+        size += chunk.length;
+        if (size > maxBytes) done(new FileTooLargeError('Package file too large'));
+        else done(null, chunk);
+      },
+    });
+    try {
+      // 'wx': never overwrite or follow an existing entry, so two ZIP entries with one name fail here.
+      await pipeline(source, meter, createWriteStream(target, { flags: 'wx', mode: 0o640 }));
+    } catch (err) {
+      await rm(target, { force: true });
+      throw err;
+    }
+    return size;
+  }
+
+  async removePackage(tenantId: string, packageId: string): Promise<void> {
+    if (!UUID_ONLY.test(tenantId) || !UUID_ONLY.test(packageId)) throw new Error('Invalid package');
+    const dir = resolve(this.root, 'tenants', tenantId, 'scorm', packageId);
+    if (!dir.startsWith(this.root + sep)) throw new Error('Invalid package');
+    await rm(dir, { recursive: true, force: true });
+  }
+
   private resolveKey(key: string): string {
+    const pkg = PACKAGE_KEY_PATTERN.exec(key);
+    if (pkg) {
+      if (!safePackagePath(pkg[3]!)) throw new Error('Invalid storage key');
+      const path = resolve(this.root, key);
+      const base = resolve(this.root, 'tenants', pkg[1]!, 'scorm', pkg[2]!, 'files');
+      if (!path.startsWith(base + sep)) throw new Error('Invalid storage key');
+      return path;
+    }
     if (!STORAGE_KEY_PATTERN.test(key)) throw new Error('Invalid storage key');
     const path = resolve(this.root, key);
     if (!path.startsWith(this.root + sep)) throw new Error('Invalid storage key');

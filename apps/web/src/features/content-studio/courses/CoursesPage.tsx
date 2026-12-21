@@ -137,13 +137,18 @@ export function CoursesPage() {
               Type
             </label>
             <select id={ids.type} className={inputClass} value={moduleType} onChange={(e) => setModuleType(e.target.value as typeof moduleType)}>
-              {AUTHORABLE_MODULE_TYPES.map((t) => (
+              {/* One "SCORM package" choice: the uploaded package decides SCORM 2004 or 1.2. */}
+              {AUTHORABLE_MODULE_TYPES.filter((t) => t !== 'SCORM_12').map((t) => (
                 <option key={t} value={t}>
-                  {MODULE_TYPE_LABELS[t]}
+                  {t === 'SCORM_2004' ? 'SCORM package (2004 or 1.2)' : MODULE_TYPE_LABELS[t]}
                 </option>
               ))}
             </select>
-            <p className="text-xs text-fg-secondary">The type cannot be changed later.</p>
+            <p className="text-xs text-fg-secondary">
+              {moduleType === 'SCORM_2004'
+                ? 'Upload a .zip file exported from an authoring tool after you create the course.'
+                : 'The type cannot be changed later.'}
+            </p>
           </div>
           <div className="space-y-1">
             <label htmlFor={ids.category} className="text-sm font-medium text-fg">

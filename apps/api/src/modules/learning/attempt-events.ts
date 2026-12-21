@@ -9,7 +9,15 @@ import type { Database } from '../../db/types';
  * The caller must hold the attempt row lock, so sequence numbers cannot collide.
  */
 
-export type AttemptEventType = 'attempt.started' | 'answer.saved' | 'attempt.submitted' | 'attempt.auto_submitted';
+export type AttemptEventType =
+  | 'attempt.started'
+  | 'answer.saved'
+  | 'attempt.submitted'
+  | 'attempt.auto_submitted'
+  // SCORM attempts (ADR-026): launch, each commit, and the end of a session (Terminate or page left).
+  | 'scorm.started'
+  | 'scorm.commit'
+  | 'scorm.terminated';
 
 export function eventHash(prevHash: string | null, e: { seq: number; type: string; at: Date; payload: Record<string, unknown> }): string {
   const body = canonicalJson({ seq: e.seq, type: e.type, at: e.at.toISOString(), payload: e.payload });

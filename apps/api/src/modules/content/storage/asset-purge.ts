@@ -87,6 +87,9 @@ export async function purgeDeletedFiles(db: DB, storage: FileStorage, opts: Purg
             },
           );
           await storage.remove(asset.storage_key);
+          // A SCORM package ZIP takes its unpacked files with it (ADR-026).
+          const pkg = await ctx.tx.selectFrom('scorm_packages').select(['id', 'tenant_id']).where('asset_id', '=', asset.id).executeTakeFirst();
+          if (pkg) await storage.removePackage(pkg.tenant_id, pkg.id);
           await ctx.tx.updateTable('content_assets').set({ purged_at: clock.now() }).where('id', '=', asset.id).execute();
           await ctx.audit({
             action: 'asset.purge',
