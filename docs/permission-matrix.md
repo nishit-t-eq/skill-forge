@@ -41,8 +41,8 @@ Outside their scope, a person does not exist for the user: reading or changing t
 Assigning a bundle to someone outside the team is refused with "You can only act on members of your own team"
 (HTTP 403). Lists and reports simply leave people outside the scope out.
 
-Some routes add a second check: the audit log report and the people import need a company-wide role, not just
-the permission.
+Some routes add a second check: the audit log report, the people import and the Google Directory sync need a
+company-wide role, not just the permission.
 
 ## Roles are stored per company
 
@@ -63,7 +63,7 @@ and works only on the integration routes. See the [integration API guide](integr
 | Permission | What it allows | Super Admin | L&D Admin | Manager | Employee | Auditor |
 |---|---|:-:|:-:|:-:|:-:|:-:|
 | `user:read` | See people and their working hours | yes | yes | yes |  | yes |
-| `user:manage` | Add and change people, import them from a CSV file, set working hours and temporary passwords, read the API description | yes | yes |  |  |  |
+| `user:manage` | Add and change people, import them from a CSV file or the Google directory, set working hours and temporary passwords, read the API description | yes | yes |  |  |  |
 | `department:read` | See departments | yes | yes | yes |  | yes |
 | `role:manage` | Change role grants (reserved; no screen uses it yet) | yes |  |  |  |  |
 | `audit:read` | Read the audit log | yes | yes |  |  | yes |
@@ -292,6 +292,10 @@ Every route of the API, grouped by what it needs. Paths start with `/api/v1` exc
 
 **`user:manage`**
 
+- `GET /api/v1/directory-sync`
+- `POST /api/v1/directory-sync/apply`
+- `PUT /api/v1/directory-sync/org-units`
+- `POST /api/v1/directory-sync/preview`
 - `GET /api/v1/openapi.json`
 - `POST /api/v1/users/import/apply`
 - `POST /api/v1/users/import/preview`

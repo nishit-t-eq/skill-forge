@@ -907,3 +907,86 @@ attempts before purging that period.
 `POST /api/v1/my/attempts/{id}/heartbeat`, `POST /api/v1/my/attempts/{id}/events`; `GET /api/v1/reviews`,
 `GET /api/v1/reviews/summary`, `GET /api/v1/reviews/{attemptId}`, `POST /api/v1/reviews/{attemptId}/decision`;
 `GET` and `PUT /api/v1/settings/integrity-policy`, `POST /api/v1/settings/integrity-policy/reset`.
+
+## 24. Google Directory sync (optional)
+Reads people from the company Google Workspace directory (ADR-027, spec 9.2). **Built, off by default**: with the
+settings below missing, the panel says "Off", the worker logs `Google Directory sync off` once at start, and nothing
+runs. How to set it up with the Google Workspace admin: [optional integrations guide](optional-integrations.md#google-directory-sync).
+
+**Settings** (API and worker; restart both after a change)
+| Setting | Default | Meaning |
+|---|---|---|
+| `GOOGLE_DIRECTORY_SYNC` | `false` | `true` turns the sync on (only when the settings below are complete). |
+| `GOOGLE_SERVICE_ACCOUNT_KEY_FILE` | empty | Path to the service account's JSON key file. Never the key itself: a value that starts with `{` stops the app at start. The file must be readable by the app user and **not** readable by every user (`chmod 640`, owner root, group of the app user). Docker: put it in `GOOGLE_KEY_HOST_DIR` (default `/etc/skillforge/google`), mounted read-only at the same path. |
+| `GOOGLE_DIRECTORY_ADMIN_EMAIL` | empty | A Workspace admin (any admin role that can read users) the service account acts as. |
+| `GOOGLE_HOSTED_DOMAIN` | empty | The company domain; must equal the company's primary domain in SkillForge. Shared with Google sign-in. |
+| `GOOGLE_DIRECTORY_ORG_UNITS` | empty (whole directory) | Comma-separated org unit paths, e.g. `/Engineering,/Sales`; sub-units are included. People outside them are not added or updated, and are not counted as missing. |
+| `GOOGLE_DIRECTORY_OFFBOARD_MISSING` | `false` | `true`: applying marks people no longer in the directory (or suspended there) as Offboarded. `false`: they are only listed. |
+| `GOOGLE_DIRECTORY_AUTO_APPLY` | `false` | `true`: the nightly run applies its own preview (see the safety rule below). |
+| `GOOGLE_DIRECTORY_SYNC_HOUR_UTC` | `2` | Hour (UTC) after which the nightly run starts. |
+
+`GOOGLE_DIRECTORY_SYNC=true` with a missing or unusable value is not an error at start: the panel shows "Not set up"
+with the reasons, the worker logs them, and nothing runs.
+
+**How it works**
+- Google side: one service account with **domain-wide delegation** for the read-only scope
+  `https://www.googleapis.com/auth/admin.directory.user.readonly`, and the Admin SDK API turned on in its project.
+  SkillForge signs a short-lived request with the key, acts as `GOOGLE_DIRECTORY_ADMIN_EMAIL`, and lists the users of
+  the domain over HTTPS (`oauth2.googleapis.com`, `admin.googleapis.com`). It never writes to Google.
+- **Sync now** (Users & Roles → Directory sync; Super Admin or L&D Admin with company-wide scope): reads the directory
+  and stores a preview run. **Apply** re-plans from the stored copy in one locked transaction and refuses with 409
+  `DIRECTORY_SYNC_CHANGED` when anything changed since, or the preview is over a day old.
+- **Nightly job** (worker, checked every 10 minutes): once a day after the hour, a preview run per company on the
+  domain (MySQL lock `sf_directory_sync`, so only one worker runs it). With `GOOGLE_DIRECTORY_AUTO_APPLY=true` it is
+  applied at once, unless it would offboard more than a quarter of the active people: then it waits for an admin.
+- **Table** `directory_sync_runs` (migration 0020): trigger, status (`PREVIEWED`, `APPLIED`, `FAILED`, `REPLACED`),
+  who and when, counts, error. The copy of the directory (`snapshot`: names, emails, org units) is kept only while the
+  preview can be applied and cleared when it is applied or replaced by a newer run.
+- Rules: the people import rules (section 16), plus: departments come from org units linked on the panel
+  (`departments.google_org_unit_path`, nearest linked unit above); the Google account id is stored for new people and
+  people without one (never changed); rows with an error are skipped, the rest applied; Super Admins are never
+  offboarded. Offboarding sets `users.status = OFFBOARDED`: sign-in and session renewal refuse them at once, an
+  access token already issued works until it expires (at most 15 minutes). Assignments and history are kept;
+  there is no way to reactivate from the sync (a person who returns is updated, with a note that the status stays).
+
+**Failure modes**
+| Panel or worker log says | Cause and fix |
+|---|---|
+| Not set up: GOOGLE_SERVICE_ACCOUNT_KEY_FILE / GOOGLE_DIRECTORY_ADMIN_EMAIL / GOOGLE_HOSTED_DOMAIN is empty | Fill in the setting and restart the API and worker. |
+| The key file … cannot be read by SkillForge | Wrong path (Docker: the path inside the container), or the app user cannot read it. `ls -l` the file; group must be the app user's. |
+| The key file … can be read by every user on the server | `chmod 640` the file. |
+| The key file … is not a service account key / private key cannot be read | Download a new JSON key for the service account; delete the old key in Google Cloud. |
+| Domain-wide delegation is not granted | In the Google Admin console (Security → API controls → Domain-wide delegation), add the service account's client ID with the read-only directory scope. |
+| Google refused the sign-in: check GOOGLE_DIRECTORY_ADMIN_EMAIL | The admin email is wrong, suspended or not an admin, or the server clock is wrong (`timedatectl`). |
+| Google denied access to the directory | Turn on the Admin SDK API in the service account's Google Cloud project; check the admin can read users. |
+| Google did not find the domain | `GOOGLE_HOSTED_DOMAIN` is not a domain of this Workspace. |
+| Google limit reached (too many requests) | Google's quota; SkillForge retried three times. The next run (or Sync now later) tries again. |
+| Google could not be reached | The server cannot open HTTPS to googleapis.com (firewall or proxy). |
+| The directory answered with no active people | Nothing was planned, to protect against offboarding everyone. Check the domain and admin email. |
+| GOOGLE_HOSTED_DOMAIN (…) is not this company's domain | The setting differs from the company's primary domain in SkillForge. |
+| Something changed since the preview (409 `DIRECTORY_SYNC_CHANGED`) | The panel refreshes the preview; check it and apply again. |
+
+Failed runs are stored with their reason (Recent runs on the panel) and logged by the worker as
+`nightly Google Directory sync failed`. The key and access tokens are never logged.
+
+**Routes** (all need `user:manage` plus the Super Admin or L&D Admin role with company-wide scope)
+- `GET /api/v1/directory-sync`: state, problems, settings, last 10 runs, the preview waiting to be applied, departments.
+- `POST /api/v1/directory-sync/preview`: Sync now. 409 `DIRECTORY_SYNC_OFF` while off; 422 `DIRECTORY_SYNC_FAILED` with the reason.
+- `POST /api/v1/directory-sync/apply` `{ runId, previewToken }`.
+- `PUT /api/v1/directory-sync/org-units` `{ orgUnitPath, departmentId }` (`null` removes the link).
+
+**Audit**
+| What | Audit action | Details |
+|---|---|---|
+| A run read the directory (or failed) | `directory_sync.preview` (record type `directory_sync_run`) | trigger, counts, or the failure reason. Actor empty for the nightly run. No names or emails. |
+| A run applied | `user.directory_sync` (record = run ID) | `syncRunId`, counts, created, updated, offboarded |
+| A person added | `user.create` | `syncRunId`, `source: google_directory`, the fields set |
+| A person changed | `user.update` | `syncRunId`, `source: google_directory`, `changes: { field: { from, to } }` (`googleAccount` when linked) |
+| A person offboarded | `user.offboard` | `syncRunId`, `source: google_directory`, reason, status before and after |
+| An org unit linked to a department | `department.link_org_unit` | org unit path, department, previous links |
+
+Everything one run did:
+`SELECT action, resource_id, details FROM audit_logs WHERE JSON_UNQUOTE(JSON_EXTRACT(details, '$.syncRunId')) = '<run ID>';`
+
+**Turn it off**: set `GOOGLE_DIRECTORY_SYNC=false` (or remove it) and restart the API and worker. People added or
+changed stay as they are; nothing is undone. Delete the key in Google Cloud and remove the delegation if it is off for good.

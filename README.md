@@ -28,6 +28,7 @@ docs/            Guides, operations runbook, API description (see Documentation 
 | [Integration API guide](docs/integration-api-guide.md) | teams connecting other systems: API keys, allocation sync, training status, webhooks |
 | [Admin deployment guide](docs/admin-deployment-guide.md) | the Linux admin: installation, updates, rollback, settings |
 | [Operations runbook](docs/operations-runbook.md) | whoever runs SkillForge: monitoring, backups, incidents, every feature's settings and audit entries |
+| [Optional integrations](docs/optional-integrations.md) | admins: every part that is built but off by default (Google sign-in, Google Directory sync, email, API keys and webhooks, retention purge), how to turn each on, check it and turn it off |
 | [Open Badges 3.0 design](docs/open-badges-design.md) | product owner and engineers: how certificates could become Open Badges (design only) |
 
 `docs/openapi.yaml` and the tables in `docs/permission-matrix.md` are generated from the code: run `pnpm openapi`
@@ -212,8 +213,9 @@ The **Weekly Matrix** toolbar has an **Export** button: the week and filters on 
 
 ## Features: People import from a CSV file
 On **Users & Roles**, **Import from CSV** adds new people and updates people already in SkillForge from a CSV
-file (ADR-020). It is for Super Admins and L&D Admins with company-wide access. It is the fallback until the
-Google directory sync is built, and works on its own.
+file (ADR-020). It is for Super Admins and L&D Admins with company-wide access. It works on its own and is the
+default way to load people; the optional [Google Directory sync](#features-google-directory-sync-optional-off-by-default)
+uses the same rules when an admin turns it on.
 
 - **The file.** Download the template from the import screen. The first row names the columns, in any order and
   any letter case: `email,full_name,employee_code,job_title,tech_stack,department,manager_email,weekly_capacity_hours`.
@@ -241,6 +243,35 @@ Google directory sync is built, and works on its own.
 - The audit log gets one `user.import` summary entry (file name and counts), a `user.create` entry for each new
   person and a `user.update` entry (old and new value of each changed field) for each changed person, all linked by
   the same import ID, plus the usual `work_pattern.set` entry for each person whose hours changed. Details: [runbook section 16](docs/operations-runbook.md#16-people-import-from-a-csv-file).
+
+## Features: Google Directory sync (optional, off by default)
+SkillForge can read people from the company's Google Workspace directory (ADR-027, master spec 9.2). It is **off**
+unless a server admin sets `GOOGLE_DIRECTORY_SYNC=true` and the other settings in the
+[optional integrations guide](docs/optional-integrations.md#google-directory-sync). Without them, nothing runs and
+people come from the CSV import.
+
+- **Where**: Users & Roles → **Directory sync**, for Super Admins and L&D Admins with company-wide access (the same
+  people as the CSV import). The panel shows whether the sync is on, what is missing if it is not set up, the
+  recent runs with their counts, and the preview waiting to be applied.
+- **Preview first.** **Sync now** reads the directory (read-only) and shows who would be added, who would be
+  updated (with the changed fields), who is skipped and why, and who is no longer in the directory. Nothing changes
+  until you press **Apply**. A preview can be applied for a day; if anything changed since, the panel refreshes it.
+- **What it fills in**: name, email, job title (primary organization title), Google account link, department (from
+  the org unit, see below) and manager (a custom schema field named `managerEmail`, else Google's own "manager"
+  relation). The people import rules apply (ADR-020): matching by email, a value missing in Google keeps the current
+  one, and roles, passwords, lock state and status never change. A person with an error (for example the email of a
+  deleted account) is skipped; everyone else is still synced. A manager who cannot be used is left out with a note.
+- **Departments come from org units.** Link an org unit to a department in the panel; people in sub-units use the
+  nearest linked unit above them. People in an unlinked org unit keep their department.
+- **People missing from the directory** (or suspended there) are only listed, unless the server admin also sets
+  `GOOGLE_DIRECTORY_OFFBOARD_MISSING=true`: then applying marks them Offboarded, which blocks sign-in and keeps their
+  history. A Super Admin is never offboarded by the sync.
+- **Nightly**: the worker prepares a preview once a day after `GOOGLE_DIRECTORY_SYNC_HOUR_UTC` (default 02:00 UTC).
+  It applies it on its own only with `GOOGLE_DIRECTORY_AUTO_APPLY=true`, and even then waits for an admin when it
+  would offboard more than a quarter of the active people.
+- The audit log gets `directory_sync.preview` per run, then on apply a `user.create`, `user.update` or
+  `user.offboard` entry per person and one `user.directory_sync` summary, all with the same `syncRunId`. Details:
+  [runbook section 24](docs/operations-runbook.md#24-google-directory-sync-optional).
 
 ## Features: Email notifications
 SkillForge can email people about their training over SMTP (ADR-021). The company uses Brevo; the Google

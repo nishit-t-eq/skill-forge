@@ -61,6 +61,24 @@ const schema = z.object({
   GOOGLE_CLIENT_SECRET: z.string().optional(),
   GOOGLE_REDIRECT_URI: z.string().url().optional(),
   GOOGLE_HOSTED_DOMAIN: z.string().optional(),
+  // Google Directory sync (ADR-027). Off by default; the app works the same without it.
+  GOOGLE_DIRECTORY_SYNC: bool,
+  // Path to the service account's JSON key file (never the key itself). The file must not be readable by every user.
+  GOOGLE_SERVICE_ACCOUNT_KEY_FILE: z
+    .string()
+    .max(1000)
+    .refine((v) => !v.trim().startsWith('{'), 'GOOGLE_SERVICE_ACCOUNT_KEY_FILE must be the path to the key file, not the key itself')
+    .optional(),
+  // A Google Workspace admin the service account acts as (domain-wide delegation).
+  GOOGLE_DIRECTORY_ADMIN_EMAIL: z.string().email('GOOGLE_DIRECTORY_ADMIN_EMAIL must be an email address').optional(),
+  // Comma-separated org unit paths such as /Engineering,/Sales. Empty: the whole directory.
+  GOOGLE_DIRECTORY_ORG_UNITS: z.string().max(2000).optional(),
+  // Offboard people who are no longer in the directory (or are suspended there). Off: they are only listed.
+  GOOGLE_DIRECTORY_OFFBOARD_MISSING: bool,
+  // Let the nightly run apply its own preview. Off: it only prepares a preview for an admin to apply.
+  GOOGLE_DIRECTORY_AUTO_APPLY: bool,
+  // Hour of the day (UTC) after which the nightly run starts.
+  GOOGLE_DIRECTORY_SYNC_HOUR_UTC: z.coerce.number().int().min(0).max(23).default(2),
   AUTH_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(20),
   HOST: z.string().default('0.0.0.0'),
   // Which proxies may set X-Forwarded-For. Default: private networks only (nginx in the Docker network).

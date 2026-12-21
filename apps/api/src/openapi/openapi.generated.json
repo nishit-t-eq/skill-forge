@@ -73,6 +73,10 @@
       "description": "Flagged and voided proctored exam attempts: the queue, the evidence and decisions."
     },
     {
+      "name": "Google Directory sync",
+      "description": "Optional, off by default: previewing and applying people from the Google directory."
+    },
+    {
       "name": "Audit log",
       "description": "The audit log."
     },
@@ -233,6 +237,26 @@
         "type": "object",
         "description": "TypeScript type `DeletedCourseItem` in `packages/shared/src/retention.ts`. Its fields are listed there.",
         "x-typescript-type": "DeletedCourseItem"
+      },
+      "DirectoryDepartment": {
+        "type": "object",
+        "description": "TypeScript type `DirectoryDepartment` in `packages/shared/src/directory-sync.ts`. Its fields are listed there.",
+        "x-typescript-type": "DirectoryDepartment"
+      },
+      "DirectorySyncApplyResult": {
+        "type": "object",
+        "description": "TypeScript type `DirectorySyncApplyResult` in `packages/shared/src/directory-sync.ts`. Its fields are listed there.",
+        "x-typescript-type": "DirectorySyncApplyResult"
+      },
+      "DirectorySyncOverview": {
+        "type": "object",
+        "description": "TypeScript type `DirectorySyncOverview` in `packages/shared/src/directory-sync.ts`. Its fields are listed there.",
+        "x-typescript-type": "DirectorySyncOverview"
+      },
+      "DirectorySyncPreview": {
+        "type": "object",
+        "description": "TypeScript type `DirectorySyncPreview` in `packages/shared/src/directory-sync.ts`. Its fields are listed there.",
+        "x-typescript-type": "DirectorySyncPreview"
       },
       "EmailStatusResponse": {
         "type": "object",
@@ -1607,6 +1631,47 @@
           "timeLimitMinutes",
           "isProctored"
         ]
+      },
+      "DirectorySyncApply": {
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "previewToken": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "runId",
+          "previewToken"
+        ],
+        "additionalProperties": false
+      },
+      "DirectoryOrgUnitLink": {
+        "type": "object",
+        "properties": {
+          "orgUnitPath": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "pattern": "^\\/"
+          },
+          "departmentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "orgUnitPath",
+          "departmentId"
+        ],
+        "additionalProperties": false
       },
       "SetAttemptLimit": {
         "type": "object",
@@ -5330,6 +5395,189 @@
               "application/json": {
                 "schema": {
                   "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/directory-sync": {
+      "get": {
+        "operationId": "DirectorySync_overview",
+        "summary": "Directory sync on or off, recent runs and the preview waiting to be applied",
+        "description": "**Access:** permission `user:manage` (by default: Super Admin, L&D Admin).",
+        "tags": [
+          "Google Directory sync"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "user:manage"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "user:manage",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectorySyncOverview"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/directory-sync/apply": {
+      "post": {
+        "operationId": "DirectorySync_apply",
+        "summary": "Apply a directory sync preview",
+        "description": "Answers 409 `DIRECTORY_SYNC_CHANGED` when anything changed since the preview, or the preview is more than a day old.\n\n**Access:** permission `user:manage` (by default: Super Admin, L&D Admin).",
+        "tags": [
+          "Google Directory sync"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "user:manage"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "user:manage",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DirectorySyncApply"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectorySyncApplyResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/directory-sync/org-units": {
+      "put": {
+        "operationId": "DirectorySync_linkOrgUnit",
+        "summary": "Link a Google org unit to a department",
+        "description": "**Access:** permission `user:manage` (by default: Super Admin, L&D Admin).",
+        "tags": [
+          "Google Directory sync"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "user:manage"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "user:manage",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DirectoryOrgUnitLink"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DirectoryDepartment"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/directory-sync/preview": {
+      "post": {
+        "operationId": "DirectorySync_preview",
+        "summary": "Sync now: read the Google directory and preview the changes",
+        "description": "Nothing about people changes. Answers 409 `DIRECTORY_SYNC_OFF` while the sync is off or not set up.\n\n**Access:** permission `user:manage` (by default: Super Admin, L&D Admin).",
+        "tags": [
+          "Google Directory sync"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "user:manage"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "user:manage",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectorySyncPreview"
                 }
               }
             }

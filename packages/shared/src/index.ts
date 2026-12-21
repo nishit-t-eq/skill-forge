@@ -16,3 +16,4 @@ export * from './email';
 export * from './retention';
 export * from './integrations';
 export * from './integrity';
+export * from './directory-sync';
