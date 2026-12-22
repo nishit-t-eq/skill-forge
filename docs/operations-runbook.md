@@ -1146,3 +1146,13 @@ decision was changed" goes to the manager when L&D changes a grade.
 **Useful queries**
 `SELECT t.id, t.submitted_at, c.title FROM attempts t JOIN course_versions v ON v.id = t.course_version_id JOIN courses c ON c.id = v.course_id WHERE t.status = 'GRADING' ORDER BY t.submitted_at;`
 `SELECT question_key, item_key, draft_points, final_points FROM attempt_rubric_scores WHERE attempt_id = '<attempt>';`
+
+## 26. Load test
+
+`loadtest/README.md` loads about 200 made-up people with a year of activity into a test database and runs 20
+people at once against the API. On 2026-12-22 every report preview took under 0.3 seconds on its own and under
+0.9 seconds (95th percentile) with 20 people at once, with no errors, so the summary tables of spec 10.1 are not
+needed (ADR-019, ADR-028). Run it again on a copy of the server's setup before a large rollout, or when reports feel
+slow; build the summary tables when a preview takes more than 2 seconds on its own. Never run it against the
+production database: it uses the development login and adds data.
+

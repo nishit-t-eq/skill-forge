@@ -11,6 +11,7 @@
     "worker": "node dist/worker.js",
     "migrate": "node dist/db/migrate-cli.js",
     "seed:demo": "node dist/seed/seed-cli.js",
+    "seed:volume": "node dist/seed/seed-volume.js",
     "openapi": "tsc -p tsconfig.build.json && node dist/openapi/docs-cli.js && tsc -p tsconfig.build.json",
     "test": "vitest run"
   },

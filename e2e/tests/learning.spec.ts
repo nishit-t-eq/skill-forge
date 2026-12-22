@@ -85,13 +85,15 @@ test.describe('My Learning (spec 17.4 #4, #5 and #6)', () => {
         const label = await card.getAttribute('aria-label');
         await card.focus();
         await page.keyboard.press('Space');
+        // "1" only counts once the answer side shows; on a slow machine pressing it at once was lost.
+        await expect(page.getByRole('button', { name: 'Knew it (1)' })).toBeEnabled();
         await page.keyboard.press('1');
         // The next card, or the end of the session.
         await expect(async () => {
           const done = await page.getByRole('heading', { name: 'Session done' }).isVisible();
           const next = (await card.isVisible()) ? await card.getAttribute('aria-label') : null;
           expect(done || next !== label).toBe(true);
-        }).toPass();
+        }).toPass({ timeout: 15_000 });
       }
       await expect(page.getByRole('heading', { name: 'Session done' })).toBeVisible();
       await page.getByRole('button', { name: 'Close' }).click();
