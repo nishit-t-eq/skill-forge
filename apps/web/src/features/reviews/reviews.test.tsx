@@ -1,6 +1,6 @@
 import { DEFAULT_INTEGRITY_RULES, type ReviewDetail, type ReviewQueueItem } from '@skillforge/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { Toaster } from '@/components/ui/Toast';
@@ -86,6 +86,8 @@ function renderAt(path: string, handler: (url: string, init?: RequestInit) => Re
 
 describe('review queue and review screen', () => {
   afterEach(() => {
+    // Unmount first: signing out re-renders a mounted page outside act() (TD-54).
+    cleanup();
     vi.unstubAllGlobals();
     useAuthStore.getState().clear();
   });
@@ -94,7 +96,7 @@ describe('review queue and review screen', () => {
     const user = userEvent.setup();
     useAuthStore.getState().setSession('t', makeUser('LND_ADMIN'));
     const fetchMock = renderAt('/reviews', (url) =>
-      url.includes('/reviews/summary') ? json({ waiting: 2, overdue: 1 }) : json({ filter: 'waiting', items: [item()], total: 1, page: 1, pageSize: 25 }),
+      url.includes('/reviews/summary') ? json({ waiting: 2, overdue: 1 }) : json({ filter: 'waiting', items: [item()], total: 1, page: 1, pageSize: 25, pageCount: 1 }),
     );
     const row = (await screen.findByRole('link', { name: 'TOMAS LINDQVIST' })).closest('tr')!;
     expect(row).toHaveTextContent('Waiting 3+ days');
@@ -107,9 +109,28 @@ describe('review queue and review screen', () => {
     await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => String(u).includes('filter=overdue'))).toBe(true));
   });
 
+  it('pages the queue with the page count from the server (TD-50)', async () => {
+    const user = userEvent.setup();
+    useAuthStore.getState().setSession('t', makeUser('LND_ADMIN'));
+    const fetchMock = renderAt('/reviews', (url) => {
+      if (url.includes('/reviews/summary')) return json({ waiting: 30, overdue: 0 });
+      const page = Number(new URL(url, 'http://localhost').searchParams.get('page'));
+      return json({ filter: 'waiting', items: [item({ attemptId: `a${page}`, person: { id: 'p', fullName: `PERSON ${page}` } })], total: 30, page, pageSize: 25, pageCount: 2 });
+    });
+    expect(await screen.findByRole('link', { name: 'PERSON 1' })).toBeInTheDocument();
+    const pages = screen.getByRole('navigation', { name: 'Pages' });
+    expect(pages).toHaveTextContent('Page 1 of 2 · 30 items');
+    expect(within(pages).getByRole('button', { name: 'Previous' })).toBeDisabled();
+    await user.click(within(pages).getByRole('button', { name: 'Next' }));
+    expect(await screen.findByRole('link', { name: 'PERSON 2' })).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes('page=2'))).toBe(true);
+    expect(pages).toHaveTextContent('Page 2 of 2 · 30 items');
+    expect(within(pages).getByRole('button', { name: 'Next' })).toBeDisabled();
+  });
+
   it('gives an Auditor the decided items only, read only', async () => {
     useAuthStore.getState().setSession('t', makeUser('AUDITOR'));
-    const fetchMock = renderAt('/reviews', () => json({ filter: 'decided', items: [], total: 0, page: 1, pageSize: 25 }));
+    const fetchMock = renderAt('/reviews', () => json({ filter: 'decided', items: [], total: 0, page: 1, pageSize: 25, pageCount: 1 }));
     expect(await screen.findByText('No attempts match this filter.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Waiting for me/ })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Decided' })).toHaveAttribute('aria-pressed', 'true');

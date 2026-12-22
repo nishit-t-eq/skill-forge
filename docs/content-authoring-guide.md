@@ -271,7 +271,8 @@ so choose words a good answer would use rather than a list to tick off.
 Learners answer in a text box (saved as a draft while they type) and can add up to 5 files of up to 25 MB each:
 PDF, Word, Excel, PowerPoint, PNG or JPEG image, text, CSV or ZIP. Each file is checked by its content, counts
 toward the company's storage, and is only ever downloaded, never opened in the browser. Hand-in files do not appear
-in the Asset Library. **Hand in** sends the work to be graded; it needs an answer or at least one file.
+in the Asset Library. Files go up one at a time, with a progress bar and **Cancel**. **Hand in** sends the work to
+be graded; it needs an answer or at least one file.
 
 **Grading** is done by the person's manager on the review screen (filter **To grade**), or by L&D after 3 working
 days or for people without a manager. See the [manager guide](manager-guide.md#6-grade-written-work). A grader can

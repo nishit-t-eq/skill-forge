@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ArrowRight, Ban, CircleCheck, CircleX, Clock, Hourglass, Lightbulb, Maximize, ShieldCheck, TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { DangerConfirmModal } from '@/components/DangerConfirmModal';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { cx } from '@/components/ui/cx';
@@ -401,130 +402,141 @@ export function TestPlayerPage() {
   }
 
   return (
-    <form
-      data-exam-root
-      aria-label={a.proctored ? 'Proctored exam' : 'Test'}
-      autoComplete="off"
-      spellCheck={false}
-      onSubmit={(e) => e.preventDefault()}
-      className={cx('space-y-4', a.proctored && 'select-none')}
-    >
-      <header className="flex flex-wrap items-center gap-3">
-        {!a.proctored && backLink(enrollmentId)}
-        {a.proctored && (
-          <Pill tone="brand">
-            <ShieldCheck size={12} aria-hidden="true" /> Proctored exam
-          </Pill>
-        )}
-        <span className="text-sm text-fg-secondary">
-          Attempt {a.attemptNumber} · {attemptsText(a.attemptsUsed, a.allowedAttempts)}
-        </span>
-        {remaining != null && (
-          <span
-            role="timer"
-            aria-label="Time left"
-            className={cx('ml-auto inline-flex items-center gap-1 rounded-md px-2 py-1 text-sm font-semibold', remaining < 60_000 ? 'bg-pill-review-bg text-pill-review-fg' : 'bg-surface-subtle text-fg')}
-          >
-            <Clock size={14} aria-hidden="true" /> {clock(remaining)}
-          </span>
-        )}
-      </header>
-      {a.proctored && <ProctoredBar p={proctoring} />}
-      <div className="grid gap-4 lg:grid-cols-[1fr_14rem]">
-        <Card className="p-6">
-          {reviewing ? (
-            <div className="space-y-4">
-              <h2 className="text-lg font-semibold text-fg">Ready to submit?</h2>
-              {unanswered.length > 0 ? (
-                <div className="space-y-2">
-                  <p className="text-sm text-fg">
-                    {unanswered.length} question{unanswered.length === 1 ? ' is' : 's are'} not answered. Unanswered questions score zero.
-                  </p>
-                  <ul className="flex flex-wrap gap-2">
-                    {unanswered.map(({ i }) => (
-                      <li key={i}>
-                        <Button
-                          size="sm"
-                          onClick={() => {
-                            setIndex(i);
-                            setReviewing(false);
-                          }}
-                        >
-                          Question {i + 1}
-                        </Button>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ) : (
-                <p className="text-sm text-fg">Every question has an answer.</p>
-              )}
-              <div className="flex gap-2">
-                <Button onClick={() => setReviewing(false)}>Keep working</Button>
-                <Button variant="primary" disabled={submit.isPending || save.isPending || text.state === 'saving'} onClick={() => submit.mutate()}>
-                  Submit answers
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-6">
-              <QuestionView
-                key={q.key}
-                q={q}
-                index={index}
-                total={a.questions.length}
-                chosen={Array.isArray(answers[q.key]) ? (answers[q.key] as string[]) : []}
-                onChoose={choose}
-                text={textOf(q.key)}
-                onText={write}
-                saveState={text.state}
-              />
-              <div className="flex items-center justify-between">
-                <Button disabled={index === 0} onClick={() => setIndex(index - 1)}>
-                  <ArrowLeft size={14} aria-hidden="true" /> Previous
-                </Button>
-                {index < a.questions.length - 1 ? (
-                  <Button variant="primary" onClick={() => setIndex(index + 1)}>
-                    Next <ArrowRight size={14} aria-hidden="true" />
-                  </Button>
-                ) : (
-                  <Button variant="primary" onClick={() => setReviewing(true)}>
-                    Review and submit
-                  </Button>
-                )}
-              </div>
-            </div>
+    <>
+      <form
+        data-exam-root
+        aria-label={a.proctored ? 'Proctored exam' : 'Test'}
+        autoComplete="off"
+        spellCheck={false}
+        onSubmit={(e) => e.preventDefault()}
+        className={cx('space-y-4', a.proctored && 'select-none')}
+      >
+        <header className="flex flex-wrap items-center gap-3">
+          {!a.proctored && backLink(enrollmentId)}
+          {a.proctored && (
+            <Pill tone="brand">
+              <ShieldCheck size={12} aria-hidden="true" /> Proctored exam
+            </Pill>
           )}
-        </Card>
-        <Card className="p-3">
-          <h2 className="px-1 pb-2 text-sm font-semibold text-fg">Questions</h2>
-          <ol aria-label="Question list" className="grid grid-cols-5 gap-1.5">
-            {a.questions.map((x, i) => (
-              <li key={x.key}>
-                <button
-                  type="button"
-                  aria-label={`Question ${i + 1}${answered(x.key) ? ', answered' : ''}`}
-                  aria-current={!reviewing && i === index ? 'true' : undefined}
-                  onClick={() => {
-                    setIndex(i);
-                    setReviewing(false);
-                  }}
-                  className={cx(
-                    'h-9 w-full rounded-md border text-sm',
-                    !reviewing && i === index ? 'border-brand font-semibold text-fg' : 'border-border-strong text-fg-secondary',
-                    answered(x.key) && 'bg-brand-soft',
+          <span className="text-sm text-fg-secondary">
+            Attempt {a.attemptNumber} · {attemptsText(a.attemptsUsed, a.allowedAttempts)}
+          </span>
+          {remaining != null && (
+            <span
+              role="timer"
+              aria-label="Time left"
+              className={cx('ml-auto inline-flex items-center gap-1 rounded-md px-2 py-1 text-sm font-semibold', remaining < 60_000 ? 'bg-pill-review-bg text-pill-review-fg' : 'bg-surface-subtle text-fg')}
+            >
+              <Clock size={14} aria-hidden="true" /> {clock(remaining)}
+            </span>
+          )}
+        </header>
+        {a.proctored && <ProctoredBar p={proctoring} />}
+        <div className="grid gap-4 lg:grid-cols-[1fr_14rem]">
+          <Card className="p-6">
+            {reviewing ? (
+              <div className="space-y-4">
+                <h2 className="text-lg font-semibold text-fg">Ready to submit?</h2>
+                {unanswered.length > 0 ? (
+                  <div className="space-y-2">
+                    <p className="text-sm text-fg">
+                      {unanswered.length} question{unanswered.length === 1 ? ' is' : 's are'} not answered. Unanswered questions score zero.
+                    </p>
+                    <ul className="flex flex-wrap gap-2">
+                      {unanswered.map(({ i }) => (
+                        <li key={i}>
+                          <Button
+                            size="sm"
+                            onClick={() => {
+                              setIndex(i);
+                              setReviewing(false);
+                            }}
+                          >
+                            Question {i + 1}
+                          </Button>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : (
+                  <p className="text-sm text-fg">Every question has an answer.</p>
+                )}
+                <div className="flex gap-2">
+                  <Button onClick={() => setReviewing(false)}>Keep working</Button>
+                  <Button variant="primary" disabled={submit.isPending || save.isPending || text.state === 'saving'} onClick={() => submit.mutate()}>
+                    Submit answers
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-6">
+                <QuestionView
+                  key={q.key}
+                  q={q}
+                  index={index}
+                  total={a.questions.length}
+                  chosen={Array.isArray(answers[q.key]) ? (answers[q.key] as string[]) : []}
+                  onChoose={choose}
+                  text={textOf(q.key)}
+                  onText={write}
+                  saveState={text.state}
+                />
+                <div className="flex items-center justify-between">
+                  <Button disabled={index === 0} onClick={() => setIndex(index - 1)}>
+                    <ArrowLeft size={14} aria-hidden="true" /> Previous
+                  </Button>
+                  {index < a.questions.length - 1 ? (
+                    <Button variant="primary" onClick={() => setIndex(index + 1)}>
+                      Next <ArrowRight size={14} aria-hidden="true" />
+                    </Button>
+                  ) : (
+                    <Button variant="primary" onClick={() => setReviewing(true)}>
+                      Review and submit
+                    </Button>
                   )}
-                >
-                  {i + 1}
-                </button>
-              </li>
-            ))}
-          </ol>
-          <Button className="mt-3 w-full" onClick={() => setReviewing(true)}>
-            Review and submit
-          </Button>
-        </Card>
-      </div>
-    </form>
+                </div>
+              </div>
+            )}
+          </Card>
+          <Card className="p-3">
+            <h2 className="px-1 pb-2 text-sm font-semibold text-fg">Questions</h2>
+            <ol aria-label="Question list" className="grid grid-cols-5 gap-1.5">
+              {a.questions.map((x, i) => (
+                <li key={x.key}>
+                  <button
+                    type="button"
+                    aria-label={`Question ${i + 1}${answered(x.key) ? ', answered' : ''}`}
+                    aria-current={!reviewing && i === index ? 'true' : undefined}
+                    onClick={() => {
+                      setIndex(i);
+                      setReviewing(false);
+                    }}
+                    className={cx(
+                      'h-9 w-full rounded-md border text-sm',
+                      !reviewing && i === index ? 'border-brand font-semibold text-fg' : 'border-border-strong text-fg-secondary',
+                      answered(x.key) && 'bg-brand-soft',
+                    )}
+                  >
+                    {i + 1}
+                  </button>
+                </li>
+              ))}
+            </ol>
+            <Button className="mt-3 w-full" onClick={() => setReviewing(true)}>
+              Review and submit
+            </Button>
+          </Card>
+        </div>
+      </form>
+      <DangerConfirmModal
+        open={proctoring.leaveAsked}
+        title="Leave the exam?"
+        impact="The time keeps running while you are away from the exam."
+        warning="Leaving the exam page is recorded."
+        confirmLabel="Leave the exam"
+        onConfirm={proctoring.confirmLeave}
+        onCancel={proctoring.cancelLeave}
+      />
+    </>
   );
 }

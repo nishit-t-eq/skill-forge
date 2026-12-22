@@ -19,7 +19,7 @@ const variantClass: Record<BlockVariant, string> = {
   project: 'bg-cell-active text-white',
   learning: 'bg-cell-active-alt text-white',
   exam: 'bg-cell-exam text-white',
-  completed: 'bg-cell-completed text-[#052E16]',
+  completed: 'bg-cell-completed text-cell-fg-completed',
   overdue: 'bg-cell-warn text-white',
 };
 
@@ -28,7 +28,7 @@ const variantAccent: Record<BlockVariant, string> = {
   project: '',
   learning: 'border-l-4 border-l-white/70',
   exam: 'border-l-4 border-l-white/70',
-  completed: 'border-l-4 border-l-[#052E16]/40',
+  completed: 'border-l-4 border-l-[color:color-mix(in_srgb,var(--cell-fg-completed)_40%,transparent)]',
   overdue: 'border-l-4 border-l-white/70',
 };
 

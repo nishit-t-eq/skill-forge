@@ -30,6 +30,8 @@ export interface DataClassSpec {
   stats(db: Kysely<Database>, tenantId: string, cutoff: Date): Promise<ScopeStats>;
   /** Locks and returns the next rows in scope, at most about `limit` (an attempt's history is never split). */
   takeBatch(tx: Transaction<Database>, tenantId: string, cutoff: Date, limit: number): Promise<Batch | null>;
+  /** Attempts that would be in scope but are kept because they still wait for a decision or a grade (TD-48). */
+  skippedAttempts?(db: Kysely<Database>, tenantId: string, cutoff: Date): Promise<number>;
 }
 
 /** Start of a YYYY-MM-DD day in UTC. */
@@ -104,12 +106,25 @@ function simpleClass(c: SimpleClass): DataClassSpec {
   };
 }
 
-/** Attempts whose history may go: finished, ended before the cutoff, and no event on or after it. */
-const finishedAttempts = (tenantId: string, cutoff: Date) => sql`
+/** Handed in or finished, ended before the cutoff, and no event on or after it. */
+const endedAttempts = (tenantId: string, cutoff: Date) => sql`
   asg.tenant_id = ${tenantId}
-  AND at.status IN ('PASSED', 'FAILED', 'VOIDED')
+  AND at.status IN ('PASSED', 'FAILED', 'VOIDED', 'GRADING')
   AND COALESCE(at.reviewed_at, at.submitted_at, at.started_at) < ${cutoff}
   AND NOT EXISTS (SELECT 1 FROM attempt_events late WHERE late.attempt_id = at.id AND late.occurred_at >= ${cutoff})`;
+
+/**
+ * Still waiting in the review queue (TD-48): flagged or voided by the integrity check with no decision yet
+ * (a note is not a decision), or written work waiting for a grade. Their events are the evidence the
+ * reviewer reads, so the purge leaves them, whatever their age. Never NULL (it is negated).
+ */
+const awaitingDecision = sql`(
+  at.status = 'GRADING'
+  OR (COALESCE(at.integrity_verdict, 'NONE') IN ('REVIEW', 'INVALID')
+      AND NOT EXISTS (SELECT 1 FROM review_decisions d WHERE d.attempt_id = at.id AND d.action <> 'NOTE')))`;
+
+/** Attempts whose history may go: ended before the cutoff, no later event, and not waiting for a decision. */
+const finishedAttempts = (tenantId: string, cutoff: Date) => sql`${endedAttempts(tenantId, cutoff)} AND NOT ${awaitingDecision}`;
 
 const attemptJoins = sql`JOIN enrollments e ON e.id = at.enrollment_id JOIN assignments asg ON asg.id = e.assignment_id`;
 
@@ -167,6 +182,13 @@ const attemptEvents: DataClassSpec = {
         return num(res.numAffectedRows);
       },
     };
+  },
+  async skippedAttempts(db, tenantId, cutoff) {
+    const r = await sql<{ n: number }>`
+      SELECT COUNT(*) AS n FROM attempts at ${attemptJoins}
+      WHERE ${endedAttempts(tenantId, cutoff)} AND ${awaitingDecision}
+        AND EXISTS (SELECT 1 FROM attempt_events x WHERE x.attempt_id = at.id)`.execute(db);
+    return num(r.rows[0]?.n);
   },
 };
 

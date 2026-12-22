@@ -49,6 +49,8 @@
   --cell-bg-warn: #8C5A3C;
   --cell-bg-exam: #7C3AED;
   --cell-bg-completed: #10B981;
+  /* Text and accent stripe on a completed block (on --cell-bg-completed). */
+  --cell-fg-completed: #052E16;
   --cell-bg-bench: transparent;
   --cell-border: #475569;
 
@@ -102,4 +104,5 @@
   --cell-bg-warn: #92400E;
   --cell-bg-exam: #6D28D9;
   --cell-bg-completed: #06B27C; /* spec #059669 */
+  --cell-fg-completed: #052E16;
 }

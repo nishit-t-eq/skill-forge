@@ -37,6 +37,7 @@ export default {
           warn: v('cell-bg-warn'),
           exam: v('cell-bg-exam'),
           completed: v('cell-bg-completed'),
+          'fg-completed': v('cell-fg-completed'),
           border: v('cell-border'),
         },
       },

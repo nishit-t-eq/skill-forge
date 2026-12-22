@@ -147,7 +147,8 @@ suggests draft points.
   and is never proctored. The learner writes an answer (saved as a draft while they type) and can add up to **5
   files of up to 25 MB**: PDF, Word, Excel, PowerPoint, PNG or JPEG image, text, CSV or ZIP. The server checks each
   file by its content, counts it toward the company's storage, and serves it as a download only, to the person,
-  their graders, L&D and Auditors. Hand-in files never appear in the asset library.
+  their graders, L&D and Auditors. Hand-in files never appear in the asset library. A file being added shows a
+  progress bar (read out as a percentage) with **Cancel**.
 - **Draft points.** On hand-in each rubric item gets draft points: every keyword found and the minimum length count
   as one check each, and the item gets its share of the checks passed, rounded down to half points. An empty
   answer gets 0. The grader sees the drafts and always sets the final points.
@@ -159,7 +160,9 @@ suggests draft points.
   instead be **Returned for changes**: the attempt counts as used, the learner sees "Returned for changes" with the
   feedback, and the next attempt starts from the returned text and files. Managers grade first; L&D Admins step in
   after 3 working days, grade at once for people without a manager, and can change a grade (a changed pass revokes
-  the certificate). While work waits to be graded the learner cannot start another attempt.
+  the certificate). While work waits to be graded the learner cannot start another attempt. Points and feedback
+  typed but not saved are kept in the browser tab (session storage) and come back after a reload, with **Discard
+  them**; they are forgotten once the grade is saved or the work returned, or when the tab is closed.
 - **What the learner sees** after grading: the result, the points per rubric item (the item names and points only,
   never the keywords, model answer or drafts) and the feedback.
 
@@ -211,7 +214,8 @@ tab. A Practice Test is never proctored.
   agree to the assessment rules**; **Start the exam** enters full screen and starts the attempt. If the browser
   cannot use full screen, the exam still runs and the learner is asked to stay on the page.
 - **If full screen is left** the page shows "Return to full screen to continue. This event has been recorded."
-  with a button; the exam stays usable. Leaving the page asks for confirmation. A second tab of the same exam
+  with a button; the exam stays usable. Leaving the page asks for confirmation: closing or reloading the tab uses
+  the browser's own question, a menu link opens the app's "Leave the exam?" dialog (Cancel stays). A second tab of the same exam
   shows "This exam is open in another tab" and stops; the first tab carries on.
 - **Review** (menu item with a count of attempts waiting for you; `/reviews`). The manager gets an email "Attempt
   needs your review" with a link to the attempt. The queue has the filters **Waiting for me**, **Waiting 3+ days**,
@@ -401,7 +405,7 @@ that is only deleted does not block it, and publishing then asks for it to be re
 
 | Records | What goes | What always stays |
 |---|---|---|
-| Test attempt history | the step-by-step history of finished attempts, all of an attempt at once | the attempt, its score and result |
+| Test attempt history | the step-by-step history of finished attempts, all of an attempt at once | the attempt, its score and result; the history of attempts still waiting in the review queue for a decision or a grade, however old |
 | Audit log | entries older than the age chosen | the last year, whatever is chosen, and the record of every purge |
 | System event log | internal messages already handled | messages not yet handled |
 | Email history | sent, failed and skipped emails | emails still waiting |

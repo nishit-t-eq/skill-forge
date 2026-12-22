@@ -23,6 +23,11 @@ export interface PurgeRunResult {
   jobId: string;
   status: 'COMPLETED' | 'FAILED';
   deletedRows: number;
+  /**
+   * Attempts in the age range whose history was kept because they still wait for a decision or a grade
+   * (attempt history only, else 0; null when they could not be counted).
+   */
+  skippedAttempts: number | null;
   archive: FinishedArchive | null;
   error: string | null;
 }
@@ -109,6 +114,11 @@ export async function runNextPurge(db: DB, opts: PurgeRunOptions): Promise<Purge
     error = shortError(err);
   }
 
+  // Counted once at the end, with the same cutoff the batches used. Only a report: a failed count
+  // does not fail the purge.
+  let skippedAttempts: number | null = 0;
+  if (spec?.skippedAttempts) skippedAttempts = await spec.skippedAttempts(db, job.tenant_id, effectiveCutoff(dataClass, cutoff, now())).catch(() => null);
+
   if (writer) {
     try {
       if (error && deleted === 0) await writer.discard();
@@ -150,6 +160,7 @@ export async function runNextPurge(db: DB, opts: PurgeRunOptions): Promise<Purge
         cutoffDate: job.cutoff_date,
         expectedRows: Number(job.expected_row_count),
         deletedRows: deleted,
+        skippedAttempts,
         archive: archive ? { fileName: archive.fileName, sha256: archive.sha256, bytes: archive.bytes } : null,
         error,
       },
@@ -159,9 +170,9 @@ export async function runNextPurge(db: DB, opts: PurgeRunOptions): Promise<Purge
   if (!recorded) {
     // Already marked failed elsewhere (and audited there). Keep the archive of the rows this run deleted.
     if (archive) await db.updateTable('purge_jobs').set(archiveColumns).where('id', '=', job.id).where('archive_storage_key', 'is', null).execute();
-    return { jobId: job.id, status: 'FAILED', deletedRows: deleted, archive, error: error ?? STOPPED_ELSEWHERE };
+    return { jobId: job.id, status: 'FAILED', deletedRows: deleted, skippedAttempts, archive, error: error ?? STOPPED_ELSEWHERE };
   }
-  return { jobId: job.id, status, deletedRows: deleted, archive, error };
+  return { jobId: job.id, status, deletedRows: deleted, skippedAttempts, archive, error };
 }
 
 /**

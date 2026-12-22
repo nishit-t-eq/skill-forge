@@ -1,6 +1,6 @@
 import type { GradingView, ReviewDetail } from '@skillforge/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { Toaster } from '@/components/ui/Toast';
@@ -101,8 +101,11 @@ const posted = (fetchMock: ReturnType<typeof renderAt>, suffix: string) => {
 
 describe('grading written work on the review screen', () => {
   afterEach(() => {
+    // Unmount first: signing out re-renders a mounted page outside act() (TD-54).
+    cleanup();
     vi.unstubAllGlobals();
     useAuthStore.getState().clear();
+    sessionStorage.clear();
   });
 
   it('shows the answer with the model answer and drafts, and saves the final points with feedback', async () => {
@@ -134,6 +137,40 @@ describe('grading written work on the review screen', () => {
       feedback: 'Clear opening, good questions.',
     });
     expect(await screen.findByText('Clear opening, good questions.')).toBeInTheDocument();
+  });
+
+  it('keeps unsaved points and feedback over a reload, and forgets them once saved (TD-WR4)', async () => {
+    const user = userEvent.setup();
+    useAuthStore.getState().setSession('t', makeUser('MANAGER'));
+    const handler = (_url: string, init?: RequestInit) =>
+      init?.method === 'POST' ? json(detail(grading({ canGrade: false, feedback: 'Good questions, name the agenda.' }), { status: 'PASSED' })) : json(detail(grading()));
+    renderAt(handler);
+    const second = await screen.findByLabelText('Final points for Asks open questions, out of 3');
+    await user.clear(second);
+    await user.type(second, '2.5');
+    await user.type(screen.getByLabelText(/Feedback for SOFIA ANDERSEN/), 'Good questions, name the agenda.');
+    expect(sessionStorage.getItem(`sf-grading-draft:${A}`)).toContain('2.5');
+
+    // A reload: the page opens again from scratch.
+    cleanup();
+    let fetchMock = renderAt(handler);
+    expect(await screen.findByLabelText('Final points for Asks open questions, out of 3')).toHaveValue(2.5);
+    expect(screen.getByLabelText(/Feedback for SOFIA ANDERSEN/)).toHaveValue('Good questions, name the agenda.');
+    expect(screen.getByText('Your unsaved points and feedback were restored. They are not saved yet.')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Discard them' }));
+    expect(screen.getByLabelText('Final points for Asks open questions, out of 3')).toHaveValue(1.5);
+    expect(screen.getByLabelText(/Feedback for SOFIA ANDERSEN/)).toHaveValue('');
+    expect(sessionStorage.getItem(`sf-grading-draft:${A}`)).toBeNull();
+
+    await user.type(screen.getByLabelText(/Feedback for SOFIA ANDERSEN/), 'Good questions, name the agenda.');
+    cleanup();
+    fetchMock = renderAt(handler);
+    expect(await screen.findByLabelText(/Feedback for SOFIA ANDERSEN/)).toHaveValue('Good questions, name the agenda.');
+    await user.click(screen.getByRole('button', { name: 'Save grade' }));
+    await waitFor(() => expect(posted(fetchMock, '/grade')).toMatchObject({ feedback: 'Good questions, name the agenda.' }));
+    expect(await screen.findByText('Good questions, name the agenda.')).toBeInTheDocument();
+    expect(sessionStorage.getItem(`sf-grading-draft:${A}`)).toBeNull();
   });
 
   it('asks how to settle an integrity flag in the same decision', async () => {
@@ -173,7 +210,7 @@ describe('grading written work on the review screen', () => {
     const user = userEvent.setup();
     useAuthStore.getState().setSession('t', makeUser('MANAGER'));
     const fetchMock = vi.fn(async (url: string) =>
-      url.includes('/reviews/summary') ? json({ waiting: 1, overdue: 0 }) : json({ filter: 'grade', items: [], total: 0, page: 1, pageSize: 25 }),
+      url.includes('/reviews/summary') ? json({ waiting: 1, overdue: 0 }) : json({ filter: 'grade', items: [], total: 0, page: 1, pageSize: 25, pageCount: 1 }),
     );
     vi.stubGlobal('fetch', fetchMock);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
