@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError } from '@/lib/apiClient';
 import { learningApi } from '../learningApi';
 import { EventQueue } from './eventQueue';
-import { answerSessionQuestions, enterFullscreen, fullscreenSupported, fullscreenWasUnavailable, isFullscreen } from './examSession';
+import { answerSessionQuestions, enterFullscreen, forgetMovedSessionId, leaveFullscreen, fullscreenSupported, fullscreenWasUnavailable, isFullscreen } from './examSession';
 
 /** Seconds between event batches. */
 const FLUSH_SECONDS = 10;
@@ -32,6 +32,11 @@ export interface Proctoring {
   /** The exam is open in another tab or window: this page must stop. */
   blocked: boolean;
   block: () => void;
+  /** "Continue here" moved the exam to this tab: it runs again (ADR-029). */
+  unblock: () => void;
+  /** The exam was moved to another browser with "Continue here" (ADR-029): this page stops for good. */
+  moved: boolean;
+  markMoved: () => void;
   /** Full screen was left during the exam (recorded). */
   fullscreenLost: boolean;
   /** The page is not in full screen yet (after a reload), so it asks to enter it. */
@@ -72,6 +77,7 @@ export function useProctoring({
   onClosed: () => void;
 }): Proctoring {
   const [blocked, setBlocked] = useState(false);
+  const [moved, setMoved] = useState(false);
   const [fullscreenLost, setFullscreenLost] = useState(false);
   const [fullscreenNeeded, setFullscreenNeeded] = useState(false);
   const [fullscreenUnavailable, setFullscreenUnavailable] = useState(() => fullscreenWasUnavailable(attemptId) || !fullscreenSupported());
@@ -86,7 +92,7 @@ export function useProctoring({
   const onClosedRef = useRef(onClosed);
   onClosedRef.current = onClosed;
 
-  const running = active && !!sessionId && !blocked;
+  const running = active && !!sessionId && !blocked && !moved;
 
   if (!queueRef.current && sessionId) queueRef.current = new EventQueue((events) => learningApi.events(attemptId, sessionId, events));
 
@@ -104,6 +110,19 @@ export function useProctoring({
     stopped.current = true;
     setBlocked(true);
   }, []);
+
+  const unblock = useCallback(() => {
+    stopped.current = false;
+    setBlocked(false);
+  }, []);
+
+  const markMoved = useCallback(() => {
+    stopped.current = true;
+    setMoved(true);
+    // A reload of this window must not reuse the moved id; another tab's id stays.
+    if (sessionId) forgetMovedSessionId(attemptId, sessionId);
+    void leaveFullscreen();
+  }, [attemptId, sessionId]);
 
   const stop = useCallback(() => {
     stopped.current = true;
@@ -139,6 +158,7 @@ export function useProctoring({
       } catch (err) {
         if (cancelled || !(err instanceof ApiError)) return;
         if (err.code === 'DUPLICATE_SESSION') block();
+        else if (err.code === 'EXAM_MOVED') markMoved();
         else if (err.code === 'ATTEMPT_CLOSED' || err.status === 404) {
           stopped.current = true;
           onClosedRef.current();
@@ -152,7 +172,7 @@ export function useProctoring({
       cancelled = true;
       clearInterval(timer);
     };
-  }, [running, attemptId, sessionId, block]);
+  }, [running, attemptId, sessionId, block, markMoved]);
 
   // Other tabs of this browser ask whether this session is live.
   useEffect(() => {
@@ -330,5 +350,5 @@ export function useProctoring({
     }
   }, []);
 
-  return { blocked, block, fullscreenLost, fullscreenNeeded, fullscreenUnavailable, returnToFullscreen, notice, record, flush, stop, leaveAsked, confirmLeave, cancelLeave };
+  return { blocked, block, unblock, moved, markMoved, fullscreenLost, fullscreenNeeded, fullscreenUnavailable, returnToFullscreen, notice, record, flush, stop, leaveAsked, confirmLeave, cancelLeave };
 }

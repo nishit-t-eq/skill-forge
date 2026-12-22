@@ -78,6 +78,30 @@ describe('integrity scoring (spec 6.3, ADR-024)', () => {
     expect(score([ev('DUPLICATE_SESSION', 1), ev('DUPLICATE_SESSION', 2)], relaxed)).toMatchObject({ score: 90, verdict: 'CLEAN', fatal: false });
   });
 
+  it('counts a takeover lightly and replaces the refused browser’s second-tab event with it (ADR-029)', () => {
+    const refused = ev('DUPLICATE_SESSION', 10, { sessionId: 'b' });
+    const moved = ev('EXAM_TAKEOVER', 12, { sessionId: 'b', previousSessionId: 'a' });
+    expect(score([refused, moved])).toEqual({
+      score: 95,
+      verdict: 'CLEAN',
+      fatal: false,
+      breakdown: [{ rule: 'EXAM_TAKEOVER', label: 'Moved the exam to another browser', count: 1, pointsLost: 5 }],
+    });
+    // A browser that was refused and never took over is still a second tab.
+    expect(score([refused, moved, ev('DUPLICATE_SESSION', 20, { sessionId: 'c' })])).toMatchObject({ verdict: 'INVALID', fatal: true });
+    // Capped at 50.
+    expect(score(Array.from({ length: 12 }, (_, i) => ev('EXAM_TAKEOVER', i, { sessionId: `s${i}` }))).score).toBe(50);
+  });
+
+  it('scores attempts without takeovers exactly as before the rule existed', () => {
+    const { EXAM_TAKEOVER: _unused, ...before } = DEFAULT_INTEGRITY_RULES.rules;
+    const oldVersion = parseIntegrityRules({ ...DEFAULT_INTEGRITY_RULES, rules: before });
+    expect(oldVersion.rules.EXAM_TAKEOVER).toEqual({ weight: 5, cap: 50 });
+    const events = [away(1, 5), away(100, 5), away(200, 40), ev('DUPLICATE_SESSION', 300, { sessionId: 'x' }), ev('PASTE_DETECTED', 5, { chars: 40 })];
+    expect(scoreIntegrity(events, oldVersion)).toEqual(scoreIntegrity(events, DEFAULT_INTEGRITY_RULES));
+    expect(scoreIntegrity(events, oldVersion)).toMatchObject({ verdict: 'INVALID', fatal: true });
+  });
+
   it('takes 30 for answering too fast, 60 when more than 30% of questions were too fast', () => {
     const fast = (n: number) => Array.from({ length: n }, (_, i) => ev('IMPOSSIBLE_LATENCY', i, { questionKey: `q${i}` }));
     expect(score(fast(1), DEFAULT_INTEGRITY_RULES, 10)).toMatchObject({ score: 70, verdict: 'REVIEW' });

@@ -2,6 +2,7 @@ import type {
   ClientIntegrityEventInput,
   CheckpointTryInput,
   ExamHeartbeatResult,
+  ExamTakeoverResult,
   FlashcardAnswer,
   FlashcardAnswerResult,
   FlashcardSessionResponse,
@@ -52,6 +53,8 @@ export const learningApi = {
   submit: (attemptId: string, sessionId?: string) => api.post<LearnerAttempt>(`/my/attempts/${attemptId}/submit`, undefined, { headers: sessionHeaders(sessionId) }),
   heartbeat: (attemptId: string, sessionId: string, visible: boolean) =>
     api.post<ExamHeartbeatResult>(`/my/attempts/${attemptId}/heartbeat`, { sessionId, visible }),
+  /** "Continue here" (ADR-029): moves the proctored exam to this tab's session. */
+  takeOver: (attemptId: string, sessionId: string) => api.post<ExamTakeoverResult>(`/my/attempts/${attemptId}/take-over`, { sessionId }),
   events: (attemptId: string, sessionId: string, events: ClientIntegrityEventInput[]) =>
     api.post<void>(`/my/attempts/${attemptId}/events`, { sessionId, events }),
   flashcardSession: (id: string) => api.post<FlashcardSessionResponse>(`/my/enrollments/${id}/flashcards/session`),

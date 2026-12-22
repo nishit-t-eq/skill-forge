@@ -13,6 +13,7 @@ import { toast } from '@/components/ui/Toast';
 import { ApiError } from '@/lib/apiClient';
 import { attemptsText } from './CoursePlayerPage';
 import { learningApi, learningKeys } from './learningApi';
+import { ContinueHere, ExamMovedScreen } from './proctoring/ContinueHere';
 import { forgetSessionId, leaveFullscreen, sessionIdFor } from './proctoring/examSession';
 import { useProctoring, type Proctoring } from './proctoring/useProctoring';
 import { GradedWork, HomeworkHandIn, useTextSaver, WrittenAnswer, type TextSaveState } from './WrittenWork';
@@ -208,12 +209,16 @@ function Result({ a, enrollmentId }: { a: LearnerAttempt; enrollmentId: string }
 }
 
 /** The second-tab block (spec 4.2): this page stops; the exam continues in the tab that holds it. */
-function BlockedScreen({ enrollmentId }: { enrollmentId: string }) {
+/** The exam is open in another tab or browser: this one is refused, and can take the exam over (ADR-029). */
+function BlockedScreen({ enrollmentId, attemptId, sessionId, onMoved }: { enrollmentId: string; attemptId: string; sessionId: string | null; onMoved: () => Promise<void> }) {
   return (
-    <Card className="mx-auto max-w-xl space-y-3 p-6 text-center" role="alert">
-      <Ban size={40} className="mx-auto text-pill-review-fg" aria-hidden="true" />
-      <h1 className="text-2xl font-semibold text-fg">This exam is open in another tab</h1>
-      <p className="text-sm text-fg">The exam can be open in one tab or window only. Close this one and continue in the other. This has been recorded.</p>
+    <Card className="mx-auto max-w-xl space-y-3 p-6 text-center">
+      <div role="alert" className="space-y-3">
+        <Ban size={40} className="mx-auto text-pill-review-fg" aria-hidden="true" />
+        <h1 className="text-2xl font-semibold text-fg">This exam is open in another tab or browser</h1>
+        <p className="text-sm text-fg">The exam can be open in one tab or window only. This has been recorded.</p>
+      </div>
+      {sessionId && <ContinueHere attemptId={attemptId} sessionId={sessionId} onMoved={onMoved} />}
       {backLink(enrollmentId)}
     </Card>
   );
@@ -288,6 +293,7 @@ export function TestPlayerPage() {
   const proctoring = useProctoring({ attemptId, sessionId, active: proctoredOpen, onClosed: refresh });
   const examSession = proctoredOpen ? (sessionId ?? undefined) : undefined;
   const duplicate = (err: unknown) => err instanceof ApiError && err.code === 'DUPLICATE_SESSION';
+  const movedAway = (err: unknown) => err instanceof ApiError && err.code === 'EXAM_MOVED';
 
   const finished = (a: LearnerAttempt) => {
     queryClient.setQueryData(learningKeys.attempt(a.id), a);
@@ -309,6 +315,7 @@ export function TestPlayerPage() {
     onSuccess: finished,
     onError: async (err) => {
       if (duplicate(err)) return proctoring.block();
+      if (movedAway(err)) return proctoring.markMoved();
       if (err instanceof ApiError && err.code === 'ATTEMPT_CLOSED') {
         finished(await learningApi.attempt(attemptId));
         return;
@@ -319,6 +326,7 @@ export function TestPlayerPage() {
 
   const saveError = (err: unknown) => {
     if (duplicate(err)) return proctoring.block();
+    if (movedAway(err)) return proctoring.markMoved();
     if (err instanceof ApiError && err.code === 'ATTEMPT_TIME_UP') {
       submit.mutate();
       return;
@@ -335,6 +343,7 @@ export function TestPlayerPage() {
     mutationFn: ({ key, ids }: { key: string; ids: string[] }) => learningApi.saveAnswer(attemptId, key, ids, examSession),
     onError: (err, { key }) => {
       if (duplicate(err)) return proctoring.block();
+      if (movedAway(err)) return proctoring.markMoved();
       if (err instanceof ApiError && err.code === 'ATTEMPT_TIME_UP') {
         submit.mutate();
         return;
@@ -364,7 +373,22 @@ export function TestPlayerPage() {
   }
   const a = query.data;
   if (a.status !== 'IN_PROGRESS') return <Result a={a} enrollmentId={enrollmentId} />;
-  if (proctoring.blocked) return <BlockedScreen enrollmentId={enrollmentId} />;
+  if (proctoring.moved) return <ExamMovedScreen />;
+  if (proctoring.blocked) {
+    return (
+      <BlockedScreen
+        enrollmentId={enrollmentId}
+        attemptId={attemptId}
+        sessionId={sessionId}
+        onMoved={async () => {
+          // The other browser may have saved more answers: load them again before the exam runs here.
+          loadedFor.current = null;
+          await queryClient.invalidateQueries({ queryKey: learningKeys.attempt(attemptId) });
+          proctoring.unblock();
+        }}
+      />
+    );
+  }
   if (a.proctored && !sessionId) return <div role="status" aria-label="Loading the exam" className="skeleton h-96" />;
 
   const q = a.questions[index]!;

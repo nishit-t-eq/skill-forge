@@ -54,6 +54,20 @@ export function forgetSessionId(attemptId: string): void {
   }
 }
 
+/**
+ * Forgets an id the server moved away with "Continue here" (ADR-029): this tab drops it, and the stored
+ * id goes only if it is still this one (a tab of this browser that took over has stored its own).
+ */
+export function forgetMovedSessionId(attemptId: string, sessionId: string): void {
+  if (inThisTab.get(attemptId) === sessionId) inThisTab.delete(attemptId);
+  if (readStored(attemptId) !== sessionId) return;
+  try {
+    localStorage.removeItem(storeKey(attemptId));
+  } catch {
+    /* nothing stored */
+  }
+}
+
 /** True when another tab of this browser answers that it is running the attempt with this session id. */
 function anotherTabHolds(attemptId: string, sessionId: string): Promise<boolean> {
   if (typeof BroadcastChannel === 'undefined') return Promise.resolve(false);

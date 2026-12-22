@@ -851,6 +851,7 @@ existing MySQL and Redis.
 | `DUPLICATE_SESSION` | Server | The exam was opened in a second tab or window. Fatal by default: the attempt is voided |
 | `IP_UA_CHANGE` | Server | A save or submit came from another network address or browser than the start. Once per new pair |
 | `IMPOSSIBLE_LATENCY` | Server, at submission | Questions answered faster than 3 seconds, or than 15% of the median time once 20 attempts exist |
+| `EXAM_TAKEOVER` | Server | "Continue here" moved the exam to this tab (ADR-029). 5 points each, at most 50, by default. Replaces the `DUPLICATE_SESSION` of the same session id when scoring; both stay in the history |
 
 - Browsers send events in batches (at most 50 a batch, 30 batches a minute per attempt, 2,000 events per
   attempt). Events after submission, or for someone else's attempt, are ignored without an error.
@@ -867,6 +868,16 @@ existing MySQL and Redis.
 - Key `exam_lock:{attemptId}` (with the usual key prefix) holds the tab's session id for 45 seconds and is renewed
   by each heartbeat. Another tab gets 409 `DUPLICATE_SESSION` and the attempt records the event once per tab.
 - The lock is released at submission and at the deadline auto-submit. A tab that closes lets the lock expire.
+- **Continue here** (ADR-029): `POST /api/v1/my/attempts/{id}/take-over` with the tab's session id moves the lock
+  at once. It is a compare and set in one Lua script: of two browsers taking over from the same holder, one wins
+  and the other gets 409 `TAKEOVER_CONFLICT`. The replaced session id goes into the set `exam_moved:{attemptId}`
+  (kept 7 days, deleted at submission); that session gets 409 `EXAM_MOVED` on its next heartbeat, save, submit
+  or start, even after the lock would have lapsed, and the page tells the learner to close the window. The
+  attempt records `EXAM_TAKEOVER` and the audit log `attempt.exam_takeover`. Limit: 5 takeovers per attempt in
+  10 minutes (Redis key `rl:takeover:{attemptId}`), then 429 `RATE_LIMITED`. Without Redis the takeover answers
+  503 like a start. Nothing is recorded when the lock was free or already this tab's.
+- See who holds an exam: `redis-cli -n <db> GET <prefix>exam_lock:<attemptId>`; moved sessions:
+  `redis-cli -n <db> SMEMBERS <prefix>exam_moved:<attemptId>`.
 - **Redis down**: starting a proctored exam returns 503 `EXAM_LOCK_UNAVAILABLE` ("Proctored exams cannot start right now.
   Please try again in a few minutes."). Exams already running carry on: heartbeats return 503 and the runner keeps going; saves
   and submissions still work, but the second-tab check is off until Redis is back. Non-proctored courses are
@@ -913,6 +924,7 @@ existing MySQL and Redis.
 | What | Audit action | Details |
 |---|---|---|
 | Proctored start | `attempt.start` | policy version, device |
+| "Continue here" moved the exam | `attempt.exam_takeover` | new and previous session id, whether the event was recorded |
 | Submission or deadline auto-submit | `attempt.submit` / `attempt.auto_submitted` | integrity score, verdict, policy version, attempt status |
 | Decision | `review.decide` | action, note, decided as (MANAGER or LND), give back, attempts used before and after |
 | L&D changes a decision | `review.override` | as above, plus the previous decision and any certificate revoked |
@@ -926,7 +938,9 @@ Heartbeats and event batches are not audited: they write attempt events, which a
 |---|---|---|
 | Everyone gets "Proctored exams cannot start right now" | Redis is down | Start Redis (section 5). Running exams carry on |
 | A learner sees "This exam is open in another tab or window" but has one tab | An old tab or a restored browser session still holds the lock | Close the other tabs; the lock frees within 45 seconds. The recorded event is visible to the reviewer |
-| A learner who closed the exam tab and opened it again in another browser is blocked | The lock is per browser; the old browser's lock lasts up to 45 seconds after its last heartbeat | Wait a minute and open it again in the same browser if possible. The second-tab event is recorded and the reviewer decides |
+| A learner who closed the exam tab and opened it again in another browser is blocked | The lock is per browser; the old browser's lock lasts up to 45 seconds after its last heartbeat | Tell them to press **Continue here** on the refused page. The takeover is recorded (a small deduction) and replaces the second-tab event. Waiting instead still leaves the second-tab event, and the reviewer decides |
+| A learner's exam window says "This exam is now open in another browser" | The exam was moved with **Continue here** from another tab or browser | Expected. Continue in the other window; reloading this one makes it a new tab, which is refused until it takes over |
+| "The exam can be moved 5 times in 10 minutes" | Takeover limit reached | Wait up to 10 minutes; check the attempt's timeline for repeated moves |
 | Reviews page empty for a manager | The flagged person is not in the manager's team, or has no manager (it is on the L&D queue) | Check `users.manager_id` |
 | The review detail shows the event chain as broken (`chain.intact` false) | Someone changed `attempt_events` rows by hand | Treat the attempt as suspect; check the audit log and database access |
 

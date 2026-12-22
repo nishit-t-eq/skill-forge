@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { Toaster } from '@/components/ui/Toast';
@@ -276,9 +276,114 @@ describe('proctored exam screens', () => {
       if (url.endsWith('/events')) return new Response(null, { status: 204 });
       return json(attempt());
     });
-    expect(await screen.findByRole('heading', { name: 'This exam is open in another tab' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'This exam is open in another tab or browser' })).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent('This has been recorded.');
     expect(screen.queryByRole('form', { name: 'Proctored exam' })).not.toBeInTheDocument();
+  });
+
+  it('runner: "Continue here" asks first, then moves the exam to this tab and runs it (ADR-029)', async () => {
+    const user = userEvent.setup();
+    let movedHere = false;
+    const fetchMock = renderAt(`/my-learning/${E}/attempts/${T}`, (url) => {
+      if (url.endsWith('/take-over')) {
+        movedHere = true;
+        return json({ movedFromAnother: true, lockSeconds: 45, serverNow: new Date().toISOString() });
+      }
+      if (url.endsWith('/heartbeat')) return movedHere ? json({ lockSeconds: 45, serverNow: new Date().toISOString() }) : apiError(409, 'DUPLICATE_SESSION', 'This exam is open in another tab or window.');
+      if (url.endsWith('/events')) return new Response(null, { status: 204 });
+      return json(attempt({ answers: movedHere ? { [Q1]: ['a'] } : {} }));
+    });
+    await user.click(await screen.findByRole('button', { name: 'Continue here' }));
+    const dialog = screen.getByRole('alertdialog', { name: 'Continue the exam in this browser?' });
+    expect(dialog).toHaveTextContent('The other window will close.');
+    expect(dialog).toHaveTextContent('This is recorded.');
+    // Cancel leaves everything as it was.
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(callsTo(fetchMock, 'POST', '/take-over')).toHaveLength(0);
+
+    await user.click(screen.getByRole('button', { name: 'Continue here' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Continue here' }));
+    expect(await screen.findByRole('form', { name: 'Proctored exam' })).toBeInTheDocument();
+    const [takeOver] = bodies(fetchMock, 'POST', '/take-over');
+    const [firstBeat] = bodies(fetchMock, 'POST', '/heartbeat');
+    expect(takeOver).toEqual({ sessionId: firstBeat.sessionId });
+    expect(localStorage.getItem(`sf-exam-session:${T}`)).toBe(takeOver.sessionId);
+    // The answers the other browser saved are loaded, and the heartbeat runs again in this tab.
+    expect(screen.getByRole('radio', { name: 'Approved systems' })).toBeChecked();
+    await waitFor(() => expect(callsTo(fetchMock, 'POST', '/heartbeat').length).toBeGreaterThan(1));
+  });
+
+  it('runner: shows the server’s message when the takeover is refused, and stays blocked', async () => {
+    const user = userEvent.setup();
+    renderAt(`/my-learning/${E}/attempts/${T}`, (url) => {
+      if (url.endsWith('/take-over')) return apiError(429, 'RATE_LIMITED', 'The exam can be moved 5 times in 10 minutes. Please wait a few minutes and try again.');
+      if (url.endsWith('/heartbeat')) return apiError(409, 'DUPLICATE_SESSION', 'This exam is open in another tab or window.');
+      if (url.endsWith('/events')) return new Response(null, { status: 204 });
+      return json(attempt());
+    });
+    await user.click(await screen.findByRole('button', { name: 'Continue here' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Continue here' }));
+    expect(await within(screen.getByRole('alertdialog')).findByText('The exam can be moved 5 times in 10 minutes. Please wait a few minutes and try again.')).toBeInTheDocument();
+    expect(screen.queryByRole('form', { name: 'Proctored exam' })).not.toBeInTheDocument();
+  });
+
+  it('runner: the window that lost the exam shows a calm full-page message and stops sending', async () => {
+    rememberSessionId(T, '01900000-0000-7000-8000-0000000000f1');
+    const fetchMock = renderAt(`/my-learning/${E}/attempts/${T}`, (url) => {
+      if (url.endsWith('/heartbeat')) return apiError(409, 'EXAM_MOVED', 'This exam is now open in another browser. You can close this window.');
+      if (url.endsWith('/events')) return new Response(null, { status: 204 });
+      return json(attempt());
+    });
+    expect(await screen.findByRole('heading', { name: 'The exam moved' })).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('This exam is now open in another browser. You can close this window.');
+    expect(screen.queryByRole('form', { name: 'Proctored exam' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Continue here' })).not.toBeInTheDocument();
+    // The moved id is forgotten, so a reload starts with a fresh one.
+    expect(localStorage.getItem(`sf-exam-session:${T}`)).toBeNull();
+    const beats = callsTo(fetchMock, 'POST', '/heartbeat').length;
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(callsTo(fetchMock, 'POST', '/heartbeat')).toHaveLength(beats);
+  });
+
+  it('runner: an answer save refused with EXAM_MOVED shows the moved message too', async () => {
+    const user = userEvent.setup();
+    renderAt(`/my-learning/${E}/attempts/${T}`, (url, init) => {
+      if (url.endsWith('/heartbeat')) return json({ lockSeconds: 45, serverNow: new Date().toISOString() });
+      if (url.endsWith('/events')) return new Response(null, { status: 204 });
+      if (init?.method === 'PUT') return apiError(409, 'EXAM_MOVED', 'This exam is now open in another browser. You can close this window.');
+      return json(attempt());
+    });
+    await user.click(await screen.findByRole('radio', { name: 'Approved systems' }));
+    expect(await screen.findByRole('heading', { name: 'The exam moved' })).toBeInTheDocument();
+  });
+
+  it('check screen: an exam open in another browser offers "Continue here", then starts in this one', async () => {
+    const user = userEvent.setup();
+    let movedHere = false;
+    const fetchMock = renderAt(`/my-learning/${E}/check`, (url) => {
+      if (url.endsWith('/take-over')) {
+        movedHere = true;
+        return json({ movedFromAnother: true, lockSeconds: 45, serverNow: new Date().toISOString() });
+      }
+      if (url.endsWith('/attempts')) return movedHere ? json(attempt(), 201) : apiError(409, 'DUPLICATE_SESSION', 'This exam is open in another tab or window. Close this one and continue there. This has been recorded.');
+      if (url.endsWith(`/my/attempts/${T}`)) return json(attempt());
+      if (url.endsWith('/heartbeat')) return json({ lockSeconds: 45, serverNow: new Date().toISOString() });
+      return json(enrollment({ openAttemptId: T, attemptsUsed: 1 }));
+    });
+    await user.click(await screen.findByLabelText('I understand and agree to the assessment rules'));
+    await user.click(screen.getByRole('button', { name: 'Continue the exam' }));
+    expect(await screen.findByText(/If you closed the other window or want to switch to this one/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Continue here' }));
+    await user.click(within(screen.getByRole('alertdialog', { name: 'Continue the exam in this browser?' })).getByRole('button', { name: 'Continue here' }));
+    expect(await screen.findByRole('form', { name: 'Proctored exam' })).toBeInTheDocument();
+    const starts = bodies(fetchMock, 'POST', '/attempts');
+    const [takeOver] = bodies(fetchMock, 'POST', '/take-over');
+    expect(starts).toHaveLength(2);
+    expect(takeOver.sessionId).toBe(starts[0].sessionId);
+    expect(starts[1].sessionId).toBe(starts[0].sessionId);
+    await waitFor(() => expect(bodies(fetchMock, 'POST', '/heartbeat')[0]).toEqual({ sessionId: takeOver.sessionId, visible: true }));
   });
 
   it('shows a voided attempt that was given back, and statuses in the attempt list without scores', async () => {

@@ -126,8 +126,12 @@ test.describe('Exam integrity (spec 4 and 5)', () => {
     const second = await page.context().newPage();
     await second.clock.setFixedTime(new Date(FIXED_NOW));
     await second.goto(url);
-    await expect(second.getByRole('heading', { name: 'This exam is open in another tab' })).toBeVisible();
+    await expect(second.getByRole('heading', { name: 'This exam is open in another tab or browser' })).toBeVisible();
     await expect(second.getByRole('form', { name: 'Proctored exam' })).toHaveCount(0);
+    // "Continue here" is offered (ADR-029); cancelling it leaves the first tab in charge.
+    await second.getByRole('button', { name: 'Continue here' }).click();
+    await expect(second.getByRole('alertdialog', { name: 'Continue the exam in this browser?' })).toContainText('The other window will close.');
+    await second.getByRole('button', { name: 'Cancel' }).click();
     await second.close();
 
     // The first tab goes on; at submit the second tab voids the attempt (spec 6.3: fatal).

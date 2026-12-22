@@ -281,6 +281,11 @@
         "description": "TypeScript type `ExamHeartbeatResult` in `packages/shared/src/integrity.ts`. Its fields are listed there.",
         "x-typescript-type": "ExamHeartbeatResult"
       },
+      "ExamTakeoverResult": {
+        "type": "object",
+        "description": "TypeScript type `ExamTakeoverResult` in `packages/shared/src/integrity.ts`. Its fields are listed there.",
+        "x-typescript-type": "ExamTakeoverResult"
+      },
       "FlashcardAnswerResult": {
         "type": "object",
         "description": "TypeScript type `FlashcardAnswerResult` in `packages/shared/src/flashcards.ts`. Its fields are listed there.",
@@ -2436,6 +2441,19 @@
         ],
         "additionalProperties": false
       },
+      "ExamTakeover": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "sessionId"
+        ],
+        "additionalProperties": false
+      },
       "StartAttempt": {
         "type": "object",
         "properties": {
@@ -3170,6 +3188,26 @@
                     ],
                     "additionalProperties": false
                   },
+                  "EXAM_TAKEOVER": {
+                    "type": "object",
+                    "properties": {
+                      "weight": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 100
+                      },
+                      "cap": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [
+                      "weight",
+                      "cap"
+                    ],
+                    "additionalProperties": false
+                  },
                   "TAB_AWAY_TOTAL_SECONDS": {
                     "type": "object",
                     "properties": {
@@ -3201,6 +3239,7 @@
                   "DUPLICATE_SESSION",
                   "IMPOSSIBLE_LATENCY",
                   "IP_UA_CHANGE",
+                  "EXAM_TAKEOVER",
                   "TAB_AWAY_TOTAL_SECONDS"
                 ],
                 "additionalProperties": false
@@ -7234,7 +7273,7 @@
       "post": {
         "operationId": "Learning_heartbeat",
         "summary": "Keep this tab’s hold on a proctored exam",
-        "description": "Every 15 seconds. The hold lasts 45 seconds. Another tab holding the exam gets 409 `DUPLICATE_SESSION` and the attempt records it; 409 `ATTEMPT_CLOSED` once the attempt has ended; 503 `EXAM_LOCK_UNAVAILABLE` when Redis is down (keep going and try again).\n\n**Access:** permission `learning:self` (by default: Super Admin, L&D Admin, Manager, Employee).",
+        "description": "Every 15 seconds. The hold lasts 45 seconds. Another tab holding the exam gets 409 `DUPLICATE_SESSION` and the attempt records it (it can then take the exam over with `take-over`); a tab whose exam was moved to another browser gets 409 `EXAM_MOVED` and should stop; 409 `ATTEMPT_CLOSED` once the attempt has ended; 503 `EXAM_LOCK_UNAVAILABLE` when Redis is down (keep going and try again).\n\n**Access:** permission `learning:self` (by default: Super Admin, L&D Admin, Manager, Employee).",
         "tags": [
           "Learning"
         ],
@@ -7326,6 +7365,67 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LearnerAttempt"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/my/attempts/{id}/take-over": {
+      "post": {
+        "operationId": "Learning_takeOver",
+        "summary": "Continue a proctored exam in this tab (“Continue here”)",
+        "description": "Body `{ sessionId }`: this tab’s exam session. Moves the exam lock to this tab at once (compare and set), instead of waiting up to 45 seconds for the other browser’s hold to lapse. When another browser had the exam, the attempt records `EXAM_TAKEOVER` (a small, counted deduction that replaces this tab’s `DUPLICATE_SESSION`) and the move is audited; the other browser gets 409 `EXAM_MOVED` on its next heartbeat or save. `movedFromAnother` is false when the lock was free or already this tab’s. Own open attempt only: 404 otherwise; 409 `ATTEMPT_CLOSED`; 409 `TAKEOVER_CONFLICT` when another takeover won at the same moment; 409 `EXAM_MOVED` when this tab’s session was itself moved away (reload the page); 429 `RATE_LIMITED` after 5 takeovers in 10 minutes; 503 `EXAM_LOCK_UNAVAILABLE` without Redis.\n\n**Access:** permission `learning:self` (by default: Super Admin, L&D Admin, Manager, Employee).",
+        "tags": [
+          "Learning"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "learning:self"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "learning:self",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExamTakeover"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExamTakeoverResult"
                 }
               }
             }
