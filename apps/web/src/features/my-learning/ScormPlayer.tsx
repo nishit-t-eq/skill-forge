@@ -75,7 +75,7 @@ export function ScormFrame({
   );
 }
 
-type SaveState = 'idle' | 'saving' | 'saved' | 'error' | 'closed';
+type SaveState = 'idle' | 'saving' | 'saved' | 'error' | 'closed' | 'held';
 
 /**
  * Keeps the server in step with the package: one request at a time, always the newest values
@@ -99,7 +99,8 @@ function useScormSaver(e: LearnerEnrollment, launch: ScormLaunch | null) {
     setState('saving');
     try {
       const r = await learningApi.scormCommit(saving.attemptId!, input);
-      setState(r.attemptClosed ? 'closed' : 'saved');
+      // A pass faster than the company minimum time waits for a reviewer (ADR-029).
+      setState(r.held ? 'held' : r.attemptClosed ? 'closed' : 'saved');
       if (r.attemptClosed) finished.current = true;
       if (r.completed) toast.success('Course complete. Well done!');
       if (input.kind !== 'commit' || r.completed || r.attemptClosed)
@@ -152,6 +153,7 @@ const SAVE_TEXT: Record<SaveState, string> = {
   saved: 'Progress saved',
   error: 'Could not save your progress. It will be tried again with your next step.',
   closed: 'This attempt is finished.',
+  held: 'Your result is being checked. You will see it on this page once your manager has confirmed it.',
 };
 
 /** SCORM course on the learner's course page (ADR-026): launch card, then the package. */
@@ -206,7 +208,9 @@ export function ScormPlayer({ e }: { e: LearnerEnrollment }) {
           <>
             <dt className="text-fg-secondary">Last result</dt>
             <dd className="text-fg">
-              {last.success === 'passed'
+              {info.underReview
+                ? 'Being checked'
+                : last.success === 'passed'
                 ? 'Passed'
                 : last.success === 'failed'
                   ? 'Not passed'

@@ -27,8 +27,6 @@ export const PERMISSIONS = [
   'assignment:create',
   'assignment:read',
   'learning:self',
-  'attempt:review',
-  'attempt:grade',
   'report:read',
   'report:export',
   'certificate:read',
@@ -65,8 +63,6 @@ export const PERMISSION_DESCRIPTIONS: Record<Permission, string> = {
   'assignment:create': 'Assign bundles to people',
   'assignment:read': 'See a person’s attempts and learning record on a course',
   'learning:self': 'Take one’s own assigned courses in My Learning',
-  'attempt:review': 'Reserved (the review queue uses review:decide)',
-  'attempt:grade': 'Reserved (grading written work uses review:decide)',
   'report:read': 'Open the Reports page and preview reports',
   'report:export': 'Download reports and the Weekly Matrix as CSV or Excel',
   'certificate:read': 'See and download one’s own certificates',
@@ -81,7 +77,7 @@ export const PERMISSION_DESCRIPTIONS: Record<Permission, string> = {
   'review:read': 'See the review queue of flagged exam attempts (read only for Auditors)',
   'review:decide': 'Decide on flagged exam attempts: managers for their own team; L&D after 3 working days or for people without a manager',
   'review:override': 'Change a decision on a flagged exam attempt (L&D), with a note',
-  'integrity:configure': 'Change the company’s exam integrity rules (Settings → Exam integrity)',
+  'integrity:configure': 'Change the company’s exam integrity rules and the minimum time for a SCORM pass (Settings → Exam integrity)',
 };
 
 const ALL: Permission[] = [...PERMISSIONS];
@@ -100,8 +96,6 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<RoleCode, Permission[]> = {
     'assignment:create',
     'assignment:read',
     'learning:self',
-    'attempt:review',
-    'attempt:grade',
     'attempt:limit',
     'report:read',
     'report:export',

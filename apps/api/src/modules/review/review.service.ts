@@ -9,6 +9,7 @@ import {
   REVIEW_ESCALATION_WORKING_DAYS,
   gradeAttempt,
   isPassingScore,
+  isScormType,
   scoreIntegrity,
   workingDaysWaited,
   type AttemptAnswers,
@@ -63,6 +64,7 @@ interface Row {
   integrity_score: number | null;
   integrity_verdict: IntegrityVerdict | null;
   integrity_policy_id: string | null;
+  review_reason: string | null;
   client_device: string | null;
   attempt_given_back: number;
   enrollment_id: string;
@@ -120,6 +122,15 @@ interface Assessed {
   gradeFlow: boolean;
   /** The viewer is still taking this course: answers are hidden and they cannot decide. */
   viewerTaking: boolean;
+}
+
+/**
+ * Whether "Approve pass" can be offered. A SCORM package decides its own pass (ADR-026), sometimes without a
+ * score, so a SCORM attempt held for time (ADR-029) reached it; anything else needs the score at the pass mark.
+ */
+function reachedPassMark(r: Pick<Row, 'module_type' | 'review_reason' | 'score' | 'passing_score'>): boolean {
+  if (isScormType(r.module_type) && r.review_reason != null) return true;
+  return r.score != null && isPassingScore(Number(r.score), r.passing_score == null ? null : Number(r.passing_score));
 }
 
 const iso = (d: Date | string | null) => (d ? new Date(d).toISOString() : null);
@@ -226,7 +237,7 @@ export class ReviewService {
         .executeTakeFirst(),
     ]);
     const integrity = policy ? scoreIntegrity(await scoredEvents(this.db, attemptId), policy.rules, { questionCount: draw?.questionKeys.length ?? 0 }) : null;
-    const passMarkReached = r.score != null && isPassingScore(Number(r.score), r.passing_score == null ? null : Number(r.passing_score));
+    const passMarkReached = reachedPassMark(r);
     const allowedActions: ReviewAction[] = [];
     if (!a.gradeFlow && (a.canDecide || a.canOverride)) {
       if (passMarkReached) allowedActions.push('APPROVE_PASS');
@@ -360,8 +371,7 @@ export class ReviewService {
     } else if (!a.canDecide) {
       throw AppError.conflict('WAITING_FOR_MANAGER', a.blockedReason ?? 'You cannot decide on this attempt.');
     }
-    const passingScore = r.passing_score == null ? null : Number(r.passing_score);
-    if (action === 'APPROVE_PASS' && !(r.score != null && isPassingScore(Number(r.score), passingScore))) {
+    if (action === 'APPROVE_PASS' && !reachedPassMark(r)) {
       throw AppError.unprocessable('BELOW_PASS_MARK', 'The score did not reach the pass mark, so the attempt cannot be approved as a pass.');
     }
     const decidedAs: ReviewerRole = override ? 'LND' : a.role!;
@@ -785,8 +795,11 @@ export class ReviewService {
       .innerJoin('course_versions as cv', 'cv.id', 't.course_version_id')
       .where('a.tenant_id', '=', actor.tenantId)
       .where('a.deleted_at', 'is', null)
-      // Flagged or voided proctored attempts (ADR-024), and every handed-in written work to grade (ADR-025).
-      .where((eb) => eb.or([eb('t.integrity_verdict', 'in', ['REVIEW', 'INVALID']), eb('cv.module_type', 'in', ['DESCRIPTIVE_EXAM', 'HOMEWORK_HELPER'])]))
+      // Flagged or voided proctored attempts (ADR-024), every handed-in written work to grade (ADR-025), and
+      // attempts held for another reason, such as a SCORM pass under the company minimum time (ADR-029).
+      .where((eb) =>
+        eb.or([eb('t.integrity_verdict', 'in', ['REVIEW', 'INVALID']), eb('cv.module_type', 'in', ['DESCRIPTIVE_EXAM', 'HOMEWORK_HELPER']), eb('t.review_reason', 'is not', null)]),
+      )
       .where('t.status', '!=', 'IN_PROGRESS')
       .where('t.submitted_at', 'is not', null)
       .where('u.id', '!=', actor.userId);
@@ -812,6 +825,7 @@ export class ReviewService {
         't.integrity_score',
         't.integrity_verdict',
         't.integrity_policy_id',
+        't.review_reason',
         't.client_device',
         't.attempt_given_back',
         'e.id as enrollment_id',
@@ -927,6 +941,7 @@ export class ReviewService {
       status: r.status,
       integrityScore: r.integrity_score,
       integrityVerdict: r.integrity_verdict,
+      reviewReason: r.review_reason,
       score: r.score == null ? null : Number(r.score),
       passingScore: r.passing_score == null ? null : Number(r.passing_score),
       workingDaysWaiting: a.waited,

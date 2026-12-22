@@ -10,7 +10,9 @@ function starterQuiz(): { text: string; options: string[]; correct: number }[] {
 }
 
 test.describe('SCORM player (ADR-026)', () => {
-  test('an employee passes the Git Fundamentals SCORM course and the result is saved', async ({ page }) => {
+  // The quiz takes seconds, under the company minimum time for a SCORM pass (10 minutes, ADR-029), so the
+  // pass waits for the manager in the review queue.
+  test('an employee finishes the Git Fundamentals SCORM course quickly and the pass waits for review', async ({ page }) => {
     test.setTimeout(120_000);
     await signIn(page, 'omar');
     await page.goto('/my-learning');
@@ -30,7 +32,7 @@ test.describe('SCORM player (ADR-026)', () => {
       await saved;
     }
     await expect(frame.getByRole('heading', { name: 'Well done, you passed' })).toBeVisible();
-    await expect(page.getByText('Course complete. Well done!')).toBeVisible();
+    await expect(page.getByText(/Your result is being checked/)).toBeVisible();
 
     // The package frame cannot read the app's cookies or storage.
     const cookies = await iframe.evaluate((el: HTMLIFrameElement) => {
@@ -43,8 +45,9 @@ test.describe('SCORM player (ADR-026)', () => {
     expect(cookies).toBe('blocked');
 
     await page.getByRole('button', { name: 'Close' }).click();
-    await expect(page.getByRole('button', { name: 'Review' })).toBeVisible();
-    await expect(page.getByText('Passed, 100%')).toBeVisible();
+    await expect(page.getByText('Being checked, 100%')).toBeVisible();
+    await expect(page.getByText(/Your result is being checked\. You finished faster than usual/)).toBeVisible();
+    await expect(page.getByRole('button', { name: /^(Start|Resume|Review)$/ })).toHaveCount(0);
   });
 
   test('an author sees plain-English reasons when a ZIP is not a SCORM package', async ({ page }) => {

@@ -333,7 +333,8 @@ export const ROUTE_DOCS: Record<string, RouteDoc> = {
   },
   'POST /api/v1/my/scorm-attempts/{id}/commit': {
     summary: 'Save what a SCORM package reported',
-    description: 'Sent by the player page when the package commits, terminates or the page closes.',
+    description:
+      'Sent by the player page when the package commits, terminates or the page closes. A pass reported faster than the company minimum time (Settings, `GET /settings/scorm`), measured on the server, does not pass the course: the attempt waits in the review queue and the answer has `held: true`.',
   },
   'GET /api/v1/scorm/play/{token}/{path}': {
     summary: 'A file from a SCORM package',
@@ -509,6 +510,12 @@ export const ROUTE_DOCS: Record<string, RouteDoc> = {
   'PUT /api/v1/settings/integrity-policy': {
     summary: 'Save the exam integrity rules as a new version',
     description: '409 `POLICY_UNCHANGED` when nothing changed. Attempts keep the version they started with.',
+  },
+  'GET /api/v1/settings/scorm': { summary: 'The company minimum time for a SCORM pass' },
+  'PUT /api/v1/settings/scorm': {
+    summary: 'Change the company minimum time for a SCORM pass',
+    description:
+      '`minPassMinutes`: whole minutes from 0 to 240; 0 turns the check off (default 10). A SCORM pass reported faster than this, measured on the server since the attempt started, waits in the review queue. Audited as `scorm_settings.update`.',
   },
   'POST /api/v1/settings/integrity-policy/reset': {
     summary: 'Reset the exam integrity rules to the defaults',

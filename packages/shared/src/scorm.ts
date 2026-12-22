@@ -426,6 +426,11 @@ export interface ScormCommitResult {
   completed: boolean;
   /** True when this commit closed the attempt. */
   attemptClosed: boolean;
+  /**
+   * True when the package reported a pass faster than the company minimum time (TD-SC8, ADR-029): the
+   * attempt waits in the review queue and the learner sees "Your result is being checked".
+   */
+  held: boolean;
   /** Values the server refused (unknown element, read-only, wrong type). */
   dropped: number;
 }
@@ -441,5 +446,35 @@ export interface LearnerScormInfo {
   /** What the launch button does now; null when it cannot launch (see `lockedReason`). */
   action: 'start' | 'resume' | 'review' | null;
   lockedReason: string | null;
+  /** The last attempt passed too fast and is waiting for a reviewer (ADR-029). */
+  underReview: boolean;
   last: { completion: string; success: string; scorePct: number | null; totalSeconds: number } | null;
+}
+
+// ---- Settings → SCORM minimum time (TD-SC8, ADR-029) ----
+
+/** Default company minimum time for a SCORM pass, in minutes. 0 turns the check off. */
+export const SCORM_MIN_PASS_MINUTES_DEFAULT = 10;
+export const SCORM_MIN_PASS_MINUTES_MAX = 240;
+
+export const scormSettingsSchema = z.object({
+  minPassMinutes: z
+    .number()
+    .int('Whole minutes only')
+    .min(0, 'At least 0 minutes (0 turns the check off)')
+    .max(SCORM_MIN_PASS_MINUTES_MAX, `At most ${SCORM_MIN_PASS_MINUTES_MAX} minutes`),
+});
+export type ScormSettingsInput = z.infer<typeof scormSettingsSchema>;
+
+export interface ScormSettingsView {
+  /** A pass reported faster than this (measured on the server) waits for review. 0 = off. */
+  minPassMinutes: number;
+  defaultMinPassMinutes: number;
+}
+
+/** The reason shown in the review queue for a SCORM pass held for time. */
+export function scormFastPassReason(serverSeconds: number, minPassMinutes: number): string {
+  const minutes = Math.floor(serverSeconds / 60);
+  const took = minutes < 1 ? 'under 1 min' : `${minutes} min`;
+  return `Finished in ${took}, under the company minimum of ${minPassMinutes} min`;
 }

@@ -122,7 +122,7 @@ export const NAV_ITEMS: NavItem[] = [
     key: 'integrity-settings',
     path: '/settings/exam-integrity',
     label: 'Exam Integrity Settings',
-    subtitle: 'The rules that score proctored exams: points per recorded event and the review and void marks',
+    subtitle: 'The rules that score proctored exams, and the minimum time for a SCORM pass',
     icon: ShieldCheck,
     permission: 'integrity:configure',
   },

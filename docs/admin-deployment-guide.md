@@ -191,6 +191,13 @@ package link token). Without Docker, render the site again as above once more af
 Optional limits `SCORM_MAX_FILES` and `SCORM_MAX_UNPACKED_MB` are described in
 [runbook section 23](operations-runbook.md#23-scorm-packages); the defaults suit most packages.
 
+**SCORM minimum time (ADR-029).** The update with database change `0022` adds a company setting, not a server
+setting: a SCORM pass reported faster than **10 minutes** (the default) waits in the review queue for the manager
+instead of counting at once. An L&D Admin or Super Admin changes it in the app under **Exam Integrity Settings →
+SCORM courses** (whole minutes, 0 to 240; 0 turns the check off). Tell L&D before the update if the company has
+SCORM courses that honestly take less than 10 minutes, so they can lower it. The same update removes the unused
+permission names `attempt:review` and `attempt:grade` from the stored roles; nobody's access changes.
+
 ### Turn password sign-in off or on
 Set `AUTH_PASSWORD_LOGIN=false` (or `true`) in `/etc/skillforge/skillforge.env`, then `systemctl restart skillforge-api`. Stored passwords are kept. More: [runbook section 11](operations-runbook.md#11-password-sign-in-fallback-to-google).
 

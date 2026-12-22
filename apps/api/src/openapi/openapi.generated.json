@@ -445,6 +445,11 @@
         "description": "TypeScript type `ScormLaunch` in `packages/shared/src/scorm.ts`. Its fields are listed there.",
         "x-typescript-type": "ScormLaunch"
       },
+      "ScormSettingsView": {
+        "type": "object",
+        "description": "TypeScript type `ScormSettingsView` in `packages/shared/src/scorm.ts`. Its fields are listed there.",
+        "x-typescript-type": "ScormSettingsView"
+      },
       "SessionUser": {
         "type": "object",
         "description": "TypeScript type `SessionUser` in `packages/shared/src/api-types.ts`. Its fields are listed there.",
@@ -3296,6 +3301,19 @@
           "rules"
         ],
         "additionalProperties": false
+      },
+      "ScormSettings": {
+        "type": "object",
+        "properties": {
+          "minPassMinutes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 240
+          }
+        },
+        "required": [
+          "minPassMinutes"
+        ]
       },
       "WorkPattern": {
         "type": "object",
@@ -8157,7 +8175,7 @@
       "post": {
         "operationId": "ScormLearner_commit",
         "summary": "Save what a SCORM package reported",
-        "description": "Sent by the player page when the package commits, terminates or the page closes.\n\n**Access:** permission `learning:self` (by default: Super Admin, L&D Admin, Manager, Employee).",
+        "description": "Sent by the player page when the package commits, terminates or the page closes. A pass reported faster than the company minimum time (Settings, `GET /settings/scorm`), measured on the server, does not pass the course: the attempt waits in the review queue and the answer has `held: true`.\n\n**Access:** permission `learning:self` (by default: Super Admin, L&D Admin, Manager, Employee).",
         "tags": [
           "SCORM"
         ],
@@ -9514,6 +9532,94 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/IntegrityPolicyView"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/settings/scorm": {
+      "get": {
+        "operationId": "ScormSettings_view",
+        "summary": "The company minimum time for a SCORM pass",
+        "description": "**Access:** permission `integrity:configure` (by default: Super Admin, L&D Admin).",
+        "tags": [
+          "SCORM"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "integrity:configure"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "integrity:configure",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScormSettingsView"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "put": {
+        "operationId": "ScormSettings_update",
+        "summary": "Change the company minimum time for a SCORM pass",
+        "description": "`minPassMinutes`: whole minutes from 0 to 240; 0 turns the check off (default 10). A SCORM pass reported faster than this, measured on the server since the attempt started, waits in the review queue. Audited as `scorm_settings.update`.\n\n**Access:** permission `integrity:configure` (by default: Super Admin, L&D Admin).",
+        "tags": [
+          "SCORM"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "integrity:configure"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "integrity:configure",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScormSettings"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScormSettingsView"
                 }
               }
             }
