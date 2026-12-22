@@ -105,6 +105,7 @@ describe('grading written work on the review screen', () => {
     cleanup();
     vi.unstubAllGlobals();
     useAuthStore.getState().clear();
+    sessionStorage.clear();
   });
 
   it('shows the answer with the model answer and drafts, and saves the final points with feedback', async () => {
@@ -136,6 +137,40 @@ describe('grading written work on the review screen', () => {
       feedback: 'Clear opening, good questions.',
     });
     expect(await screen.findByText('Clear opening, good questions.')).toBeInTheDocument();
+  });
+
+  it('keeps unsaved points and feedback over a reload, and forgets them once saved (TD-WR4)', async () => {
+    const user = userEvent.setup();
+    useAuthStore.getState().setSession('t', makeUser('MANAGER'));
+    const handler = (_url: string, init?: RequestInit) =>
+      init?.method === 'POST' ? json(detail(grading({ canGrade: false, feedback: 'Good questions, name the agenda.' }), { status: 'PASSED' })) : json(detail(grading()));
+    renderAt(handler);
+    const second = await screen.findByLabelText('Final points for Asks open questions, out of 3');
+    await user.clear(second);
+    await user.type(second, '2.5');
+    await user.type(screen.getByLabelText(/Feedback for SOFIA ANDERSEN/), 'Good questions, name the agenda.');
+    expect(sessionStorage.getItem(`sf-grading-draft:${A}`)).toContain('2.5');
+
+    // A reload: the page opens again from scratch.
+    cleanup();
+    let fetchMock = renderAt(handler);
+    expect(await screen.findByLabelText('Final points for Asks open questions, out of 3')).toHaveValue(2.5);
+    expect(screen.getByLabelText(/Feedback for SOFIA ANDERSEN/)).toHaveValue('Good questions, name the agenda.');
+    expect(screen.getByText('Your unsaved points and feedback were restored. They are not saved yet.')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Discard them' }));
+    expect(screen.getByLabelText('Final points for Asks open questions, out of 3')).toHaveValue(1.5);
+    expect(screen.getByLabelText(/Feedback for SOFIA ANDERSEN/)).toHaveValue('');
+    expect(sessionStorage.getItem(`sf-grading-draft:${A}`)).toBeNull();
+
+    await user.type(screen.getByLabelText(/Feedback for SOFIA ANDERSEN/), 'Good questions, name the agenda.');
+    cleanup();
+    fetchMock = renderAt(handler);
+    expect(await screen.findByLabelText(/Feedback for SOFIA ANDERSEN/)).toHaveValue('Good questions, name the agenda.');
+    await user.click(screen.getByRole('button', { name: 'Save grade' }));
+    await waitFor(() => expect(posted(fetchMock, '/grade')).toMatchObject({ feedback: 'Good questions, name the agenda.' }));
+    expect(await screen.findByText('Good questions, name the agenda.')).toBeInTheDocument();
+    expect(sessionStorage.getItem(`sf-grading-draft:${A}`)).toBeNull();
   });
 
   it('asks how to settle an integrity flag in the same decision', async () => {

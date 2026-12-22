@@ -9,7 +9,7 @@ import {
 } from '@skillforge/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Download, FileText } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { cx } from '@/components/ui/cx';
@@ -40,6 +40,42 @@ function initialPoints(g: GradingView): Record<string, string> {
       out[pointsKey(q.questionKey, i.itemKey)] = String(i.finalPoints ?? i.draftPoints ?? '');
   }
   return out;
+}
+
+/**
+ * Unsaved points and feedback, kept in this tab's sessionStorage per attempt so a reload does not lose
+ * them (TD-WR4). `basis` is the decision they were typed against: a draft from before another grade is
+ * not restored. Cleared on save or return; storage errors are ignored (the draft is only a convenience).
+ */
+interface GradingDraft {
+  basis: string | null;
+  points: Record<string, string>;
+  feedback: string;
+}
+const draftKey = (attemptId: string) => `sf-grading-draft:${attemptId}`;
+
+export function readGradingDraft(attemptId: string, basis: string | null, g: GradingView): GradingDraft | null {
+  try {
+    const raw = sessionStorage.getItem(draftKey(attemptId));
+    if (!raw) return null;
+    const draft = JSON.parse(raw) as Partial<GradingDraft>;
+    if (draft.basis !== basis || typeof draft.feedback !== 'string' || !draft.points || typeof draft.points !== 'object') return null;
+    // Only items that are still in the rubric, as text.
+    const known = new Set(Object.keys(initialPoints(g)));
+    const points = Object.fromEntries(Object.entries(draft.points).filter(([k, v]) => known.has(k) && typeof v === 'string'));
+    return { basis, points, feedback: draft.feedback };
+  } catch {
+    return null;
+  }
+}
+
+function writeGradingDraft(attemptId: string, draft: GradingDraft | null) {
+  try {
+    if (draft) sessionStorage.setItem(draftKey(attemptId), JSON.stringify(draft));
+    else sessionStorage.removeItem(draftKey(attemptId));
+  } catch {
+    // Storage full or turned off: nothing is kept, as before.
+  }
 }
 
 export function SubmissionFiles({
@@ -89,14 +125,37 @@ export function SubmissionFiles({
 export function GradingPanel({ d, g }: { d: ReviewDetail; g: GradingView }) {
   const queryClient = useQueryClient();
   const ids = { feedback: useId(), feedbackHelp: useId(), giveBack: useId() };
-  const [points, setPoints] = useState(() => initialPoints(g));
-  const [feedback, setFeedback] = useState(g.feedback ?? '');
+  const editable = g.canGrade;
+  const basis = d.decision?.id ?? null;
+  // Read once, when the panel opens.
+  const [draft] = useState(() => (editable ? readGradingDraft(d.attemptId, basis, g) : null));
+  const [restored, setRestored] = useState(draft !== null);
+  const [points, setPoints] = useState(() => ({ ...initialPoints(g), ...draft?.points }));
+  const [feedback, setFeedback] = useState(draft?.feedback ?? g.feedback ?? '');
+  /** Set once saved or returned: the panel is about to be replaced and must not write the draft again. */
+  const settled = useRef(false);
   const [integrity, setIntegrity] = useState<GradeIntegrityAction | null>(null);
   const [giveBack, setGiveBack] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const editable = g.canGrade;
+
+  // Keep what differs from the saved grade; drop the draft once nothing differs.
+  useEffect(() => {
+    if (!editable || settled.current) return;
+    const saved = initialPoints(g);
+    const changed = feedback !== (g.feedback ?? '') || Object.keys(points).some((k) => points[k] !== saved[k]);
+    writeGradingDraft(d.attemptId, changed ? { basis, points, feedback } : null);
+  }, [editable, g, d.attemptId, basis, points, feedback]);
+
+  const discardDraft = () => {
+    writeGradingDraft(d.attemptId, null);
+    setPoints(initialPoints(g));
+    setFeedback(g.feedback ?? '');
+    setRestored(false);
+  };
 
   const done = (next: ReviewDetail, message: string) => {
+    settled.current = true;
+    writeGradingDraft(d.attemptId, null);
     queryClient.setQueryData(reviewKeys.detail(d.attemptId), next);
     void queryClient.invalidateQueries({ queryKey: ['reviews', 'queue'] });
     void queryClient.invalidateQueries({ queryKey: reviewKeys.summary });
@@ -156,6 +215,14 @@ export function GradingPanel({ d, g }: { d: ReviewDetail; g: GradingView }) {
           </Pill>
         )}
       </div>
+      {editable && restored && (
+        <div role="status" className="flex flex-wrap items-center gap-3 rounded-md border border-border-strong bg-surface-subtle p-3 text-sm text-fg">
+          <span className="flex-1">Your unsaved points and feedback were restored. They are not saved yet.</span>
+          <Button size="sm" variant="ghost" onClick={discardDraft}>
+            Discard them
+          </Button>
+        </div>
+      )}
       <p className="text-sm text-fg-secondary">
         Draft points come from the keywords and the minimum length. They are a suggestion only: read
         the answer and set the final points.

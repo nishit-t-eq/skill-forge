@@ -128,7 +128,8 @@ email **Work ready to grade** (when email is on) and it appears under **Review**
    **Accept: the grade decides**, **Fail for integrity**, or **Void the attempt** (tick **Give this attempt back**
    if it should not count against the limit).
 5. **Save grade**. The result is the final points against the pass mark; passing issues the certificate if the course
-   gives one.
+   gives one. If the page reloads before you save, the points and feedback you typed come back (in the same browser
+   tab), with a note and **Discard them** to start again from the saved values.
 
 For Homework you can choose **Return for changes** instead: write what to change in the feedback box. The attempt
 counts as used and shows as "Returned for changes"; the next attempt starts from the returned answer and files.

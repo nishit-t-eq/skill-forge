@@ -159,7 +159,9 @@ suggests draft points.
   instead be **Returned for changes**: the attempt counts as used, the learner sees "Returned for changes" with the
   feedback, and the next attempt starts from the returned text and files. Managers grade first; L&D Admins step in
   after 3 working days, grade at once for people without a manager, and can change a grade (a changed pass revokes
-  the certificate). While work waits to be graded the learner cannot start another attempt.
+  the certificate). While work waits to be graded the learner cannot start another attempt. Points and feedback
+  typed but not saved are kept in the browser tab (session storage) and come back after a reload, with **Discard
+  them**; they are forgotten once the grade is saved or the work returned, or when the tab is closed.
 - **What the learner sees** after grading: the result, the points per rubric item (the item names and points only,
   never the keywords, model answer or drafts) and the feedback.
 
