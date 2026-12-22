@@ -33,7 +33,7 @@ const pct = (xs, p) => {
   return s[Math.min(s.length - 1, Math.floor((p / 100) * s.length))];
 };
 
-const REPORTS = ['employee-progress', 'bench-utilization', 'course-effectiveness', 'certificate-register', 'audit-log'];
+const REPORTS = ['employee-progress', 'bench-utilization', 'course-effectiveness', 'certificate-register', 'audit-log', 'integrity-review', 'activity'];
 const STAFF_PATHS = [
   '/api/v1/matrix/weekly?weekStart=2026-12-14',
   '/api/v1/reviews?filter=waiting',

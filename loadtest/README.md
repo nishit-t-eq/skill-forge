@@ -38,7 +38,10 @@ rows, 131,000 audit entries.
 | Course effectiveness (a year) | 69 |
 | Certificate register | 7 |
 | Audit log (a year) | 131 |
+| Integrity review (a year, added with ADR-028) | 95 |
+| Activity (a year, by week, added with ADR-028) | 69 |
 
 20 people at once for 60 seconds: 14,628 requests (about 244 a second), no errors; slowest 95th percentile
 812 ms (bench utilization), learner course page 36 ms median. **The ADR-019 trigger is not hit**, so summary
-tables stay off. Run this again after a big change to reports or when the company grows past 500 people.
+tables stay off. The generated attempts carry no integrity events, so the integrity report's reason
+step is light here; real flagged attempts have a few dozen events each. Run this again after a big change to reports or when the company grows past 500 people.
