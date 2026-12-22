@@ -148,10 +148,16 @@ course, the answers and model answers are hidden from you and an L&D Admin grade
 | Bench utilization | see bench hours used for training, and who has bench time with nothing assigned |
 | Course effectiveness | compare completion and pass rates across courses |
 | Certificate register | list your team's certificates, including those expiring soon |
+| Integrity review | see your team's exam attempts that were flagged or voided, why, and what was decided (and how many working days it took) |
+| Activity over time | follow your team's learning by day, week or month: active learners, attempts, completions, passes, certificates and hours |
+
+Course effectiveness also shows the average time spent on each course and how often proctored attempts were flagged.
+Your own attempts never appear in your reports.
 
 Each report has filters, a preview of the first 50 rows and **How the numbers are worked out**. **Download CSV** and
-**Download Excel** give every matching row (up to 50,000). Every download is recorded in the audit log. More in the
-[README](../README.md#features-reports-and-exports).
+**Download Excel** give every matching row (up to 50,000). **Download PDF** gives a file to read or print (up to 5,000
+rows): wide reports show their main columns only, and the PDF says the full set is in CSV and Excel. Every download is
+recorded in the audit log. More in the [README](../README.md#features-reports-and-exports).
 
 ## 8. Email notices
 

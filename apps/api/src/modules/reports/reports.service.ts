@@ -1,8 +1,31 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
+  activityPeriods,
+  addDays,
   benchFigures,
   CERTIFICATE_STATUS_LABELS,
+  countSummary,
   courseStats,
+  courseTimeAndIntegrity,
+  currentDecision,
+  INTEGRITY_EVENTS,
+  INTEGRITY_REPORT_VERDICTS,
+  INTEGRITY_VERDICT_LABELS,
+  mainIntegrityReasons,
+  measuredSeconds,
+  parseIntegrityRules,
+  DEFAULT_INTEGRITY_RULES,
+  PDF_ROW_LIMIT,
+  ACTIVITY_GROUPING_LABELS,
+  REVIEW_OUTCOME_LABELS,
+  REVIEW_OUTCOMES,
+  REVIEWER_ROLE_LABELS,
+  reviewOutcome,
+  scoreIntegrity,
+  secondsToHours,
+  workingDaysWaited,
+  type ActivityQuery,
+  type IntegrityReviewQuery,
   daysOverdue,
   EXPORT_ROW_LIMIT,
   exportFileName,
@@ -73,6 +96,9 @@ async function* fromArray<T>(items: readonly T[]): AsyncIterable<T> {
 }
 
 const col = (key: string, label: string, kind: ReportColumn['kind'] = 'text'): ReportColumn => ({ key, label, kind });
+/** A column the PDF shows too (ADR-028). Reports with six columns or fewer need no marks. */
+const pdf = (c: ReportColumn): ReportColumn => ({ ...c, pdf: true });
+const startOfDay = (date: string) => new Date(`${date}T00:00:00Z`);
 const isoOrNull = (d: Date | string | null) => (d ? new Date(d).toISOString() : null);
 const dateOnly = (d: Date | string | null) => (d ? new Date(d).toISOString().slice(0, 10) : null);
 
@@ -111,6 +137,13 @@ export class ReportsService {
   /** Checks the row limit and writes the audit entry (no row data), before the file is streamed. */
   async startExport(actor: Actor, meta: RequestMeta, key: ExportKey, raw: unknown, format: ExportFormat, today = todayUtc()) {
     const run = await this.run(actor, key, raw, today);
+    if (format === 'pdf' && run.total > PDF_ROW_LIMIT) {
+      throw AppError.unprocessable(
+        'EXPORT_TOO_LARGE',
+        `This report has ${run.total.toLocaleString('en-US')} rows. A PDF can hold at most ${PDF_ROW_LIMIT.toLocaleString('en-US')}. Download CSV or Excel instead, or narrow the dates or filters.`,
+        { rows: run.total, limit: PDF_ROW_LIMIT, format },
+      );
+    }
     if (run.total > EXPORT_ROW_LIMIT) {
       throw AppError.unprocessable(
         'EXPORT_TOO_LARGE',
@@ -126,7 +159,9 @@ export class ReportsService {
         details: { report: key, title: run.title, format, filters: run.filters, rowCount: run.total },
       }),
     );
-    return { run, filename: exportFileName(key, format, run.range, today) };
+    const me = await this.db.selectFrom('users').select('full_name').where('id', '=', actor.userId).executeTakeFirst();
+    const runBy = me?.full_name ? `${me.full_name} (${actor.email})` : actor.email;
+    return { run, filename: exportFileName(key, format, run.range, today), runBy };
   }
 
   async run(actor: Actor, key: ExportKey, raw: unknown, today = todayUtc()): Promise<ReportRun> {
@@ -141,6 +176,10 @@ export class ReportsService {
         return this.certificateRegister(actor, parse(REPORT_QUERY_SCHEMAS[key], raw));
       case 'audit-log':
         return this.auditLog(actor, parse(REPORT_QUERY_SCHEMAS[key], raw));
+      case 'integrity-review':
+        return this.integrityReview(actor, parse(REPORT_QUERY_SCHEMAS[key], raw));
+      case 'activity':
+        return this.activity(actor, parse(REPORT_QUERY_SCHEMAS[key], raw));
       case 'weekly-matrix':
         return this.weeklyMatrix(actor, parse(REPORT_QUERY_SCHEMAS[key], raw), today);
     }
@@ -287,21 +326,21 @@ export class ReportsService {
       key: 'employee-progress',
       title: REPORT_TITLES['employee-progress'],
       columns: [
-        col('employee', 'Employee'),
+        pdf(col('employee', 'Employee')),
         col('employeeCode', 'Employee code'),
         col('department', 'Department'),
         col('stack', 'Tech stack'),
         col('manager', 'Manager'),
         col('bundle', 'Bundle'),
-        col('course', 'Course'),
+        pdf(col('course', 'Course')),
         col('courseType', 'Course type'),
-        col('status', 'Status'),
-        col('progressPct', 'Progress %', 'percent'),
-        col('bestScore', 'Best score %', 'percent'),
-        col('attemptsUsed', 'Attempts used', 'number'),
+        pdf(col('status', 'Status')),
+        pdf(col('progressPct', 'Progress %', 'percent')),
+        pdf(col('bestScore', 'Best score %', 'percent')),
+        pdf(col('attemptsUsed', 'Attempts used', 'number')),
         col('attemptsAllowed', 'Attempts allowed'),
-        col('dueDate', 'Due date', 'date'),
-        col('daysOverdue', 'Days overdue', 'number'),
+        pdf(col('dueDate', 'Due date', 'date')),
+        pdf(col('daysOverdue', 'Days overdue', 'number')),
       ],
       total: Number(count?.n ?? 0),
       rows: (limit) =>
@@ -368,18 +407,18 @@ export class ReportsService {
       key: 'bench-utilization',
       title: REPORT_TITLES['bench-utilization'],
       columns: [
-        col('employee', 'Employee'),
-        col('stack', 'Tech stack'),
+        pdf(col('employee', 'Employee')),
+        pdf(col('stack', 'Tech stack')),
         col('manager', 'Manager'),
         col('resourceModel', 'Resource model'),
         col('capacityHours', 'Working hours', 'hours'),
         col('projectHours', 'Project hours', 'hours'),
-        col('benchAvailableHours', 'Bench hours available', 'hours'),
-        col('trainingScheduledHours', 'Training hours scheduled', 'hours'),
-        col('trainingCompletedHours', 'Training hours completed', 'hours'),
-        col('benchUnusedHours', 'Bench hours unused', 'hours'),
-        col('utilizationPct', 'Utilization %', 'percent'),
-        col('nothingAssigned', 'Nothing assigned'),
+        pdf(col('benchAvailableHours', 'Bench hours available', 'hours')),
+        pdf(col('trainingScheduledHours', 'Training hours scheduled', 'hours')),
+        pdf(col('trainingCompletedHours', 'Training hours completed', 'hours')),
+        pdf(col('benchUnusedHours', 'Bench hours unused', 'hours')),
+        pdf(col('utilizationPct', 'Utilization %', 'percent')),
+        pdf(col('nothingAssigned', 'Nothing assigned')),
       ],
       total: rows.length,
       rows: (limit) => fromArray(limit === undefined ? rows : rows.slice(0, limit)),
@@ -427,20 +466,45 @@ export class ReportsService {
             .where('status', 'in', [...LEARNER_ATTEMPT_STATUSES])
             .where('attempt_given_back', '=', 0)
             .execute();
+    // Time spent and integrity flags (ADR-028): every attempt, whatever its status or whether it counts.
+    const timed =
+      enrollments.length === 0
+        ? []
+        : await this.db
+            .selectFrom('attempts as t')
+            .innerJoin('course_versions as v', 'v.id', 't.course_version_id')
+            .leftJoin('scorm_runtime_state as s', 's.attempt_id', 't.id')
+            .select(['t.enrollment_id', 't.started_at', 't.submitted_at', 't.integrity_verdict', 'v.module_type', 's.total_seconds'])
+            .where('t.enrollment_id', 'in', base.select('e.id'))
+            .execute();
+    const courseOf = new Map(enrollments.map((e) => [e.id, e.course_id]));
+    const timedByCourse = new Map<string, { enrollmentId: string; seconds: number | null; verdict: string | null }[]>();
+    for (const t of timed) {
+      const courseId = courseOf.get(t.enrollment_id);
+      if (!courseId) continue;
+      const list = timedByCourse.get(courseId) ?? [];
+      list.push({
+        enrollmentId: t.enrollment_id,
+        seconds: measuredSeconds({ moduleType: t.module_type, startedAt: t.started_at, submittedAt: t.submitted_at, scormSeconds: t.total_seconds == null ? null : Number(t.total_seconds) }),
+        verdict: t.integrity_verdict,
+      });
+      timedByCourse.set(courseId, list);
+    }
     const byEnrollment = new Map<string, { number: number; status: string; score: number | null }[]>();
     for (const a of attempts) {
       const list = byEnrollment.get(a.enrollment_id) ?? [];
       list.push({ number: a.attempt_number, status: a.status, score: a.score == null ? null : Number(a.score) });
       byEnrollment.set(a.enrollment_id, list);
     }
-    const byCourse = new Map<string, { title: string; moduleType: string; rows: Parameters<typeof courseStats>[0][number][] }>();
+    const byCourse = new Map<string, { id: string; title: string; moduleType: string; rows: Parameters<typeof courseStats>[0][number][] }>();
     for (const e of enrollments) {
-      const entry = byCourse.get(e.course_id) ?? { title: e.title, moduleType: e.module_type, rows: [] };
+      const entry = byCourse.get(e.course_id) ?? { id: e.course_id, title: e.title, moduleType: e.module_type, rows: [] };
       entry.rows.push({ status: e.status, started: !!e.started_at, attempts: byEnrollment.get(e.id) ?? [] });
       byCourse.set(e.course_id, entry);
     }
     const rows: ReportRow[] = [...byCourse.values()].map((c) => {
       const s = courseStats(c.rows);
+      const ti = courseTimeAndIntegrity(timedByCourse.get(c.id) ?? []);
       return {
         course: c.title,
         courseType: MODULE_TYPE_LABELS[c.moduleType as ModuleTypeCode] ?? c.moduleType,
@@ -451,6 +515,8 @@ export class ReportsService {
         averageAttempts: s.averageAttempts,
         firstAttemptPassRatePct: s.firstAttemptPassRatePct,
         averageBestScore: s.averageBestScore,
+        averageTimeSpentHours: ti.averageTimeSpentHours,
+        integrityFlagRatePct: ti.integrityFlagRatePct,
       };
     });
 
@@ -461,15 +527,17 @@ export class ReportsService {
       key: 'course-effectiveness',
       title: REPORT_TITLES['course-effectiveness'],
       columns: [
-        col('course', 'Course'),
+        pdf(col('course', 'Course')),
         col('courseType', 'Course type'),
-        col('enrollments', 'Enrollments', 'number'),
+        pdf(col('enrollments', 'Enrollments', 'number')),
         col('started', 'Started', 'number'),
-        col('completed', 'Completed', 'number'),
-        col('completionRatePct', 'Completion rate %', 'percent'),
-        col('averageAttempts', 'Average attempts', 'number'),
-        col('firstAttemptPassRatePct', 'First-attempt pass rate %', 'percent'),
-        col('averageBestScore', 'Average best score %', 'percent'),
+        pdf(col('completed', 'Completed', 'number')),
+        pdf(col('completionRatePct', 'Completion rate %', 'percent')),
+        pdf(col('averageAttempts', 'Average attempts', 'number')),
+        pdf(col('firstAttemptPassRatePct', 'First-attempt pass rate %', 'percent')),
+        pdf(col('averageBestScore', 'Average best score %', 'percent')),
+        pdf(col('averageTimeSpentHours', 'Average time spent (hours)', 'hours')),
+        pdf(col('integrityFlagRatePct', 'Integrity flag rate %', 'percent')),
       ],
       total: rows.length,
       rows: (limit) => fromArray(limit === undefined ? rows : rows.slice(0, limit)),
@@ -479,7 +547,8 @@ export class ReportsService {
         'Average attempts counts only enrollments with at least one attempt. Voided attempts are not counted.',
         'First-attempt pass rate = first attempts passed ÷ first attempts finished. Average best score = the average of each person’s best score.',
         'A dash on screen, or an empty cell in a download, means there is no data yet (for example, a course without a test).',
-        'Average time spent and integrity flag rate are not shown yet: they need the exam integrity engine and activity data.',
+        'Average time spent = the average, over people with measured time, of the time each spent on the course: from the start to the hand-in of each test attempt, and the time SCORM courses report. Homework is not measured.',
+        'Integrity flag rate = proctored attempts with the verdict Review or Invalid ÷ all proctored attempts with a verdict, including voided and given-back ones.',
       ],
       filterLabels: labels,
       filters: q,
@@ -513,14 +582,14 @@ export class ReportsService {
       key: 'certificate-register',
       title: REPORT_TITLES['certificate-register'],
       columns: [
-        col('employee', 'Person'),
-        col('employeeCode', 'Employee code'),
-        col('course', 'Course'),
-        col('version', 'Version', 'number'),
-        col('issued', 'Issued', 'date'),
-        col('expires', 'Expires', 'date'),
-        col('status', 'Status'),
-        col('revokedOn', 'Revoked on', 'date'),
+        pdf(col('employee', 'Person')),
+        pdf(col('employeeCode', 'Employee code')),
+        pdf(col('course', 'Course')),
+        pdf(col('version', 'Version', 'number')),
+        pdf(col('issued', 'Issued', 'date')),
+        pdf(col('expires', 'Expires', 'date')),
+        pdf(col('status', 'Status')),
+        pdf(col('revokedOn', 'Revoked on', 'date')),
         col('revokeReason', 'Revoke reason'),
         col('verifyUrl', 'Verification link'),
       ],
@@ -575,15 +644,15 @@ export class ReportsService {
       key: 'audit-log',
       title: REPORT_TITLES['audit-log'],
       columns: [
-        col('time', 'Time (UTC)', 'datetime'),
-        col('person', 'Person'),
+        pdf(col('time', 'Time (UTC)', 'datetime')),
+        pdf(col('person', 'Person')),
         col('email', 'Email'),
-        col('action', 'Action'),
-        col('resourceType', 'Record type'),
-        col('resourceId', 'Record ID'),
+        pdf(col('action', 'Action')),
+        pdf(col('resourceType', 'Record type')),
+        pdf(col('resourceId', 'Record ID')),
         col('ipAddress', 'IP address'),
         col('userAgent', 'Browser'),
-        col('details', 'Details'),
+        pdf(col('details', 'Details')),
       ],
       total: Number(count?.n ?? 0),
       rows: (limit) =>
@@ -599,6 +668,304 @@ export class ReportsService {
       filters: q,
       range: { from: q.from, to: q.to },
       options: EMPTY_OPTIONS,
+    };
+  }
+
+  // ---------- Integrity review (ADR-028) ----------
+
+  private async integrityReview(actor: Actor, q: IntegrityReviewQuery): Promise<ReportRun> {
+    const [people, courses] = await Promise.all([this.people(actor, q), this.courseOptions(actor.tenantId)]);
+    let base = this.db
+      .selectFrom('attempts as t')
+      .innerJoin('enrollments as e', 'e.id', 't.enrollment_id')
+      .innerJoin('assignments as a', 'a.id', 'e.assignment_id')
+      .innerJoin('users as u', 'u.id', 'a.assignee_id')
+      .innerJoin('courses as c', 'c.id', 'e.course_id')
+      .where('a.tenant_id', '=', actor.tenantId)
+      .where('a.deleted_at', 'is', null)
+      .where('a.assignee_id', 'in', people.filtered.select('u.id'))
+      .where('t.integrity_verdict', 'in', q.verdict ? [q.verdict] : [...INTEGRITY_REPORT_VERDICTS])
+      .where('t.status', '<>', 'IN_PROGRESS')
+      .where('t.submitted_at', '>=', startOfDay(q.from))
+      .where('t.submitted_at', '<', startOfDay(addDays(q.to, 1)));
+    if (q.courseId) base = base.where('e.course_id', '=', q.courseId);
+    const attempts = await base
+      .select((eb) => [
+        't.id',
+        'u.full_name',
+        'c.title',
+        't.attempt_number',
+        't.submitted_at',
+        't.integrity_verdict',
+        't.integrity_score',
+        't.integrity_policy_id',
+        't.attempt_given_back',
+        eb.fn.coalesce(sql<number | null>`JSON_LENGTH(t.draw, '$.questionKeys')`, sql<number>`0`).as('question_count'),
+      ])
+      .orderBy('t.submitted_at')
+      .orderBy('u.full_name')
+      .orderBy('t.id')
+      .execute();
+
+    const policyIds = [...new Set(attempts.flatMap((a) => (a.integrity_policy_id ? [a.integrity_policy_id] : [])))];
+    const [decisions, events, policies] =
+      attempts.length === 0
+        ? [[], [], []]
+        : await Promise.all([
+            this.db
+              .selectFrom('review_decisions as d')
+              .innerJoin('users as r', 'r.id', 'd.decided_by')
+              .select(['d.attempt_id', 'd.action', 'd.decided_as', 'd.created_at', 'r.full_name'])
+              .where('d.attempt_id', 'in', base.select('t.id'))
+              .orderBy('d.created_at')
+              .orderBy('d.id')
+              .execute(),
+            this.db
+              .selectFrom('attempt_events')
+              .select(['attempt_id', 'event_type', 'occurred_at', 'payload'])
+              .where('attempt_id', 'in', base.select('t.id'))
+              .where('event_type', 'in', [...INTEGRITY_EVENTS])
+              .orderBy('attempt_id')
+              .orderBy('sequence_no')
+              .execute(),
+            policyIds.length === 0
+              ? Promise.resolve([])
+              : this.db.selectFrom('integrity_policies').select(['id', 'rules']).where('tenant_id', '=', actor.tenantId).where('id', 'in', policyIds).execute(),
+          ]);
+    const rulesById = new Map(policies.map((p) => [p.id, parseIntegrityRules(p.rules)]));
+    const eventsOf = new Map<string, { type: string; at: Date; payload: Record<string, unknown> }[]>();
+    for (const e of events) {
+      const list = eventsOf.get(e.attempt_id) ?? [];
+      list.push({ type: e.event_type, at: new Date(e.occurred_at), payload: (e.payload ?? {}) as Record<string, unknown> });
+      eventsOf.set(e.attempt_id, list);
+    }
+    const decisionsOf = new Map<string, typeof decisions>();
+    for (const d of decisions) decisionsOf.set(d.attempt_id, [...(decisionsOf.get(d.attempt_id) ?? []), d]);
+    const holidays = new Set(
+      (await this.db.selectFrom('public_holidays').select('holiday_date').where('tenant_id', '=', actor.tenantId).where('holiday_date', '>=', q.from).execute()).map((h) =>
+        typeof h.holiday_date === 'string' ? h.holiday_date : dateOnly(h.holiday_date)!,
+      ),
+    );
+
+    const all = attempts.map((t) => {
+      const history = decisionsOf.get(t.id) ?? [];
+      const current = currentDecision(history);
+      const first = history.find((d) => d.action !== 'NOTE') ?? null;
+      const outcome = reviewOutcome(current);
+      const rules = (t.integrity_policy_id && rulesById.get(t.integrity_policy_id)) || DEFAULT_INTEGRITY_RULES;
+      const integrity = scoreIntegrity(eventsOf.get(t.id) ?? [], rules, { questionCount: Number(t.question_count ?? 0) });
+      const row: ReportRow = {
+        person: t.full_name,
+        course: t.title,
+        attemptNumber: t.attempt_number,
+        submitted: isoOrNull(t.submitted_at),
+        verdict: INTEGRITY_VERDICT_LABELS[t.integrity_verdict ?? ''] ?? t.integrity_verdict,
+        integrityScore: t.integrity_score == null ? null : Number(t.integrity_score),
+        reasons: mainIntegrityReasons(integrity.breakdown).join('; ') || null,
+        outcome: REVIEW_OUTCOME_LABELS[outcome],
+        decidedBy: current?.full_name ?? null,
+        decidedAs: current ? (REVIEWER_ROLE_LABELS[current.decided_as] ?? current.decided_as) : null,
+        decided: current ? isoOrNull(current.created_at) : null,
+        workingDaysToDecision: first ? workingDaysWaited(dateOnly(t.submitted_at)!, dateOnly(first.created_at)!, holidays) : null,
+        givenBack: t.attempt_given_back ? 'Yes' : 'No',
+      };
+      return { row, verdict: t.integrity_verdict ?? '', outcome };
+    });
+    const shown = all.filter((x) => !q.outcome || x.outcome === q.outcome);
+    const rows = shown.map((x) => x.row);
+
+    const labels = [{ label: 'Handed in', value: `${q.from} to ${q.to}` }, ...people.labels];
+    if (q.courseId) labels.push({ label: 'Course', value: courses.find((c) => c.id === q.courseId)?.title ?? q.courseId });
+    if (q.verdict) labels.push({ label: 'Verdict', value: INTEGRITY_VERDICT_LABELS[q.verdict]! });
+    if (q.outcome) labels.push({ label: 'Outcome', value: REVIEW_OUTCOME_LABELS[q.outcome] });
+    return {
+      key: 'integrity-review',
+      title: REPORT_TITLES['integrity-review'],
+      columns: [
+        pdf(col('person', 'Person')),
+        pdf(col('course', 'Course')),
+        pdf(col('attemptNumber', 'Attempt', 'number')),
+        pdf(col('submitted', 'Handed in (UTC)', 'datetime')),
+        pdf(col('verdict', 'Verdict')),
+        pdf(col('integrityScore', 'Integrity score', 'number')),
+        pdf(col('reasons', 'Main reasons')),
+        pdf(col('outcome', 'Outcome')),
+        pdf(col('decidedBy', 'Decided by')),
+        col('decidedAs', 'Decided as'),
+        col('decided', 'Decided (UTC)', 'datetime'),
+        pdf(col('workingDaysToDecision', 'Working days to decision', 'number')),
+        col('givenBack', 'Given back'),
+      ],
+      total: rows.length,
+      rows: (limit) => fromArray(limit === undefined ? rows : rows.slice(0, limit)),
+      help: [
+        `By verdict: ${countSummary(
+          shown.map((x) => x.verdict),
+          INTEGRITY_REPORT_VERDICTS,
+          INTEGRITY_VERDICT_LABELS,
+        )}. By outcome: ${countSummary(
+          shown.map((x) => x.outcome),
+          REVIEW_OUTCOMES,
+          REVIEW_OUTCOME_LABELS,
+        )}.`,
+        'Proctored attempts handed in during the range that the integrity check flagged for review (verdict Review) or voided (verdict Invalid).',
+        'Main reasons = the rules that took the most points from the integrity score, worked out from the attempt’s recorded events with the policy version it started with.',
+        'Outcome = the review decision in force: the latest one, as an L&D Admin may have changed the first. Notes are not decisions.',
+        'Working days to decision = weekdays that are not company holidays, from the day after the hand-in to the first decision. Blank while waiting.',
+        'Given back = a voided attempt a reviewer gave back, so it does not count against the attempt limit.',
+      ],
+      filterLabels: labels,
+      filters: q,
+      range: { from: q.from, to: q.to },
+      options: { ...people.options, courses },
+    };
+  }
+
+  // ---------- Activity over time (ADR-028) ----------
+
+  private async activity(actor: Actor, q: ActivityQuery): Promise<ReportRun> {
+    const [people, courses] = await Promise.all([this.people(actor, q), this.courseOptions(actor.tenantId)]);
+    const fromAt = startOfDay(q.from);
+    const toAt = startOfDay(addDays(q.to, 1));
+    const enrolled = () => {
+      let qb = this.db
+        .selectFrom('enrollments as e')
+        .innerJoin('assignments as a', 'a.id', 'e.assignment_id')
+        .where('a.tenant_id', '=', actor.tenantId)
+        .where('a.deleted_at', 'is', null)
+        .where('a.assignee_id', 'in', people.filtered.select('u.id'));
+      if (q.courseId) qb = qb.where('e.course_id', '=', q.courseId);
+      return qb;
+    };
+    const day = (d: Date | string) => new Date(d).toISOString().slice(0, 10);
+
+    const [started, eventDays, completions, passes, certificates] = await Promise.all([
+      enrolled()
+        .innerJoin('attempts as t', 't.enrollment_id', 'e.id')
+        .innerJoin('course_versions as v', 'v.id', 't.course_version_id')
+        .leftJoin('scorm_runtime_state as s', 's.attempt_id', 't.id')
+        .select(['a.assignee_id', 't.started_at', 't.submitted_at', 'v.module_type', 's.total_seconds'])
+        .where('t.started_at', '>=', fromAt)
+        .where('t.started_at', '<', toAt)
+        .execute(),
+      enrolled()
+        .innerJoin('attempts as t', 't.enrollment_id', 'e.id')
+        .innerJoin('attempt_events as ev', 'ev.attempt_id', 't.id')
+        .select(['a.assignee_id', sql<string>`DATE_FORMAT(ev.occurred_at, '%Y-%m-%d')`.as('day')])
+        .distinct()
+        .where('ev.event_type', 'in', ['answer.saved', 'scorm.commit'])
+        .where('ev.occurred_at', '>=', fromAt)
+        .where('ev.occurred_at', '<', toAt)
+        .execute(),
+      enrolled().select('e.completed_at').where('e.completed_at', '>=', fromAt).where('e.completed_at', '<', toAt).execute(),
+      enrolled()
+        .innerJoin('attempts as t', 't.enrollment_id', 'e.id')
+        .select('t.submitted_at')
+        .where('t.status', '=', 'PASSED')
+        .where('t.submitted_at', '>=', fromAt)
+        .where('t.submitted_at', '<', toAt)
+        .execute(),
+      (() => {
+        let qb = this.db
+          .selectFrom('certificates as c')
+          .select('c.issued_at')
+          .where('c.tenant_id', '=', actor.tenantId)
+          .where('c.user_id', 'in', people.filtered.select('u.id'))
+          .where('c.issued_at', '>=', fromAt)
+          .where('c.issued_at', '<', toAt);
+        if (q.courseId) qb = qb.where('c.course_id', '=', q.courseId);
+        return qb.execute();
+      })(),
+    ]);
+
+    const periods = activityPeriods(q.from, q.to, q.groupBy);
+    const indexOf = new Map<string, number>();
+    periods.forEach((p, i) => {
+      for (let d = p.from; d <= p.to; d = addDays(d, 1)) indexOf.set(d, i);
+    });
+    const figures = periods.map(() => ({ active: new Set<string>(), started: 0, completions: 0, passes: 0, certificates: 0, seconds: 0, measured: 0 }));
+    const at = (d: Date | string | null) => (d == null ? undefined : figures[indexOf.get(day(d)) ?? -1]);
+    const everyone = new Set<string>();
+    for (const t of started) {
+      const f = at(t.started_at);
+      if (!f) continue;
+      f.started++;
+      f.active.add(t.assignee_id);
+      everyone.add(t.assignee_id);
+      const seconds = measuredSeconds({ moduleType: t.module_type, startedAt: t.started_at, submittedAt: t.submitted_at, scormSeconds: t.total_seconds == null ? null : Number(t.total_seconds) });
+      if (seconds != null) {
+        f.seconds += seconds;
+        f.measured++;
+      }
+    }
+    for (const e of eventDays) {
+      const i = indexOf.get(e.day);
+      if (i === undefined) continue;
+      figures[i]!.active.add(e.assignee_id);
+      everyone.add(e.assignee_id);
+    }
+    for (const c of completions) {
+      const f = at(c.completed_at);
+      if (f) f.completions++;
+    }
+    for (const p of passes) {
+      const f = at(p.submitted_at);
+      if (f) f.passes++;
+    }
+    for (const c of certificates) {
+      const f = at(c.issued_at);
+      if (f) f.certificates++;
+    }
+    const rows: ReportRow[] = periods.map((p, i) => {
+      const f = figures[i]!;
+      return {
+        period: p.label,
+        from: p.from,
+        to: p.to,
+        activeLearners: f.active.size,
+        attemptsStarted: f.started,
+        completions: f.completions,
+        passes: f.passes,
+        certificates: f.certificates,
+        timeSpentHours: f.measured ? secondsToHours(f.seconds) : null,
+      };
+    });
+    const sum = (k: 'started' | 'completions' | 'passes' | 'certificates') => figures.reduce((s, f) => s + f[k], 0);
+    const totalSeconds = figures.reduce((s, f) => s + f.seconds, 0);
+
+    const labels = [
+      { label: 'Dates', value: `${q.from} to ${q.to}` },
+      { label: 'Grouped by', value: ACTIVITY_GROUPING_LABELS[q.groupBy] },
+      ...people.labels,
+    ];
+    if (q.courseId) labels.push({ label: 'Course', value: courses.find((c) => c.id === q.courseId)?.title ?? q.courseId });
+    return {
+      key: 'activity',
+      title: REPORT_TITLES.activity,
+      columns: [
+        pdf(col('period', ACTIVITY_GROUPING_LABELS[q.groupBy])),
+        col('from', 'From', 'date'),
+        col('to', 'To', 'date'),
+        pdf(col('activeLearners', 'Active learners', 'number')),
+        pdf(col('attemptsStarted', 'Attempts started', 'number')),
+        pdf(col('completions', 'Completions', 'number')),
+        pdf(col('passes', 'Passes', 'number')),
+        pdf(col('certificates', 'Certificates issued', 'number')),
+        pdf(col('timeSpentHours', 'Time spent (hours)', 'hours')),
+      ],
+      total: rows.length,
+      rows: (limit) => fromArray(limit === undefined ? rows : rows.slice(0, limit)),
+      help: [
+        `Whole range: ${everyone.size} active learner${everyone.size === 1 ? '' : 's'}, ${sum('started')} attempts started, ${sum('completions')} completions, ${sum('passes')} passes, ${sum('certificates')} certificates, ${secondsToHours(totalSeconds)} hours measured.`,
+        'Active learners = different people who started an attempt, saved an answer or whose SCORM course saved progress in the period. One person counts once per period.',
+        'Completions = courses completed (passed, or a SCORM course finished) in the period. Passes = attempts passed, by the day they were handed in. Certificates = certificates issued, including ones revoked later.',
+        'Time spent counts attempts started in the period: from the start to the hand-in for tests, and the time SCORM courses report. Homework is not measured. Blank = nothing measured.',
+        'Days are UTC. Weeks start on Monday; the first and last period may be cut short by the dates chosen.',
+      ],
+      filterLabels: labels,
+      filters: q,
+      range: { from: q.from, to: q.to },
+      options: { ...people.options, courses },
     };
   }
 
@@ -647,18 +1014,18 @@ export class ReportsService {
       key: 'weekly-matrix',
       title: REPORT_TITLES['weekly-matrix'],
       columns: [
-        col('employee', 'Employee'),
+        pdf(col('employee', 'Employee')),
         col('email', 'Email'),
         col('stack', 'Tech stack'),
         col('manager', 'Manager'),
         col('resourceModel', 'Resource model'),
-        ...view.days.map((d) => col(dayCol(d), dayLabel(d))),
+        ...view.days.map((d) => pdf(col(dayCol(d), dayLabel(d)))),
         col('capacityHours', 'Working hours', 'hours'),
         col('deployedHours', 'Deployed hours', 'hours'),
         col('trainingHours', 'Training hours', 'hours'),
         col('benchHours', 'Bench hours', 'hours'),
         col('overbookedHours', 'Over by (hours)', 'hours'),
-        col('summary', 'Summary'),
+        pdf(col('summary', 'Summary')),
         col('overdue', 'Has overdue training'),
       ],
       total: rows.length,

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { CERTIFICATE_STATUSES } from './certificates';
-import { addDays, freeHoursForDay, roundHours, type DayBlockInput } from './matrix';
+import { INTEGRITY_EVENT_LABELS, REVIEW_ACTION_LABELS, type IntegrityBreakdownRow, type StoredReviewAction } from './integrity';
+import { addDays, freeHoursForDay, mondayOf, roundHours, type DayBlockInput } from './matrix';
 import { calendarDate, matrixQuerySchema } from './schemas';
 
 /**
@@ -9,7 +10,15 @@ import { calendarDate, matrixQuerySchema } from './schemas';
  * the screen preview, the CSV and the Excel file always agree.
  */
 
-export const REPORT_KEYS = ['employee-progress', 'bench-utilization', 'course-effectiveness', 'certificate-register', 'audit-log'] as const;
+export const REPORT_KEYS = [
+  'employee-progress',
+  'bench-utilization',
+  'course-effectiveness',
+  'certificate-register',
+  'audit-log',
+  'integrity-review',
+  'activity',
+] as const;
 export type ReportKey = (typeof REPORT_KEYS)[number];
 
 /** Exports that are not a tab on the Reports page: the Weekly Matrix "current view" export. */
@@ -22,14 +31,20 @@ export const REPORT_TITLES: Record<ExportKey, string> = {
   'course-effectiveness': 'Course effectiveness',
   'certificate-register': 'Certificate register',
   'audit-log': 'Audit log',
+  'integrity-review': 'Integrity review',
+  activity: 'Activity over time',
   'weekly-matrix': 'Weekly Matrix',
 };
 
-export const EXPORT_FORMATS = ['csv', 'xlsx'] as const;
+export const EXPORT_FORMATS = ['csv', 'xlsx', 'pdf'] as const;
 export type ExportFormat = (typeof EXPORT_FORMATS)[number];
 
 /** The most rows one download may hold. Larger exports are refused with a message to narrow the filters. */
 export const EXPORT_ROW_LIMIT = 50_000;
+/** The most rows one PDF may hold (ADR-028): a PDF is drawn page by page and is meant for reading or printing. */
+export const PDF_ROW_LIMIT = 5_000;
+/** A PDF table with more columns than this is drawn on landscape pages. */
+export const PDF_PORTRAIT_MAX_COLUMNS = 6;
 /** Rows shown in the on-screen preview. */
 export const PREVIEW_ROW_LIMIT = 50;
 /** Longest date range one report may cover. */
@@ -176,6 +191,65 @@ export const auditLogReportQuerySchema = z
   });
 export type AuditLogReportQuery = z.infer<typeof auditLogReportQuerySchema>;
 
+export const INTEGRITY_REPORT_VERDICTS = ['REVIEW', 'INVALID'] as const;
+export const INTEGRITY_VERDICT_LABELS: Record<string, string> = { CLEAN: 'Clean', REVIEW: 'Review', INVALID: 'Invalid' };
+
+/** Review outcomes as the integrity report shows them: the decision in force, or "Waiting" without one. */
+export const REVIEW_OUTCOMES = ['WAITING', 'APPROVE_PASS', 'CONFIRM_FAIL', 'VOID', 'GRADE', 'RETURN'] as const;
+export type ReviewOutcome = (typeof REVIEW_OUTCOMES)[number];
+export const REVIEW_OUTCOME_LABELS: Record<ReviewOutcome, string> = {
+  WAITING: 'Waiting for a decision',
+  APPROVE_PASS: REVIEW_ACTION_LABELS.APPROVE_PASS,
+  CONFIRM_FAIL: REVIEW_ACTION_LABELS.CONFIRM_FAIL,
+  VOID: REVIEW_ACTION_LABELS.VOID,
+  GRADE: REVIEW_ACTION_LABELS.GRADE,
+  RETURN: REVIEW_ACTION_LABELS.RETURN,
+};
+export const REVIEWER_ROLE_LABELS: Record<string, string> = { MANAGER: 'Manager', LND: 'L&D' };
+
+export const integrityReviewQuerySchema = z
+  .object({
+    /** Range on the date the attempt was handed in. */
+    from: calendarDate,
+    to: calendarDate,
+    ...peopleFilters,
+    courseId: optionalUuid,
+    verdict: z
+      .union([z.enum(INTEGRITY_REPORT_VERDICTS), z.literal('')])
+      .optional()
+      .transform((v) => (v ? v : undefined)),
+    outcome: z
+      .union([z.enum(REVIEW_OUTCOMES), z.literal('')])
+      .optional()
+      .transform((v) => (v ? v : undefined)),
+  })
+  .superRefine((v, ctx) => {
+    const issue = rangeIssue(v.from, v.to);
+    if (issue) ctx.addIssue({ code: 'custom', message: issue, path: ['to'] });
+  });
+export type IntegrityReviewQuery = z.infer<typeof integrityReviewQuerySchema>;
+
+export const ACTIVITY_GROUPINGS = ['day', 'week', 'month'] as const;
+export type ActivityGrouping = (typeof ACTIVITY_GROUPINGS)[number];
+export const ACTIVITY_GROUPING_LABELS: Record<ActivityGrouping, string> = { day: 'Day', week: 'Week', month: 'Month' };
+
+export const activityQuerySchema = z
+  .object({
+    from: calendarDate,
+    to: calendarDate,
+    groupBy: z
+      .union([z.enum(ACTIVITY_GROUPINGS), z.literal('')])
+      .optional()
+      .transform((v): ActivityGrouping => (v ? v : 'week')),
+    ...peopleFilters,
+    courseId: optionalUuid,
+  })
+  .superRefine((v, ctx) => {
+    const issue = rangeIssue(v.from, v.to);
+    if (issue) ctx.addIssue({ code: 'custom', message: issue, path: ['to'] });
+  });
+export type ActivityQuery = z.infer<typeof activityQuerySchema>;
+
 /** The Weekly Matrix export takes the same filters as the matrix screen. */
 export const weeklyMatrixExportQuerySchema = matrixQuerySchema;
 
@@ -185,6 +259,8 @@ export const REPORT_QUERY_SCHEMAS = {
   'course-effectiveness': courseEffectivenessQuerySchema,
   'certificate-register': certificateRegisterQuerySchema,
   'audit-log': auditLogReportQuerySchema,
+  'integrity-review': integrityReviewQuerySchema,
+  activity: activityQuerySchema,
   'weekly-matrix': weeklyMatrixExportQuerySchema,
 } as const satisfies Record<ExportKey, z.ZodTypeAny>;
 
@@ -199,6 +275,11 @@ export interface ReportColumn {
   key: string;
   label: string;
   kind: ReportColumnKind;
+  /**
+   * Shown in the PDF. When no column of a report is marked, the PDF shows every column; otherwise only the
+   * marked ones, and the PDF says that the full set is in the CSV and Excel files (ADR-028).
+   */
+  pdf?: boolean;
 }
 
 export type ReportCell = string | number | null;
@@ -336,6 +417,129 @@ export function courseStats(rows: readonly EnrollmentOutcome[]): CourseStats {
     firstAttemptPassRatePct: percent(firsts.filter((a) => a.status === 'PASSED').length, firsts.length),
     averageBestScore: avg(best),
   };
+}
+
+// ---------- Integrity review, activity and time spent (ADR-028) ----------
+
+/**
+ * Seconds a person spent on one attempt, where it is measured: SCORM courses report their own time
+ * (`total_seconds`, none when 0); tests count from the start to the hand-in. Homework is open for days
+ * while people work elsewhere, so it is not measured; neither is an attempt that was never handed in.
+ */
+export function measuredSeconds(a: { moduleType: string; startedAt: Date | string; submittedAt: Date | string | null; scormSeconds: number | null }): number | null {
+  if (a.moduleType === 'SCORM_2004' || a.moduleType === 'SCORM_12') return a.scormSeconds && a.scormSeconds > 0 ? a.scormSeconds : null;
+  if (a.moduleType === 'HOMEWORK_HELPER' || !a.submittedAt) return null;
+  const seconds = (new Date(a.submittedAt).getTime() - new Date(a.startedAt).getTime()) / 1000;
+  return Number.isFinite(seconds) ? Math.max(0, seconds) : null;
+}
+
+/** Seconds as hours, rounded to two decimals (15 minutes = 0.25). */
+export const secondsToHours = (seconds: number): number => roundHours(seconds / 3600);
+
+export interface CourseTimeAndIntegrity {
+  /** Average of each person's measured time on the course, in hours; null when nothing was measured. */
+  averageTimeSpentHours: number | null;
+  /** Proctored attempts with a verdict. */
+  proctoredAttempts: number;
+  /** REVIEW or INVALID ÷ proctored attempts, in percent; null without proctored attempts. */
+  integrityFlagRatePct: number | null;
+}
+
+/**
+ * Course effectiveness, time and integrity (ADR-028). Time spent is summed per enrollment over its
+ * measured attempts, then averaged over enrollments with any measured time. The flag rate counts every
+ * scored proctored attempt, including voided and given-back ones.
+ */
+export function courseTimeAndIntegrity(attempts: readonly { enrollmentId: string; seconds: number | null; verdict: string | null }[]): CourseTimeAndIntegrity {
+  const perEnrollment = new Map<string, number>();
+  for (const a of attempts) if (a.seconds != null) perEnrollment.set(a.enrollmentId, (perEnrollment.get(a.enrollmentId) ?? 0) + a.seconds);
+  const totals = [...perEnrollment.values()];
+  const proctored = attempts.filter((a) => a.verdict != null);
+  const flagged = proctored.filter((a) => a.verdict === 'REVIEW' || a.verdict === 'INVALID');
+  return {
+    averageTimeSpentHours: totals.length ? secondsToHours(totals.reduce((s, x) => s + x, 0) / totals.length) : null,
+    proctoredAttempts: proctored.length,
+    integrityFlagRatePct: percent(flagged.length, proctored.length),
+  };
+}
+
+/** The review decision in force: the latest one that is not a note (ADR-024). Decisions oldest first. */
+export function currentDecision<T extends { action: string }>(decisions: readonly T[]): T | null {
+  for (let i = decisions.length - 1; i >= 0; i--) if (decisions[i]!.action !== 'NOTE') return decisions[i]!;
+  return null;
+}
+
+export function reviewOutcome(decision: { action: string } | null): ReviewOutcome {
+  return decision ? (decision.action as Exclude<StoredReviewAction, 'NOTE'>) : 'WAITING';
+}
+
+/**
+ * The main reasons an attempt was flagged, in plain words: the rules that took the most points (ties:
+ * more events first), at most `limit`. Time away is shown in seconds, other rules with their count.
+ */
+export function mainIntegrityReasons(breakdown: readonly IntegrityBreakdownRow[], limit = 3): string[] {
+  const scored = breakdown.filter((r) => r.pointsLost > 0);
+  const rows = scored.length ? scored : breakdown.filter((r) => r.count > 0);
+  return [...rows]
+    .sort((a, b) => b.pointsLost - a.pointsLost || b.count - a.count)
+    .slice(0, limit)
+    .map((r) => {
+      const label = INTEGRITY_EVENT_LABELS[r.rule as keyof typeof INTEGRITY_EVENT_LABELS] ?? r.label;
+      return r.rule === 'TAB_AWAY_TOTAL_SECONDS' ? `${label} (${r.count} s)` : `${label} (${r.count}×)`;
+    });
+}
+
+/** "Review 3, Invalid 1": counts in the order of `order`, leaving out zeros; "none" when empty. */
+export function countSummary(values: readonly string[], order: readonly string[], labels: Record<string, string>): string {
+  const parts = order.flatMap((k) => {
+    const n = values.filter((v) => v === k).length;
+    return n ? [`${labels[k] ?? k} ${n}`] : [];
+  });
+  return parts.length ? parts.join(', ') : 'none';
+}
+
+export interface ActivityPeriod {
+  /** First and last day of the period inside the report range. */
+  from: string;
+  to: string;
+  label: string;
+}
+
+const MONTH_LABEL = new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+
+/** The first day of the period a date falls in: the day, its Monday, or the first of its month. */
+export function periodStart(date: string, grouping: ActivityGrouping): string {
+  if (grouping === 'week') return mondayOf(date);
+  if (grouping === 'month') return `${date.slice(0, 7)}-01`;
+  return date;
+}
+
+/** Every period from `from` to `to`, clipped to the range: "2026-12-14", "Week of 2026-12-14", "December 2026". */
+export function activityPeriods(from: string, to: string, grouping: ActivityGrouping): ActivityPeriod[] {
+  const out: ActivityPeriod[] = [];
+  let start = periodStart(from, grouping);
+  while (start <= to) {
+    const next =
+      grouping === 'day'
+        ? addDays(start, 1)
+        : grouping === 'week'
+          ? addDays(start, 7)
+          : `${Number(start.slice(0, 4)) + (start.slice(5, 7) === '12' ? 1 : 0)}-${String((Number(start.slice(5, 7)) % 12) + 1).padStart(2, '0')}-01`;
+    const pFrom = start < from ? from : start;
+    const last = addDays(next, -1);
+    const pTo = last > to ? to : last;
+    const label = grouping === 'day' ? start : grouping === 'week' ? `Week of ${start}` : MONTH_LABEL.format(new Date(`${start}T00:00:00Z`));
+    out.push({ from: pFrom, to: pTo, label });
+    start = next;
+  }
+  return out;
+}
+
+/** The columns a PDF shows (ADR-028): the marked ones, or all when none is marked; landscape when wide. */
+export function pdfLayout(columns: readonly ReportColumn[]): { columns: ReportColumn[]; landscape: boolean; omitted: number } {
+  const marked = columns.filter((c) => c.pdf);
+  const shown = marked.length ? marked : [...columns];
+  return { columns: shown, landscape: shown.length > PDF_PORTRAIT_MAX_COLUMNS, omitted: columns.length - shown.length };
 }
 
 /** `employee-progress-2026-12-14-to-2026-12-18.csv`; `audit-log-all-dates-2026-12-18.xlsx` without a range. */

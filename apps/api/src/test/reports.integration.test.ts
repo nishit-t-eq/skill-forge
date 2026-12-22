@@ -50,7 +50,7 @@ describe('reports and exports (ADR-019)', () => {
     it('answers 404 for an unknown report, and 400 for a bad format or date range', async () => {
       await http().get('/api/v1/reports/payroll').set(as('lnd')).expect(404);
       await http().get('/api/v1/reports/weekly-matrix').set(as('lnd')).expect(404);
-      await http().get('/api/v1/reports/employee-progress/export?format=pdf').set(as('lnd')).expect(400);
+      await http().get('/api/v1/reports/employee-progress/export?format=docx').set(as('lnd')).expect(400);
       await http().get('/api/v1/reports/bench-utilization').query({ from: '2026-12-18', to: '2026-12-14' }).set(as('lnd')).expect(400);
     });
 

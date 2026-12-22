@@ -6,6 +6,7 @@ import { CurrentActor, ReqMeta, RequirePermission } from '../../common/decorator
 import { AppError } from '../../common/errors';
 import { parse } from '../../common/zod';
 import { writeCsv, writeXlsx } from './export-writers';
+import { writePdf } from './pdf-writer';
 import { ReportsService } from './reports.service';
 import { clock } from '../../common/clock';
 
@@ -17,9 +18,10 @@ function reportKey(value: string): ExportKey {
 const MIME = {
   csv: 'text/csv; charset=utf-8',
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  pdf: 'application/pdf',
 } as const;
 
-/** Reports and exports (master spec 10, ADR-019). Learners have neither permission. */
+/** Reports and exports (master spec 10, ADR-019, ADR-028). Learners have neither permission. */
 @Controller('reports')
 export class ReportsController {
   private readonly logger = new Logger('Reports');
@@ -34,8 +36,8 @@ export class ReportsController {
   }
 
   /**
-   * Streams the whole report as CSV or Excel. Audited as `report.export` (report, format, filters and
-   * row count; never row data) before the file starts.
+   * Streams the whole report as CSV, Excel or PDF. Audited as `report.export` (report, format, filters and
+   * row count; never row data) before the file starts. A PDF holds at most 5,000 rows (ADR-028).
    */
   @RequirePermission('report:export')
   @Get(':report/export')
@@ -47,7 +49,7 @@ export class ReportsController {
     @Res() res: Response,
   ): Promise<void> {
     const { format } = parse(exportFormatSchema, query);
-    const { run, filename } = await this.reports.startExport(actor, meta, reportKey(report), query, format);
+    const { run, filename, runBy } = await this.reports.startExport(actor, meta, reportKey(report), query, format);
     res.status(200);
     res.setHeader('Content-Type', MIME[format]);
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
@@ -55,6 +57,8 @@ export class ReportsController {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     try {
       if (format === 'csv') await writeCsv(res, run.columns, run.rows());
+      else if (format === 'pdf')
+        await writePdf(res, { title: run.title, generatedAt: clock.now(), generatedBy: runBy, rowCount: run.total, filters: run.filterLabels, help: run.help }, run.columns, run.rows());
       else
         await writeXlsx(
           res,

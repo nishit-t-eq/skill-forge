@@ -236,32 +236,44 @@ Nothing new to configure on the server; it uses the existing Redis. Details:
 [runbook section 22](docs/operations-runbook.md#22-exam-integrity-and-the-review-queue).
 
 ## Features: Reports and exports
-The **Reports & Exports** page (ADR-019) is for L&D Admins, Super Admins, Auditors and managers. Managers see their
+The **Reports & Exports** page (ADR-019, ADR-028) is for L&D Admins, Super Admins, Auditors and managers. Managers see their
 own team only, as on the Weekly Matrix; people outside their team do not appear. Employees have no Reports page.
 
 Each report is a tab with filters, a preview of the first 50 rows, **How the numbers are worked out**, and
-**Download CSV** / **Download Excel**. Downloads hold every matching row, up to 50,000; above that the page asks
-you to narrow the dates or filters.
+**Download CSV** / **Download Excel** / **Download PDF**. CSV and Excel downloads hold every matching row, up to
+50,000; a PDF holds up to 5,000. Above that the page asks you to narrow the dates or filters (or, for a PDF, to
+download CSV or Excel instead).
 
 | Report | One row per | Filters |
 |---|---|---|
 | Employee progress | employee and course: bundle, status, progress, best score, attempts used and allowed, due date, days overdue | due date range, tech stack, department, manager, status (including Overdue) |
 | Bench utilization | employee: working hours, project hours, bench hours available, training hours scheduled and completed, unused bench hours, utilization %; plus the list of people with bench time and nothing assigned | date range (this week by default), tech stack, department, manager, only people with nothing assigned |
-| Course effectiveness | course: enrollments, started, completed, completion rate, average attempts, first-attempt pass rate, average best score | assignment start range, tech stack, department, manager, course |
+| Course effectiveness | course: enrollments, started, completed, completion rate, average attempts, first-attempt pass rate, average best score, average time spent, integrity flag rate | assignment start range, tech stack, department, manager, course |
 | Certificate register | certificate: person, course, issue and expiry dates, status, revoke date and reason, verification link (same list as the Certificates page) | person, course, status (Valid, Expiring soon within N days, Expired, Revoked) |
 | Audit log | audit entry (L&D Admins, Super Admins and Auditors only) | dates, action, record type |
+| Integrity review | proctored attempt flagged for review or voided by the integrity check: person, course, attempt, handed in, verdict, integrity score, main reasons, review outcome, who decided and as what (Manager or L&D), working days to the first decision, given back; counts by verdict and by outcome under the table | hand-in date range (last 30 days by default), tech stack, department, manager, course, verdict, outcome |
+| Activity over time | day, week or month: active learners, attempts started, completions, passes, certificates issued, time spent in hours (where measured) | date range (last 12 weeks by default, at most 366 days), group by, tech stack, department, manager, course |
 
-The **Weekly Matrix** toolbar has an **Export** button: the week and filters on screen, as a CSV or Excel file.
+The **Weekly Matrix** toolbar has an **Export** button: the week and filters on screen, as a CSV, Excel or PDF file.
 
 - **CSV** files are UTF-8 with a byte order mark, so Excel opens names correctly. **Excel** files have a
   **Summary** sheet (report, time, who made it, filters, row count, how the numbers are worked out) and a data sheet.
+- **PDF** files start with the report title, when and by whom it was run (UTC), the filters and the row count;
+  the table repeats its header row on every page, and each page ends with "SkillForge" and the page number. Reports
+  with more than six columns use landscape pages and show the main columns only; the PDF says so, and the full set
+  is in the CSV and Excel files. Long text is shortened to two lines. The PDF uses the standard PDF fonts, which
+  cover Western European letters; other letters show as `?` (use CSV or Excel for those).
+- *Time spent* is measured from the start to the hand-in of test attempts and from the time SCORM courses report;
+  Homework is not measured. *Active learners* are people who started an attempt, saved an answer or whose SCORM
+  course saved progress in the period.
 - File names say what is inside, for example `employee-progress-2026-12-14-to-2026-12-18.csv`.
 - Text that starts with `=`, `+`, `-` or `@` gets a leading `'` in downloads, so a spreadsheet never runs it as a
   formula.
 - Every download is recorded in the audit log (`report.export`) with the report, format, filters and row count.
   Looking at a preview is not recorded.
-- Not built yet: the integrity report and activity over time. They need the exam integrity engine and activity
-  tracking. Numbers come straight from the live data; see [runbook section 15](docs/operations-runbook.md#15-reports-and-exports).
+- Numbers come straight from the live data (a load test with about 200 people and a year of data kept every
+  preview under a second, so there are no summary tables); see
+  [runbook section 15](docs/operations-runbook.md#15-reports-and-exports).
 
 ## Features: People import from a CSV file
 On **Users & Roles**, **Import from CSV** adds new people and updates people already in SkillForge from a CSV
