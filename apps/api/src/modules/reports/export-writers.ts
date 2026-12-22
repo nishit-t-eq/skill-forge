@@ -30,7 +30,7 @@ export function csvLine(values: readonly ReportCell[]): string {
 }
 
 /** Resolves when the stream wants more data, or when it has closed or failed (the caller then stops). */
-function drained(out: Writable): Promise<void> {
+export function drained(out: Writable): Promise<void> {
   return new Promise((resolve) => {
     const done = () => {
       out.off('drain', done);

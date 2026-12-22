@@ -1,6 +1,11 @@
 import {
+  ACTIVITY_GROUPING_LABELS,
+  ACTIVITY_GROUPINGS,
   addDays,
   EXPORT_ROW_LIMIT,
+  INTEGRITY_REPORT_VERDICTS,
+  INTEGRITY_VERDICT_LABELS,
+  PDF_ROW_LIMIT,
   formatHours,
   mondayOf,
   PROGRESS_STATUS_LABELS,
@@ -8,6 +13,9 @@ import {
   REGISTER_REPORT_STATUS_LABELS,
   REGISTER_REPORT_STATUSES,
   REPORT_TITLES,
+  REVIEW_OUTCOME_LABELS,
+  REVIEW_OUTCOMES,
+  type ExportFormat,
   type ReportCell,
   type ReportColumn,
   type ReportFilterOptions,
@@ -40,6 +48,8 @@ interface FilterField {
   placeholder?: string;
   showIf?: (f: ReportFilters) => boolean;
   required?: boolean;
+  /** A select with no "all" choice (it always has a value). */
+  noAll?: boolean;
 }
 
 interface TabDef {
@@ -69,6 +79,18 @@ const courseField: FilterField = { name: 'courseId', label: 'Course', type: 'sel
 function thisWeek(): ReportFilters {
   const monday = mondayOf(todayIso());
   return { from: monday, to: addDays(monday, 4) };
+}
+
+/** The last 30 days, today included. */
+function last30Days(): ReportFilters {
+  const today = todayIso();
+  return { from: addDays(today, -29), to: today };
+}
+
+/** The last 12 weeks, from a Monday to today, by week. */
+function last12Weeks(): ReportFilters {
+  const today = todayIso();
+  return { from: mondayOf(addDays(today, -7 * 11)), to: today, groupBy: 'week' };
 }
 
 const TABS: TabDef[] = [
@@ -135,6 +157,53 @@ const TABS: TabDef[] = [
     initial: () => ({ expiringWithinDays: '30' }),
   },
   {
+    key: 'integrity-review',
+    description: 'Proctored attempts the integrity check flagged or voided: why, and what the reviewer decided.',
+    fields: [
+      { name: 'from', label: 'Handed in from', type: 'date', required: true },
+      { name: 'to', label: 'Handed in to', type: 'date', required: true },
+      stackField,
+      departmentField,
+      managerField,
+      courseField,
+      {
+        name: 'verdict',
+        label: 'Verdict',
+        type: 'select',
+        allLabel: 'Review and Invalid',
+        choices: () => INTEGRITY_REPORT_VERDICTS.map((v) => ({ value: v, label: INTEGRITY_VERDICT_LABELS[v]! })),
+      },
+      {
+        name: 'outcome',
+        label: 'Outcome',
+        type: 'select',
+        allLabel: 'Any outcome',
+        choices: () => REVIEW_OUTCOMES.map((o) => ({ value: o, label: REVIEW_OUTCOME_LABELS[o] })),
+      },
+    ],
+    initial: last30Days,
+  },
+  {
+    key: 'activity',
+    description: 'Learning activity by day, week or month: active learners, attempts, completions, passes, certificates and time spent.',
+    fields: [
+      { name: 'from', label: 'From', type: 'date', required: true },
+      { name: 'to', label: 'To', type: 'date', required: true },
+      {
+        name: 'groupBy',
+        label: 'Group by',
+        type: 'select',
+        noAll: true,
+        choices: () => ACTIVITY_GROUPINGS.map((g) => ({ value: g, label: ACTIVITY_GROUPING_LABELS[g] })),
+      },
+      stackField,
+      departmentField,
+      managerField,
+      courseField,
+    ],
+    initial: last12Weeks,
+  },
+  {
     key: 'audit-log',
     description: 'Every change in the system, with the Audit Log filters, as a download.',
     fields: [
@@ -165,9 +234,15 @@ export function formatCell(column: ReportColumn, value: ReportCell): string {
   return value;
 }
 
+const DOWNLOADS: { format: ExportFormat; label: string }[] = [
+  { format: 'csv', label: 'Download CSV' },
+  { format: 'xlsx', label: 'Download Excel' },
+  { format: 'pdf', label: 'Download PDF' },
+];
+
 /**
- * Reports & Exports (master spec 10, ADR-019): one tab per report with filters, a preview of the first
- * rows, and Download CSV / Download Excel. Managers see their team only.
+ * Reports & Exports (master spec 10, ADR-019, ADR-028): one tab per report with filters, a preview of the
+ * first rows, and Download CSV / Excel / PDF. Managers see their team only.
  */
 export function ReportsPage() {
   const canAuditLog = useCan('audit:read');
@@ -231,9 +306,6 @@ export function ReportsPage() {
           <ReportPanel key={active.key} tab={active} />
         </div>
       </Card>
-      <p className="px-1 text-sm text-fg-secondary">
-        Coming later: the integrity report and activity over time. They need the exam integrity engine and activity tracking, which are not built yet.
-      </p>
     </div>
   );
 }
@@ -287,7 +359,7 @@ function ReportPanel({ tab }: { tab: TabDef }) {
                 </label>
                 {f.type === 'select' ? (
                   <select id={id} className={inputClass} value={value} onChange={(e) => set(e.target.value)}>
-                    <option value="">{f.allLabel ?? 'All'}</option>
+                    {!f.noAll && <option value="">{f.allLabel ?? 'All'}</option>}
                     {(f.choices?.(options) ?? []).map((c) => (
                       <option key={c.value} value={c.value}>
                         {c.label}
@@ -343,17 +415,21 @@ function ReportPanel({ tab }: { tab: TabDef }) {
             action={<Button onClick={() => void query.refetch()}>Try again</Button>}
           />
         ) : (
-          <ReportResult preview={data!} tooBig={data!.total > EXPORT_ROW_LIMIT}>
+          <ReportResult preview={data!} tooBig={data!.total > EXPORT_ROW_LIMIT} pdfLimitId={canExport ? `${idPrefix}-pdf-limit` : undefined}>
             {canExport && (
               <div className="flex flex-wrap gap-2">
-                <Button size="sm" disabled={!!busy || data!.total === 0} onClick={() => void download(tab.key, filters, 'csv')}>
-                  <Download size={14} aria-hidden="true" />
-                  {busy === 'csv' ? 'Preparing…' : 'Download CSV'}
-                </Button>
-                <Button size="sm" disabled={!!busy || data!.total === 0} onClick={() => void download(tab.key, filters, 'xlsx')}>
-                  <Download size={14} aria-hidden="true" />
-                  {busy === 'xlsx' ? 'Preparing…' : 'Download Excel'}
-                </Button>
+                {DOWNLOADS.map((d) => (
+                  <Button
+                    key={d.format}
+                    size="sm"
+                    disabled={!!busy || data!.total === 0 || (d.format === 'pdf' && data!.total > PDF_ROW_LIMIT)}
+                    aria-describedby={d.format === 'pdf' && data!.total > PDF_ROW_LIMIT && data!.total <= EXPORT_ROW_LIMIT ? `${idPrefix}-pdf-limit` : undefined}
+                    onClick={() => void download(tab.key, filters, d.format)}
+                  >
+                    <Download size={14} aria-hidden="true" />
+                    {busy === d.format ? 'Preparing…' : d.label}
+                  </Button>
+                ))}
               </div>
             )}
           </ReportResult>
@@ -363,7 +439,7 @@ function ReportPanel({ tab }: { tab: TabDef }) {
   );
 }
 
-function ReportResult({ preview, tooBig, children }: { preview: ReportPreview; tooBig: boolean; children?: ReactNode }) {
+function ReportResult({ preview, tooBig, pdfLimitId, children }: { preview: ReportPreview; tooBig: boolean; pdfLimitId?: string; children?: ReactNode }) {
   const shown = preview.rows.length;
   return (
     <div className="space-y-4">
@@ -380,6 +456,11 @@ function ReportResult({ preview, tooBig, children }: { preview: ReportPreview; t
       {tooBig && (
         <p role="alert" className="rounded-md border border-border-strong bg-surface-hover p-3 text-sm text-fg">
           This report has more than {EXPORT_ROW_LIMIT.toLocaleString()} rows, the most one download can hold. Narrow the dates or filters to download it.
+        </p>
+      )}
+      {!tooBig && pdfLimitId && preview.total > PDF_ROW_LIMIT && (
+        <p id={pdfLimitId} className="text-sm text-fg-secondary">
+          A PDF holds at most {PDF_ROW_LIMIT.toLocaleString()} rows. Download CSV or Excel, or narrow the filters for a PDF.
         </p>
       )}
       {preview.total === 0 ? (

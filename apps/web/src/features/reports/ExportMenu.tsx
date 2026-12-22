@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/Button';
 const ITEMS: { format: ExportFormat; label: string }[] = [
   { format: 'csv', label: 'CSV file' },
   { format: 'xlsx', label: 'Excel file' },
+  { format: 'pdf', label: 'PDF file' },
 ];
 
 /** "Export" button with a small menu: CSV or Excel. Arrow keys move, Escape closes. */

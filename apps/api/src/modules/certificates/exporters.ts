@@ -26,6 +26,12 @@ export interface CertificateExporter {
   generate(certificate: CertificateEntity): Promise<ExportedCertificate>;
 }
 
+/**
+ * Fonts for every PDF the app draws (certificates, report files): the standard PDF fonts, built into
+ * every PDF reader, so nothing is embedded. They cover Western European text (Windows-1252).
+ */
+export const PDF_FONTS = { regular: 'Helvetica', bold: 'Helvetica-Bold', mono: 'Courier' } as const;
+
 const longDate = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 
 /** A4 landscape PDF with the name, course, date, issuer, certificate number and a QR code to the verification page. */
@@ -64,28 +70,28 @@ export class InternalPdfExporter implements CertificateExporter {
     const text = (value: string, y: number, size: number, font: string, color: string) =>
       doc.font(font).fontSize(size).fillColor(color).text(value, 60, y, { width: w - 120, align: 'center' });
 
-    text(c.payload.issuer.name.toUpperCase(), 70, 12, 'Helvetica-Bold', muted);
-    text('Certificate of Completion', 100, 36, 'Helvetica-Bold', ink);
-    text('This certifies that', 170, 14, 'Helvetica', muted);
-    text(c.payload.recipient.full_name, 196, 30, 'Helvetica-Bold', brand);
-    text('has passed the course', 250, 14, 'Helvetica', muted);
-    text(c.payload.achievement.course_title, 276, 22, 'Helvetica-Bold', ink);
-    text(`Version ${c.payload.achievement.course_version}`, 308, 11, 'Helvetica', muted);
+    text(c.payload.issuer.name.toUpperCase(), 70, 12, PDF_FONTS.bold, muted);
+    text('Certificate of Completion', 100, 36, PDF_FONTS.bold, ink);
+    text('This certifies that', 170, 14, PDF_FONTS.regular, muted);
+    text(c.payload.recipient.full_name, 196, 30, PDF_FONTS.bold, brand);
+    text('has passed the course', 250, 14, PDF_FONTS.regular, muted);
+    text(c.payload.achievement.course_title, 276, 22, PDF_FONTS.bold, ink);
+    text(`Version ${c.payload.achievement.course_version}`, 308, 11, PDF_FONTS.regular, muted);
 
     const details = [`Issued on ${longDate.format(c.issuedAt)}`, c.expiresAt ? `Valid until ${longDate.format(c.expiresAt)}` : 'Does not expire'];
-    text(details.join('   ·   '), 350, 12, 'Helvetica', ink);
+    text(details.join('   ·   '), 350, 12, PDF_FONTS.regular, ink);
 
     const qrSize = 110;
     const qrX = w - 60 - qrSize;
     const qrY = h - 60 - qrSize - 14;
     doc.image(qr, qrX, qrY, { width: qrSize, height: qrSize });
-    doc.font('Helvetica').fontSize(8).fillColor(muted).text('Scan to verify', qrX, qrY + qrSize + 4, { width: qrSize, align: 'center' });
+    doc.font(PDF_FONTS.regular).fontSize(8).fillColor(muted).text('Scan to verify', qrX, qrY + qrSize + 4, { width: qrSize, align: 'center' });
 
-    doc.font('Helvetica-Bold').fontSize(9).fillColor(ink).text('Certificate number', 70, h - 136);
-    doc.font('Courier').fontSize(10).fillColor(ink).text(c.credentialUuid, 70, h - 122);
-    doc.font('Helvetica-Bold').fontSize(9).fillColor(ink).text('Check this certificate at', 70, h - 100);
-    doc.font('Helvetica').fontSize(9).fillColor(brand).text(c.verificationUrl, 70, h - 86, { width: qrX - 90, link: c.verificationUrl, underline: false });
-    doc.font('Helvetica').fontSize(8).fillColor(muted).text(`Issued by ${c.payload.issuer.name}`, 70, h - 66);
+    doc.font(PDF_FONTS.bold).fontSize(9).fillColor(ink).text('Certificate number', 70, h - 136);
+    doc.font(PDF_FONTS.mono).fontSize(10).fillColor(ink).text(c.credentialUuid, 70, h - 122);
+    doc.font(PDF_FONTS.bold).fontSize(9).fillColor(ink).text('Check this certificate at', 70, h - 100);
+    doc.font(PDF_FONTS.regular).fontSize(9).fillColor(brand).text(c.verificationUrl, 70, h - 86, { width: qrX - 90, link: c.verificationUrl, underline: false });
+    doc.font(PDF_FONTS.regular).fontSize(8).fillColor(muted).text(`Issued by ${c.payload.issuer.name}`, 70, h - 66);
 
     doc.end();
     return { buffer: await done, mimeType: 'application/pdf', extension: 'pdf' };

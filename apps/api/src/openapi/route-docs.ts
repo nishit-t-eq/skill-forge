@@ -66,7 +66,7 @@ export const TAGS: Record<string, { name: string; description: string }> = {
   },
   reports: {
     name: 'Reports and exports',
-    description: 'Report previews and CSV or Excel downloads.',
+    description: 'Report previews and CSV, Excel or PDF downloads.',
   },
   notifications: {
     name: 'Email',
@@ -422,15 +422,15 @@ export const ROUTE_DOCS: Record<string, RouteDoc> = {
   'GET /api/v1/reports/{report}': {
     summary: 'Preview a report (first 50 rows)',
     description:
-      '`report` is one of `employee-progress`, `bench-utilization`, `course-effectiveness`, `certificate-register`, `audit-log`. The filters depend on the report: see the `ReportQuery…` schemas. Managers see their own team only.',
+      '`report` is one of `employee-progress`, `bench-utilization`, `course-effectiveness`, `certificate-register`, `audit-log`, `integrity-review`, `activity`. The filters depend on the report: see the `ReportQuery…` schemas. Managers see their own team only.',
   },
   'GET /api/v1/reports/{report}/export': {
-    summary: 'Download a report as CSV or Excel',
+    summary: 'Download a report as CSV, Excel or PDF',
     description:
-      '`report` is a report name, or `weekly-matrix` for the Weekly Matrix export. Add `format=csv` or `format=xlsx` to the report’s filters. At most 50,000 rows.',
+      '`report` is a report name, or `weekly-matrix` for the Weekly Matrix export. Add `format=csv`, `format=xlsx` or `format=pdf` to the report’s filters. At most 50,000 rows; a PDF at most 5,000 (422 `EXPORT_TOO_LARGE`).',
     response: {
       contentType: 'text/csv',
-      description: 'The file: `text/csv` or the Excel content type, as an attachment.',
+      description: 'The file: `text/csv`, the Excel content type or `application/pdf`, as an attachment.',
     },
   },
 

@@ -50,7 +50,7 @@
     },
     {
       "name": "Reports and exports",
-      "description": "Report previews and CSV or Excel downloads."
+      "description": "Report previews and CSV, Excel or PDF downloads."
     },
     {
       "name": "Email",
@@ -839,6 +839,188 @@
             ]
           }
         }
+      },
+      "ReportQueryIntegrityReview": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "to": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "stack": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "departmentId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  ""
+                ]
+              }
+            ]
+          },
+          "managerId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  ""
+                ]
+              }
+            ]
+          },
+          "courseId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  ""
+                ]
+              }
+            ]
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "REVIEW",
+                  "INVALID"
+                ]
+              },
+              {
+                "type": "string",
+                "enum": [
+                  ""
+                ]
+              }
+            ]
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "WAITING",
+                  "APPROVE_PASS",
+                  "CONFIRM_FAIL",
+                  "VOID",
+                  "GRADE",
+                  "RETURN"
+                ]
+              },
+              {
+                "type": "string",
+                "enum": [
+                  ""
+                ]
+              }
+            ]
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ]
+      },
+      "ReportQueryActivity": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "to": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "groupBy": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "day",
+                  "week",
+                  "month"
+                ]
+              },
+              {
+                "type": "string",
+                "enum": [
+                  ""
+                ]
+              }
+            ]
+          },
+          "stack": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "departmentId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  ""
+                ]
+              }
+            ]
+          },
+          "managerId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  ""
+                ]
+              }
+            ]
+          },
+          "courseId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  ""
+                ]
+              }
+            ]
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ]
       },
       "ReportQueryWeeklyMatrix": {
         "type": "object",
@@ -8305,7 +8487,7 @@
       "get": {
         "operationId": "Reports_preview",
         "summary": "Preview a report (first 50 rows)",
-        "description": "`report` is one of `employee-progress`, `bench-utilization`, `course-effectiveness`, `certificate-register`, `audit-log`. The filters depend on the report: see the `ReportQuery…` schemas. Managers see their own team only.\n\n**Access:** permission `report:read` (by default: Super Admin, L&D Admin, Manager, Auditor).",
+        "description": "`report` is one of `employee-progress`, `bench-utilization`, `course-effectiveness`, `certificate-register`, `audit-log`, `integrity-review`, `activity`. The filters depend on the report: see the `ReportQuery…` schemas. Managers see their own team only.\n\n**Access:** permission `report:read` (by default: Super Admin, L&D Admin, Manager, Auditor).",
         "tags": [
           "Reports and exports"
         ],
@@ -8354,8 +8536,8 @@
     "/api/v1/reports/{report}/export": {
       "get": {
         "operationId": "Reports_export",
-        "summary": "Download a report as CSV or Excel",
-        "description": "`report` is a report name, or `weekly-matrix` for the Weekly Matrix export. Add `format=csv` or `format=xlsx` to the report’s filters. At most 50,000 rows.\n\n**Access:** permission `report:export` (by default: Super Admin, L&D Admin, Manager, Auditor).",
+        "summary": "Download a report as CSV, Excel or PDF",
+        "description": "`report` is a report name, or `weekly-matrix` for the Weekly Matrix export. Add `format=csv`, `format=xlsx` or `format=pdf` to the report’s filters. At most 50,000 rows; a PDF at most 5,000 (422 `EXPORT_TOO_LARGE`).\n\n**Access:** permission `report:export` (by default: Super Admin, L&D Admin, Manager, Auditor).",
         "tags": [
           "Reports and exports"
         ],
@@ -8382,7 +8564,8 @@
               "type": "string",
               "enum": [
                 "csv",
-                "xlsx"
+                "xlsx",
+                "pdf"
               ]
             },
             "required": true,
@@ -8392,7 +8575,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The file: `text/csv` or the Excel content type, as an attachment.",
+            "description": "The file: `text/csv`, the Excel content type or `application/pdf`, as an attachment.",
             "content": {
               "text/csv": {
                 "schema": {

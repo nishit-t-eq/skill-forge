@@ -328,13 +328,13 @@ course again in a new enrollment.
 secret of the environment it runs in.
 
 ## 15. Reports and exports
-The **Reports & Exports** page and the Weekly Matrix **Export** button (ADR-019). No new setting, job or command.
+The **Reports & Exports** page and the Weekly Matrix **Export** button (ADR-019, ADR-028). No new setting, job or command.
 
 **Routes**
 - `GET /api/v1/reports/<report>`: the first 50 rows, the total and the filter choices. Needs `report:read`. Not audited.
-- `GET /api/v1/reports/<report>/export?format=csv|xlsx&<filters>`: the whole report as a file. Needs `report:export`.
+- `GET /api/v1/reports/<report>/export?format=csv|xlsx|pdf&<filters>`: the whole report as a file. Needs `report:export`.
 - `<report>` is `employee-progress`, `bench-utilization`, `course-effectiveness`, `certificate-register`,
-  `audit-log`, or `weekly-matrix` (export only). The audit log also needs `audit:read` with company-wide access,
+  `audit-log`, `integrity-review`, `activity`, or `weekly-matrix` (export only). The audit log also needs `audit:read` with company-wide access,
   and the certificate register `certificate:register`; without them the report answers 404.
 - Who sees whom: Super Admin, L&D Admin and Auditor (company-wide) see everyone; anyone else sees the people in
   their scope except themselves, as on the Weekly Matrix. The certificate register uses the Certificates page's rule.
@@ -352,14 +352,25 @@ bad filters, no access) writes no `report.export` entry. To see who downloaded w
 Above it the API answers 422 `EXPORT_TOO_LARGE` ("This export has N rows. One file can hold at most 50,000. Narrow
 the dates or filters and try again."), and the page shows the same message. The preview still works.
 
+**PDF limit**: a PDF holds at most **5,000 rows** (`PDF_ROW_LIMIT`). Above it the API answers 422 `EXPORT_TOO_LARGE`
+with `details.format = "pdf"` ("This report has N rows. A PDF can hold at most 5,000. Download CSV or Excel instead,
+or narrow the dates or filters."); the page turns the **Download PDF** button off and says why. A 5,000-row PDF is
+about 190 pages (portrait) to 300 pages (landscape), under 1 MB, and takes 1 to 2 seconds to draw; the 50,000-row
+CSV and Excel limit is unchanged.
+
 **How files are made**
 - Files are streamed to the browser as rows are read: the CSV writer waits whenever the connection is full, and the
   employee progress and audit log reports read the database as a stream. A download does not hold the whole file
   in the API's memory. The browser builds the file before saving it.
 - CSV: RFC 4180, UTF-8 with a byte order mark, CRLF line ends. Excel: a Summary sheet and a data sheet (exceljs
   streaming writer).
+- PDF (`apps/api/src/modules/reports/pdf-writer.ts`, pdfkit, the certificate fonts): A4, landscape above six columns,
+  only the columns marked for PDF on wide reports (the header says the full set is in CSV and Excel). Rows are a
+  fixed two lines high; longer text ends with "…". Each finished page is sent straight away and the writer waits
+  while the connection is full. Letters outside Western European (Windows-1252) show as `?`: the standard PDF fonts
+  have no others, and no font file is embedded. PDFs have no formulas, so no `'` is added.
 - Text cells starting with `=`, `+`, `-`, `@`, a tab or a carriage return get a leading `'` (formula injection guard).
-- If a download fails after it started (for example the database connection drops), the API logs
+- If a download (any format, PDF included) fails after it started (for example the database connection drops), the API logs
   `Export <report> (<format>) failed after it started` and cuts the connection, so the browser reports a failed
   download instead of saving half a file. Ask the person to try again.
 
@@ -374,12 +385,27 @@ the dates or filters and try again."), and the page shows the same message. The 
   Utilization = scheduled ÷ available, at most 100%. People on the matrix only (active, with a resource model).
 - *Course effectiveness*: enrollments of assignments starting in the range. Completed = passed. Average attempts
   counts enrollments with at least one attempt; first-attempt pass rate counts first attempts that are finished.
+  Average time spent = average per person with measured time (test attempts from start to hand-in, SCORM reported
+  time; Homework not measured). Integrity flag rate = attempts with the verdict REVIEW or INVALID ÷ proctored
+  attempts with a verdict (voided and given-back ones included).
 - *Certificate register*: the Certificates page's list and status rules. Expiring soon = valid and expiring within
   the chosen days (default 30).
+- *Integrity review*: attempts with `integrity_verdict` REVIEW or INVALID handed in during the range (the review
+  queue's attempts, without the written work that is only waiting for a grade). Main reasons are recomputed from the
+  attempt's events with the policy version it started with (`scoreIntegrity`), the three rules that took the most
+  points. Outcome = the latest `review_decisions` row that is not a NOTE; working days to decision run from the day
+  after the hand-in to the first decision, skipping weekends and the company's public holidays.
+- *Activity over time*: per period (UTC days; weeks from Monday; calendar months; the first and last period cut to
+  the range). Active learners = distinct people with an attempt started, or an `answer.saved` or `scorm.commit`
+  event, in the period. Completions = `enrollments.completed_at`; passes = PASSED attempts by hand-in time;
+  certificates by issue time (revoked ones included). Time spent counts attempts started in the period (a SCORM
+  attempt's whole reported time goes to the period it started in). The range is at most 366 days.
 
 **Performance and when to add rollups.** Reports query the live tables on every view (no `daily_rollups` table and
 no background export jobs yet; spec 10.1 and 10.3 are deferred). At about 200 employees a report takes well under
-a second. Plan the rollup table and background exports when any of these happens:
+a second (load test 2026-12-22: every preview under 0.9 s at the 95th percentile with 20 people at once, ADR-028).
+The integrity review recomputes the reasons from each listed attempt's events, and activity over time reads the
+attempt history by date (`idx_ae_time`): both are the first to watch if previews slow down. Plan the rollup table and background exports when any of these happens:
 - a report preview regularly takes more than 2 seconds (check the API request log for `/api/v1/reports/`);
 - normal downloads pass 5,000 rows, or people hit the 50,000-row limit;
 - downloads make other pages slow while they run.
