@@ -494,9 +494,12 @@ export interface ReviewQueueItem {
 export interface ReviewQueueResponse {
   filter: ReviewFilter;
   items: ReviewQueueItem[];
+  /** Items matching the filter, over all pages. */
   total: number;
   page: number;
   pageSize: number;
+  /** Pages at this page size (at least 1). A page past the last one comes back empty. */
+  pageCount: number;
 }
 
 /** For the menu badge. */

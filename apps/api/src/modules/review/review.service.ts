@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
+  addDays,
   countWords,
   INTEGRITY_EVENT_LABELS,
   isWrittenModule,
@@ -29,7 +30,7 @@ import {
   type ReviewerRole,
   type StoredReviewAction,
 } from '@skillforge/shared';
-import { sql, type Kysely } from 'kysely';
+import { sql, type Kysely, type RawBuilder } from 'kysely';
 import type { Actor, RequestMeta } from '../../common/actor';
 import { clock } from '../../common/clock';
 import { AppError } from '../../common/errors';
@@ -49,8 +50,8 @@ import { linkedFile } from '../homework/submission-download';
 
 /** Reason written on a certificate revoked because L&D changed an approved pass (spec 5.3). */
 export const OVERRIDE_REVOKE_REASON = 'Review decision changed';
-/** Most decided items listed under "Decided" and "All" (newest first). */
-const MAX_LISTED = 1000;
+/** Statuses of an enrollment whose person is still taking the course (they must not see its answers). */
+const STILL_TAKING = ['NOT_STARTED', 'IN_PROGRESS', 'FAILED'] as const;
 
 interface Row {
   attempt_id: string;
@@ -91,6 +92,15 @@ interface DecisionRow {
   status_after: string;
   previous_decision_id: string | null;
   created_at: Date;
+}
+
+/** The queue rules as SQL conditions over the queue query (see `conditions`). */
+interface QueueConditions {
+  decided: RawBuilder<boolean>;
+  overdue: RawBuilder<boolean>;
+  noManager: RawBuilder<boolean>;
+  isManager: RawBuilder<boolean>;
+  viewerTaking: RawBuilder<boolean>;
 }
 
 /** An item with everything the rules need, for one viewer. */
@@ -145,20 +155,44 @@ export class ReviewService {
     private readonly certificates: CertificateService,
   ) {}
 
+  /**
+   * One page of the queue (TD-50): the filter, the count and the page are worked out in the database with
+   * the same rules `assess` applies to each item, so only the items on the page are loaded and assessed.
+   */
   async queue(actor: Actor, q: ReviewQueueQuery): Promise<ReviewQueueResponse> {
-    const all = await this.visibleItems(actor, q.filter);
-    const items = all.filter((a) => this.matches(actor, a, q.filter));
+    const empty: ReviewQueueResponse = { filter: q.filter, items: [], total: 0, page: q.page, pageSize: q.pageSize, pageCount: 1 };
+    this.assertCanRead(actor);
+    // Read-only viewers (Auditors) see decided items only.
+    if (this.isReadOnly(actor) && q.filter !== 'decided' && q.filter !== 'all') return empty;
+    const v = await this.scope.visibility(actor);
+    if (!v.all && v.userIds.length === 0) return empty;
+    const c = await this.conditions(actor, v);
+    const match = this.isReadOnly(actor) ? c.decided : this.matchSql(c, q.filter);
+    const counted = await this.base(this.db, actor, v).select(sql<number>`COUNT(*)`.as('n')).where(match).executeTakeFirst();
+    const total = Number(counted?.n ?? 0);
+    const pageCount = Math.max(1, Math.ceil(total / q.pageSize));
+    if ((q.page - 1) * q.pageSize >= total) return { ...empty, total, pageCount };
     // Waiting work oldest first; history newest first.
-    const sorted = q.filter === 'waiting' || q.filter === 'overdue' || q.filter === 'grade' ? items : [...items].reverse();
-    const page = sorted.slice((q.page - 1) * q.pageSize, q.page * q.pageSize);
-    return { filter: q.filter, items: page.map((a) => this.toItem(a)), total: items.length, page: q.page, pageSize: q.pageSize };
+    const oldestFirst = q.filter === 'waiting' || q.filter === 'overdue' || q.filter === 'grade';
+    const rows = await this.rows(this.db, actor, v, match, { oldestFirst, limit: q.pageSize, offset: (q.page - 1) * q.pageSize });
+    const items = await this.assess(actor, this.db, rows, v);
+    return { filter: q.filter, items: items.map((a) => this.toItem(a)), total, page: q.page, pageSize: q.pageSize, pageCount };
   }
 
-  /** The menu badge: items waiting for this person's decision. */
+  /** The menu badge: items waiting for this person's decision, counted in the database. */
   async summary(actor: Actor): Promise<ReviewSummary> {
     if (!actor.permissions.includes('review:decide')) return { waiting: 0, overdue: 0 };
-    const items = (await this.visibleItems(actor, 'waiting')).filter((a) => a.canDecide);
-    return { waiting: items.length, overdue: items.filter((a) => a.overdue).length };
+    const v = await this.scope.visibility(actor);
+    if (!v.all && v.userIds.length === 0) return { waiting: 0, overdue: 0 };
+    const c = await this.conditions(actor, v);
+    // As `canDecide` in `assess`: not decided, the viewer is not taking the course, and they decide as the
+    // manager, or as L&D once the item has waited 3 working days or has no manager.
+    const asLnd = actor.permissions.includes('review:override') ? sql<boolean>`(${c.overdue} OR ${c.noManager})` : sql<boolean>`FALSE`;
+    const r = await this.base(this.db, actor, v)
+      .select([sql<number>`COUNT(*)`.as('waiting'), sql<number>`COALESCE(SUM(CASE WHEN ${c.overdue} THEN 1 ELSE 0 END), 0)`.as('overdue')])
+      .where(sql<boolean>`NOT ${c.decided} AND NOT ${c.viewerTaking} AND (${c.isManager} OR ${asLnd})`)
+      .executeTakeFirst();
+    return { waiting: Number(r?.waiting ?? 0), overdue: Number(r?.overdue ?? 0) };
   }
 
   async detail(actor: Actor, attemptId: string): Promise<ReviewDetail> {
@@ -676,37 +710,71 @@ export class ReviewService {
     return !actor.permissions.includes('review:decide');
   }
 
-  private matches(actor: Actor, a: Assessed, filter: ReviewFilter): boolean {
-    if (this.isReadOnly(actor)) return !!a.current && (filter === 'decided' || filter === 'all');
-    if (filter === 'decided') return !!a.current;
-    if (filter === 'all') return true;
-    if (a.current) return false;
-    if (filter === 'overdue') return a.overdue;
-    if (filter === 'grade') return a.row.status === 'GRADING' && (a.role === 'MANAGER' || a.overdue || a.noManager);
-    // Waiting: what this person is expected to act on.
-    return a.role === 'MANAGER' || a.overdue || a.noManager;
+  private assertCanRead(actor: Actor): void {
+    if (!actor.permissions.includes('review:read') && !actor.permissions.includes('review:decide')) throw AppError.forbidden();
   }
 
-  /** Every queue item this person may see, assessed; `filter` only narrows the database query. */
-  private async visibleItems(actor: Actor, filter: ReviewFilter): Promise<Assessed[]> {
-    if (!actor.permissions.includes('review:read') && !actor.permissions.includes('review:decide')) throw AppError.forbidden();
-    const v = await this.scope.visibility(actor);
-    if (!v.all && v.userIds.length === 0) return [];
-    const rows = await this.rows(this.db, actor, v, filter);
-    return this.assess(actor, this.db, rows, v);
+  /** Which items a viewer who decides sees under each filter (spec 5), as SQL. */
+  private matchSql(c: QueueConditions, filter: ReviewFilter): RawBuilder<boolean> {
+    if (filter === 'decided') return c.decided;
+    if (filter === 'all') return sql<boolean>`TRUE`;
+    if (filter === 'overdue') return sql<boolean>`(NOT ${c.decided} AND ${c.overdue})`;
+    // Waiting: what this person is expected to act on.
+    const expected = sql<boolean>`(${c.isManager} OR ${c.overdue} OR ${c.noManager})`;
+    if (filter === 'grade') return sql<boolean>`(NOT ${c.decided} AND t.status = 'GRADING' AND ${expected})`;
+    return sql<boolean>`(NOT ${c.decided} AND ${expected})`;
+  }
+
+  /**
+   * The rules of `assess` as SQL over the queue query's aliases (t attempt, e enrollment, u person,
+   * m manager). Each is TRUE or FALSE, never NULL, so it can be negated.
+   */
+  private async conditions(actor: Actor, v: Visibility): Promise<QueueConditions> {
+    const taking = (who: RawBuilder<unknown>) => sql<boolean>`EXISTS (
+      SELECT 1 FROM enrollments te JOIN assignments ta ON ta.id = te.assignment_id
+      WHERE ta.tenant_id = ${actor.tenantId} AND ta.deleted_at IS NULL AND ta.assignee_id = ${who}
+        AND te.course_id = e.course_id AND te.status IN (${sql.join([...STILL_TAKING])}))`;
+    const before = await this.overdueBefore(actor);
+    return {
+      decided: sql<boolean>`EXISTS (SELECT 1 FROM review_decisions d WHERE d.attempt_id = t.id AND d.action <> 'NOTE')`,
+      overdue: sql<boolean>`(t.submitted_at < ${before})`,
+      // No manager, a manager who left or is suspended, or a manager still taking the same course.
+      noManager: sql<boolean>`(NOT (m.id IS NOT NULL AND m.deleted_at IS NULL AND m.status = 'ACTIVE') OR ${taking(sql.ref('u.manager_id'))})`,
+      // Company-wide viewers manage their direct reports; a team viewer's items are all their team's.
+      isManager: v.all ? sql<boolean>`(u.manager_id IS NOT NULL AND u.manager_id = ${actor.userId})` : sql<boolean>`TRUE`,
+      viewerTaking: taking(sql`${actor.userId}`),
+    };
+  }
+
+  /**
+   * 00:00 UTC of the day after the newest submission day that has waited REVIEW_ESCALATION_WORKING_DAYS
+   * working days by today (as `workingDaysWaited`): items submitted before it are overdue.
+   */
+  private async overdueBefore(actor: Actor): Promise<Date> {
+    const today = clock.todayUtc();
+    const from = addDays(today, -366);
+    const holidays = new Set(
+      (await this.db.selectFrom('public_holidays').select('holiday_date').where('tenant_id', '=', actor.tenantId).where('holiday_date', '>=', from).where('holiday_date', '<=', today).execute()).map((h) =>
+        typeof h.holiday_date === 'string' ? h.holiday_date : dateOnly(h.holiday_date),
+      ),
+    );
+    let day = today;
+    while (day > from && workingDaysWaited(day, today, holidays) < REVIEW_ESCALATION_WORKING_DAYS) day = addDays(day, -1);
+    return new Date(`${addDays(day, 1)}T00:00:00.000Z`);
   }
 
   private async assessOne(actor: Actor, db: Kysely<Database>, attemptId: string): Promise<Assessed> {
-    if (!actor.permissions.includes('review:read') && !actor.permissions.includes('review:decide')) throw AppError.forbidden();
+    this.assertCanRead(actor);
     const v = await this.scope.visibility(actor);
-    const rows = await this.rows(db, actor, v, 'all', attemptId);
+    const rows = !v.all && v.userIds.length === 0 ? [] : await this.rows(db, actor, v, sql<boolean>`t.id = ${attemptId}`);
     const [a] = await this.assess(actor, db, rows, v);
     // Outside the viewer's scope, or not decided yet for a read-only viewer: not found (no leak).
     if (!a || (this.isReadOnly(actor) && !a.current)) throw AppError.notFound('Attempt');
     return a;
   }
 
-  private async rows(db: Kysely<Database>, actor: Actor, v: Visibility, filter: ReviewFilter, attemptId?: string): Promise<Row[]> {
+  /** Queue items this viewer may see, in their scope, without columns. */
+  private base(db: Kysely<Database>, actor: Actor, v: Visibility) {
     let qb = db
       .selectFrom('attempts as t')
       .innerJoin('enrollments as e', 'e.id', 't.enrollment_id')
@@ -715,7 +783,26 @@ export class ReviewService {
       .leftJoin('users as m', 'm.id', 'u.manager_id')
       .innerJoin('courses as c', 'c.id', 'e.course_id')
       .innerJoin('course_versions as cv', 'cv.id', 't.course_version_id')
-      .select((eb) => [
+      .where('a.tenant_id', '=', actor.tenantId)
+      .where('a.deleted_at', 'is', null)
+      // Flagged or voided proctored attempts (ADR-024), and every handed-in written work to grade (ADR-025).
+      .where((eb) => eb.or([eb('t.integrity_verdict', 'in', ['REVIEW', 'INVALID']), eb('cv.module_type', 'in', ['DESCRIPTIVE_EXAM', 'HOMEWORK_HELPER'])]))
+      .where('t.status', '!=', 'IN_PROGRESS')
+      .where('t.submitted_at', 'is not', null)
+      .where('u.id', '!=', actor.userId);
+    if (!v.all) qb = qb.where('u.id', 'in', v.userIds);
+    return qb;
+  }
+
+  /** The queue's rows with their columns: those matching `where`, all or one ordered page. */
+  private async rows(
+    db: Kysely<Database>,
+    actor: Actor,
+    v: Visibility,
+    where: RawBuilder<boolean>,
+    page?: { oldestFirst: boolean; limit: number; offset: number },
+  ): Promise<Row[]> {
+    let qb = this.base(db, actor, v).where(where).select((eb) => [
         't.id as attempt_id',
         't.attempt_number',
         't.status',
@@ -745,26 +832,9 @@ export class ReviewService {
         'cv.module_type',
         't.result_note',
         't.grader_notes',
-      ])
-      .where('a.tenant_id', '=', actor.tenantId)
-      .where('a.deleted_at', 'is', null)
-      // Flagged or voided proctored attempts (ADR-024), and every handed-in written work to grade (ADR-025).
-      .where((eb) => eb.or([eb('t.integrity_verdict', 'in', ['REVIEW', 'INVALID']), eb('cv.module_type', 'in', ['DESCRIPTIVE_EXAM', 'HOMEWORK_HELPER'])]))
-      .where('t.status', '!=', 'IN_PROGRESS')
-      .where('t.submitted_at', 'is not', null)
-      .where('u.id', '!=', actor.userId);
-    if (!v.all) qb = qb.where('u.id', 'in', v.userIds);
-    if (attemptId) qb = qb.where('t.id', '=', attemptId);
-    const decided = sql<boolean>`EXISTS (SELECT 1 FROM review_decisions d WHERE d.attempt_id = t.id AND d.action <> 'NOTE')`;
-    if (filter === 'waiting' || filter === 'overdue' || filter === 'grade') qb = qb.where(sql<boolean>`NOT ${decided}`);
-    if (filter === 'grade') qb = qb.where('t.status', '=', 'GRADING');
-    else if (filter === 'decided') qb = qb.where(decided);
-    const oldestFirst = filter === 'waiting' || filter === 'overdue' || filter === 'grade';
-    if (oldestFirst) qb = qb.orderBy('t.submitted_at', 'asc').orderBy('t.id');
-    else qb = qb.orderBy('t.submitted_at', 'desc').orderBy('t.id').limit(MAX_LISTED);
-    const out = (await qb.execute()) as unknown as Row[];
-    // History lists come newest first from the database; `queue` reverses only waiting lists, so flip here.
-    return oldestFirst ? out : out.reverse();
+    ]);
+    if (page) qb = qb.orderBy('t.submitted_at', page.oldestFirst ? 'asc' : 'desc').orderBy('t.id').limit(page.limit).offset(page.offset);
+    return (await qb.execute()) as unknown as Row[];
   }
 
   private async assess(actor: Actor, db: Kysely<Database>, rows: Row[], v: Visibility): Promise<Assessed[]> {

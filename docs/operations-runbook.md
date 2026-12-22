@@ -860,6 +860,9 @@ existing MySQL and Redis.
 | Auditor (`review:read`) | Decided attempts, read only | Nothing |
 
 - Every action needs a note of at least 10 characters.
+- The queue is paged in the database, 25 items a page on the screen (`page`, `pageSize` up to 100 in the API), so
+  "Decided" and "All" list every item, not only the newest 1,000 as before. The menu count is counted in the database
+  too.
 - When L&D changes a pass to fail or void, the certificate is revoked through the normal revoke (reason
   "Review decision changed") and the manager gets an email.
 - When L&D then changes it back to a pass, a **new** certificate is issued (audit `certificate.issue`); the revoked

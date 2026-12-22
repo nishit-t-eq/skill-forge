@@ -1,7 +1,7 @@
 import { REVIEW_ACTION_LABELS, type ReviewFilter, type ReviewQueueItem } from '@skillforge/shared';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { ClipboardCheck, TriangleAlert } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
@@ -9,7 +9,7 @@ import { cx } from '@/components/ui/cx';
 import { Pill } from '@/components/ui/Pill';
 import { StateMessage } from '@/components/ui/StateMessage';
 import { useCan } from '@/lib/permissions';
-import { ATTEMPT_STATUS_LABELS, REVIEW_PAGE_SIZE, reviewApi, reviewKeys, VERDICT_LABELS } from './reviewApi';
+import { ATTEMPT_STATUS_LABELS, reviewApi, reviewKeys, VERDICT_LABELS } from './reviewApi';
 
 const headCell = 'px-3 py-3 text-left text-xs font-semibold uppercase tracking-wide text-fg-secondary';
 const dateTime = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -65,7 +65,12 @@ export function ReviewQueuePage() {
   const summary = useQuery({ queryKey: reviewKeys.summary, queryFn: ({ signal }) => reviewApi.summary(signal), enabled: canDecide });
   const count = (f: ReviewFilter) => (f === 'waiting' ? summary.data?.waiting : f === 'overdue' ? summary.data?.overdue : undefined);
   const data = query.data;
-  const pages = data ? Math.max(1, Math.ceil(data.total / REVIEW_PAGE_SIZE)) : 1;
+  // The server pages the queue (TD-50) and says how many pages there are.
+  const pages = data?.pageCount ?? 1;
+  // Items decided meanwhile can leave this page past the end: go back to the last page.
+  useEffect(() => {
+    if (data && !query.isPlaceholderData && page > data.pageCount) setPage(data.pageCount);
+  }, [data, page, query.isPlaceholderData]);
 
   return (
     <div className="space-y-4">
@@ -92,7 +97,7 @@ export function ReviewQueuePage() {
         })}
       </div>
       {!canDecide && <p className="text-sm text-fg-secondary">You can read decided reviews. Only managers and L&amp;D Admins decide.</p>}
-      <Card className="overflow-x-auto">
+      <Card className="overflow-x-auto" aria-busy={query.isFetching}>
         {query.isPending ? (
           <div role="status" aria-label="Loading the review queue" className="skeleton m-4 h-40" />
         ) : query.isError ? (
@@ -175,13 +180,13 @@ export function ReviewQueuePage() {
           </table>
         )}
       </Card>
-      {data && data.total > REVIEW_PAGE_SIZE && (
+      {data && pages > 1 && (
         <nav aria-label="Pages" className="flex items-center justify-end gap-2 text-sm text-fg-secondary">
           <Button size="sm" disabled={page <= 1} onClick={() => setPage(page - 1)}>
             Previous
           </Button>
-          <span>
-            Page {page} of {pages}
+          <span aria-live="polite">
+            Page {page} of {pages} · {data.total} items
           </span>
           <Button size="sm" disabled={page >= pages} onClick={() => setPage(page + 1)}>
             Next

@@ -8662,7 +8662,7 @@
       "get": {
         "operationId": "Review_queue",
         "summary": "The review queue",
-        "description": "`filter`: `waiting` (default: what the signed-in person should decide), `grade` (written work waiting for a grade), `overdue` (waiting 3+ working days), `decided` or `all`. Auditors see decided items only.\n\n**Access:** permission `review:read` (by default: Super Admin, L&D Admin, Manager, Auditor).",
+        "description": "`filter`: `waiting` (default: what the signed-in person should decide), `grade` (written work waiting for a grade), `overdue` (waiting 3+ working days), `decided` or `all`. Auditors see decided items only. Paged in the database: `page` (from 1) and `pageSize` (1 to 100, default 25); the answer has `total`, `page`, `pageSize` and `pageCount`. A page past the last one is empty.\n\n**Access:** permission `review:read` (by default: Super Admin, L&D Admin, Manager, Auditor).",
         "tags": [
           "Review queue"
         ],

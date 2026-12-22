@@ -173,7 +173,7 @@ describe('grading written work on the review screen', () => {
     const user = userEvent.setup();
     useAuthStore.getState().setSession('t', makeUser('MANAGER'));
     const fetchMock = vi.fn(async (url: string) =>
-      url.includes('/reviews/summary') ? json({ waiting: 1, overdue: 0 }) : json({ filter: 'grade', items: [], total: 0, page: 1, pageSize: 25 }),
+      url.includes('/reviews/summary') ? json({ waiting: 1, overdue: 0 }) : json({ filter: 'grade', items: [], total: 0, page: 1, pageSize: 25, pageCount: 1 }),
     );
     vi.stubGlobal('fetch', fetchMock);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

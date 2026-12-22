@@ -511,7 +511,7 @@ export const ROUTE_DOCS: Record<string, RouteDoc> = {
   'GET /api/v1/reviews': {
     summary: 'The review queue',
     description:
-      '`filter`: `waiting` (default: what the signed-in person should decide), `grade` (written work waiting for a grade), `overdue` (waiting 3+ working days), `decided` or `all`. Auditors see decided items only.',
+      '`filter`: `waiting` (default: what the signed-in person should decide), `grade` (written work waiting for a grade), `overdue` (waiting 3+ working days), `decided` or `all`. Auditors see decided items only. Paged in the database: `page` (from 1) and `pageSize` (1 to 100, default 25); the answer has `total`, `page`, `pageSize` and `pageCount`. A page past the last one is empty.',
   },
   'GET /api/v1/reviews/summary': { summary: 'How many items wait for me (menu badge)' },
   'GET /api/v1/reviews/{attemptId}': {

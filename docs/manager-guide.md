@@ -82,7 +82,8 @@ person is in your team, with an email **Attempt needs your review** (when email 
 
 1. Open **Review** in the menu (the number on it is how many attempts wait for you) or the link in the email.
    **Waiting for me** lists your team's attempts with no decision yet. **Waiting 3+ days** marks the ones that have
-   waited 3 working days: L&D Admins see those too and can decide instead of you.
+   waited 3 working days: L&D Admins see those too and can decide instead of you. A long list comes in pages of 25:
+   **Previous** and **Next** under the table, with the page and the number of items.
 2. Open an attempt. Check:
    - the score against the pass mark, and the attempts used and allowed;
    - the integrity score and the table of what cost points;
