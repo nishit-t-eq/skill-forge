@@ -98,12 +98,17 @@ function TestCard({ e }: { e: LearnerEnrollment }) {
       ),
   });
   const practice = e.course.moduleType === 'PRACTICE_TEST';
+  const homework = !!e.homework;
+  const written = homework || e.course.moduleType === 'DESCRIPTIVE_EXAM';
   const proctored = test.proctored;
+  const noun = homework ? 'homework' : proctored ? 'exam' : 'test';
   return (
     <Card className="space-y-3 p-4">
       <div className="flex items-center gap-2">
         <ClipboardCheck size={18} className="text-brand" aria-hidden="true" />
-        <h2 className="text-lg font-semibold text-fg">{practice ? 'Practice test' : proctored ? 'Proctored exam' : 'Test'}</h2>
+        <h2 className="text-lg font-semibold text-fg">
+          {homework ? 'Homework' : practice ? 'Practice test' : proctored ? 'Proctored exam' : written ? 'Written exam' : 'Test'}
+        </h2>
       </div>
       {proctored && (
         <p className="flex items-start gap-2 text-sm text-fg-secondary">
@@ -111,9 +116,15 @@ function TestCard({ e }: { e: LearnerEnrollment }) {
           Runs in full screen on a desktop or laptop. Some actions are recorded.
         </p>
       )}
+      {homework && <p className="line-clamp-4 whitespace-pre-wrap text-sm text-fg">{e.homework!.instructions}</p>}
+      {written && <p className="text-sm text-fg-secondary">Your answers are graded by a person, so your result appears once they have graded it.</p>}
       <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
-        <dt className="text-fg-secondary">Questions</dt>
-        <dd className="text-fg">{test.questionCount}</dd>
+        {!homework && (
+          <>
+            <dt className="text-fg-secondary">Questions</dt>
+            <dd className="text-fg">{test.questionCount}</dd>
+          </>
+        )}
         <dt className="text-fg-secondary">Pass mark</dt>
         <dd className="text-fg">{test.passingScore}%</dd>
         <dt className="text-fg-secondary">Time limit</dt>
@@ -125,7 +136,7 @@ function TestCard({ e }: { e: LearnerEnrollment }) {
       </dl>
       {test.openAttemptId ? (
         <Button variant="primary" onClick={() => navigate(proctored ? 'check' : `attempts/${test.openAttemptId}`)}>
-          <Play size={14} aria-hidden="true" /> {proctored ? 'Continue the exam' : 'Continue the test'}
+          <Play size={14} aria-hidden="true" /> Continue the {noun}
         </Button>
       ) : test.lockedReason ? (
         <p className="flex items-start gap-2 rounded-md bg-surface-subtle p-3 text-sm text-fg-secondary">
@@ -135,7 +146,7 @@ function TestCard({ e }: { e: LearnerEnrollment }) {
       ) : (
         <Button variant="primary" disabled={start.isPending} onClick={() => (proctored ? navigate('check') : start.mutate())}>
           <Play size={14} aria-hidden="true" />{' '}
-          {test.attemptsUsed > 0 ? 'Try again' : proctored ? 'Start the exam' : 'Start the test'}
+          {test.attemptsUsed > 0 ? 'Try again' : `Start the ${noun}`}
         </Button>
       )}
       {e.attempts.length > 0 && (
@@ -172,13 +183,15 @@ export function AttemptStatus({ a }: { a: LearnerAttemptSummary }) {
       return <Pill tone="brand">In progress</Pill>;
     case 'NEEDS_REVIEW':
       return <Pill tone="floating">Under review</Pill>;
+    case 'GRADING':
+      return <Pill tone="floating">Waiting to be graded</Pill>;
     case 'VOIDED':
       return <Pill tone="review">{a.givenBack ? 'Voided, given back' : 'Voided'}</Pill>;
     default:
       return (
         <>
           {a.score != null && <span className="text-fg">{a.score}%</span>}
-          <Pill tone={a.passed ? 'dedicated' : 'review'}>{a.passed ? 'Passed' : 'Not passed'}</Pill>
+          <Pill tone={a.passed ? 'dedicated' : 'review'}>{a.passed ? 'Passed' : a.resultNote === 'Returned' ? 'Returned for changes' : 'Not passed'}</Pill>
         </>
       );
   }

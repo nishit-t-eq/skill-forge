@@ -115,6 +115,7 @@ export class EmailNotifier {
     if (event.event_type === 'assignment.created') await this.onAssignmentCreated(event.tenant_id, event.aggregate_id);
     else if (event.event_type === 'certificate.issued') await this.onCertificateIssued(event.tenant_id, event.aggregate_id);
     else if (event.event_type === 'attempt.flagged') await this.onAttemptFlagged(event.tenant_id, event.aggregate_id);
+    else if (event.event_type === 'attempt.grading') await this.onAttemptGrading(event.tenant_id, event.aggregate_id);
     else if (event.event_type === 'review.overridden') await this.onReviewOverridden(event.tenant_id, event.payload as { decisionId?: string });
   };
 
@@ -146,6 +147,19 @@ export class EmailNotifier {
       template: 'REVIEW_NEEDED',
       dedupeKey: `review-needed:${attemptId}`,
       data: { managerName: t.manager_name ?? '', learnerName: t.full_name, courseTitle: t.title, attemptNumber: t.attempt_number, status: t.status, attemptId },
+    });
+  }
+
+  /** "Work ready to grade" to the person's manager, once per attempt (ADR-025, Q7.10). No email to L&D. */
+  private async onAttemptGrading(tenantId: string, attemptId: string): Promise<void> {
+    const t = await this.attemptFacts(tenantId, attemptId);
+    if (!t || !t.manager_id || t.status !== 'GRADING') return;
+    await this.queue({
+      tenantId,
+      userId: t.manager_id,
+      template: 'GRADING_NEEDED',
+      dedupeKey: `grading-needed:${attemptId}`,
+      data: { managerName: t.manager_name ?? '', learnerName: t.full_name, courseTitle: t.title, attemptNumber: t.attempt_number, attemptId },
     });
   }
 

@@ -14,6 +14,7 @@ import { AuthGuard, PolicyGuard, RateLimitGuard } from './modules/iam/guards';
 import { IamModule } from './modules/iam/iam.module';
 import { IntegrationsModule } from './modules/integrations/integrations.module';
 import { IntegrityModule } from './modules/integrity/integrity.module';
+import { HomeworkModule } from './modules/homework/homework.module';
 import { ReviewModule } from './modules/review/review.module';
 import { LearningModule } from './modules/learning/learning.module';
 import { MatrixModule } from './modules/matrix/matrix.module';
@@ -31,7 +32,7 @@ export class AppModule {
   static forConfig(config: AppConfig): DynamicModule {
     return {
       module: AppModule,
-      imports: [CoreModule.forConfig(config), IamModule, CalendarModule, MatrixModule, DeliveryModule, ContentModule, LearningModule, CertificatesModule, ReportsModule, NotificationsModule, RetentionModule, IntegrationsModule, IntegrityModule, ReviewModule, DirectoryModule, ScormModule],
+      imports: [CoreModule.forConfig(config), IamModule, CalendarModule, MatrixModule, DeliveryModule, ContentModule, LearningModule, CertificatesModule, ReportsModule, NotificationsModule, RetentionModule, IntegrationsModule, IntegrityModule, ReviewModule, DirectoryModule, HomeworkModule, ScormModule],
       controllers: [HealthController, OrgController, PeopleImportController, AuditController, OpenApiController],
       providers: [
         PeopleImportService,

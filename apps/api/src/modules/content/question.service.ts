@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { QuestionItem, QuestionListQuery, QuestionType, SaveQuestionInput, TestConfig } from '@skillforge/shared';
+import { QUESTION_TYPES, type QuestionItem, type QuestionListQuery, type QuestionType, type SaveQuestionInput, type TestConfig, type WrittenConfig } from '@skillforge/shared';
 import type { Actor, RequestMeta } from '../../common/actor';
 import { AppError } from '../../common/errors';
 import { toUowActor, UnitOfWork } from '../../common/unit-of-work';
@@ -17,6 +17,7 @@ type Row = {
   points: number;
   difficulty: 'EASY' | 'MEDIUM' | 'HARD';
   tags: string[] | null;
+  rubric: unknown;
   created_by: string | null;
   creator_name: string | null;
   created_at: Date;
@@ -51,6 +52,7 @@ export class QuestionService {
         'q.points',
         'q.difficulty',
         'q.tags',
+        'q.rubric',
         'q.created_by',
         'u.full_name as creator_name',
         'q.created_at',
@@ -58,7 +60,7 @@ export class QuestionService {
       ])
       .where('q.tenant_id', '=', tenantId)
       .where('q.deleted_at', 'is', null)
-      .where('q.question_type', 'in', ['MCQ_SINGLE', 'MCQ_MULTI', 'TRUE_FALSE']);
+      .where('q.question_type', 'in', [...QUESTION_TYPES]);
   }
 
   async list(actor: Actor, query: QuestionListQuery): Promise<QuestionItem[]> {
@@ -97,7 +99,7 @@ export class QuestionService {
     await this.uow.run(toUowActor(actor), meta, async (ctx) => {
       const before = await ctx.tx
         .selectFrom('question_bank_items')
-        .select(['question_type', 'prompt', 'options', 'explanation', 'hint', 'points', 'difficulty', 'tags'])
+        .select(['question_type', 'prompt', 'options', 'explanation', 'hint', 'points', 'difficulty', 'tags', 'rubric'])
         .where('id', '=', id)
         .where('tenant_id', '=', actor.tenantId)
         .where('deleted_at', 'is', null)
@@ -152,10 +154,13 @@ export class QuestionService {
       points: input.points,
       difficulty: input.difficulty,
       tags: JSON.stringify(input.tags),
+      // A written answer keeps its model answer, box size, minimum words and rubric here (ADR-025).
+      rubric: input.type === 'WRITTEN' && input.written ? JSON.stringify(input.written) : null,
     };
   }
 
-  private inputOf(r: Pick<Row, 'prompt' | 'options' | 'explanation' | 'hint' | 'points' | 'difficulty' | 'tags'> & { question_type: string }): SaveQuestionInput {
+  private inputOf(r: Pick<Row, 'prompt' | 'options' | 'explanation' | 'hint' | 'points' | 'difficulty' | 'tags' | 'rubric'> & { question_type: string }): SaveQuestionInput {
+    const written = r.question_type === 'WRITTEN' && r.rubric ? (r.rubric as WrittenConfig) : null;
     return {
       type: r.question_type as QuestionType,
       prompt: r.prompt,
@@ -165,6 +170,7 @@ export class QuestionService {
       points: Number(r.points),
       difficulty: r.difficulty,
       tags: r.tags ?? [],
+      ...(written ? { written } : {}),
     };
   }
 

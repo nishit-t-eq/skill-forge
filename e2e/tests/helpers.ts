@@ -66,7 +66,9 @@ export async function expectAccessibleInBothThemes(page: Page): Promise<void> {
   await expectNoSeriousA11yViolations(page);
 
   const toggle = page.getByRole('switch', { name: 'Dark theme' });
-  const hasToggle = (await toggle.count()) > 0;
+  // With a dialog open the switch is covered; set the theme directly, as the switch does.
+  const dialogOpen = (await page.getByRole('dialog').count()) > 0;
+  const hasToggle = !dialogOpen && (await toggle.count()) > 0;
   if (hasToggle) {
     await toggle.click();
   } else {

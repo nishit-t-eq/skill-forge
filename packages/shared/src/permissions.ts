@@ -66,7 +66,7 @@ export const PERMISSION_DESCRIPTIONS: Record<Permission, string> = {
   'assignment:read': 'See a person’s attempts and learning record on a course',
   'learning:self': 'Take one’s own assigned courses in My Learning',
   'attempt:review': 'Reserved (the review queue uses review:decide)',
-  'attempt:grade': 'Reserved (grading written answers comes with Part 4b)',
+  'attempt:grade': 'Reserved (grading written work uses review:decide)',
   'report:read': 'Open the Reports page and preview reports',
   'report:export': 'Download reports and the Weekly Matrix as CSV or Excel',
   'certificate:read': 'See and download one’s own certificates',

@@ -15,8 +15,9 @@ import type {
   ScormCommitResult,
   ScormLaunch,
   StepResult,
+  SubmissionFileView,
 } from '@skillforge/shared';
-import { api, apiRequest } from '@/lib/apiClient';
+import { api, apiRequest, downloadFile } from '@/lib/apiClient';
 
 /** Header that carries a proctored exam tab's session id on answer saves and submit (ADR-024). */
 export const EXAM_SESSION_HEADER = 'X-Exam-Session';
@@ -37,6 +38,19 @@ export const learningApi = {
   attempt: (id: string, signal?: AbortSignal) => api.get<LearnerAttempt>(`/my/attempts/${id}`, undefined, signal),
   saveAnswer: (attemptId: string, questionKey: string, optionIds: string[], sessionId?: string) =>
     apiRequest<{ savedAt: string }>(`/my/attempts/${attemptId}/answers/${questionKey}`, { method: 'PUT', body: { optionIds }, headers: sessionHeaders(sessionId) }),
+  /** A written answer (Descriptive Exam, Homework): the whole text, saved as the person types. */
+  saveText: (attemptId: string, questionKey: string, text: string, sessionId?: string) =>
+    apiRequest<{ savedAt: string }>(`/my/attempts/${attemptId}/answers/${questionKey}`, { method: 'PUT', body: { text }, headers: sessionHeaders(sessionId) }),
+  /** Homework hand-in files (ADR-025). */
+  addFile: (attemptId: string, file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return api.post<SubmissionFileView>(`/my/attempts/${attemptId}/files`, form);
+  },
+  removeFile: (attemptId: string, fileId: string) => api.delete(`/my/attempts/${attemptId}/files/${fileId}`),
+  downloadFile: (attemptId: string, file: SubmissionFileView) => downloadFile(`/my/attempts/${attemptId}/files/${file.id}`, file.name),
+  /** A Homework starter file: a course file, downloaded with the session. */
+  downloadStarter: (assetId: string, name: string) => downloadFile(`/assets/${assetId}/file`, name),
   submit: (attemptId: string, sessionId?: string) => api.post<LearnerAttempt>(`/my/attempts/${attemptId}/submit`, undefined, { headers: sessionHeaders(sessionId) }),
   heartbeat: (attemptId: string, sessionId: string, visible: boolean) =>
     api.post<ExamHeartbeatResult>(`/my/attempts/${attemptId}/heartbeat`, { sessionId, visible }),

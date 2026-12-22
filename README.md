@@ -91,6 +91,8 @@ managers assign on the Weekly Matrix. Each course has one module type:
 | Flashcards | Views any main files, then runs flashcard sessions | The mastery share of cards is learned |
 | Guided Learning | Works through the steps in order | Every step is done |
 | SCORM package | Works through a package made in an authoring tool, in a protected frame | The package reports it is completed and passed (or completed with a score at the pass mark) |
+| Descriptive Exam | Writes answers to written questions, in a timed exam that is proctored by default | A person grades it with the rubric and the points reach the pass mark (70% by default) |
+| Homework | Writes an answer and can add up to 5 files, saved as a draft until handed in | A person grades it with the rubric and the points reach the pass mark; it can be returned for changes |
 
 **Flashcards** (ADR-017). On the **Cards** tab, add cards one by one (front, back, an optional hint and an
 optional picture) or choose **Paste many** and paste one card per line: front, a tab, back, and optionally a
@@ -128,6 +130,43 @@ default 2048). The library sends three files at a time and queues the rest; the 
 `UPLOAD_MAX_CONCURRENT_PER_USER` (default 3) per person. Deleted files still count toward the quota until the
 worker removes them from disk, `STORAGE_PURGE_AFTER_DAYS` (default 30) after deletion. Files that a published
 course version uses are never removed. Details: [runbook section 13](docs/operations-runbook.md#13-file-storage-limits-and-purge).
+
+## Features: Written answers, Descriptive Exam and Homework
+Written work is graded by a person with a rubric (ADR-025). Nothing is graded by a machine: the server only
+suggests draft points.
+
+- **Written answer questions.** In the question bank choose the type **Written answer**: the question, an optional
+  **model answer** (graders only), a **short or long** answer box, the **minimum words**, and a **rubric** of up to
+  10 items, each with a name, its points and optional **keywords**. The question is worth the rubric total.
+- **Descriptive Exam.** A timed exam of written answer questions only (30 minutes by default). **Proctored** is
+  ticked for a new one, as for a proctored Quiz; the author can untick it. The pass mark is a share of the rubric
+  points, 70% by default. Answers are never revealed to the learner.
+- **Homework.** On the **Homework** tab: the instructions, optional **starter files** from the library that the
+  learner downloads, and the rubric. Pass mark and attempts are on the Settings tab; Homework has no time limit
+  and is never proctored. The learner writes an answer (saved as a draft while they type) and can add up to **5
+  files of up to 25 MB**: PDF, Word, Excel, PowerPoint, PNG or JPEG image, text, CSV or ZIP. The server checks each
+  file by its content, counts it toward the company's storage, and serves it as a download only, to the person,
+  their graders, L&D and Auditors. Hand-in files never appear in the asset library.
+- **Draft points.** On hand-in each rubric item gets draft points: every keyword found and the minimum length count
+  as one check each, and the item gets its share of the checks passed, rounded down to half points. An empty
+  answer gets 0. The grader sees the drafts and always sets the final points.
+- **Grading** happens on the review screen (`/reviews`, filter **To grade**). The manager gets an email "Work ready
+  to grade". The screen shows each answer with its word count, the model answer, the keywords, the draft and the
+  final points per rubric item, the hand-in files, and a feedback box (required, at least 10 characters). If a
+  proctored exam was also flagged for integrity, the grader settles that in the same decision: **Accept** (the
+  points decide), **Fail for integrity**, or **Void** (with the option to give the attempt back). Homework can
+  instead be **Returned for changes**: the attempt counts as used, the learner sees "Returned for changes" with the
+  feedback, and the next attempt starts from the returned text and files. Managers grade first; L&D Admins step in
+  after 3 working days, grade at once for people without a manager, and can change a grade (a changed pass revokes
+  the certificate). While work waits to be graded the learner cannot start another attempt.
+- **What the learner sees** after grading: the result, the points per rubric item (the item names and points only,
+  never the keywords, model answer or drafts) and the feedback.
+
+Demo data: Sofia Rossi's "Consultative Selling Exam" waits for Daniela Cruz to grade, and Nina Petrova's "Data
+Handling Reflection" homework was returned for changes. Authoring steps: [content authoring guide, section
+11](docs/content-authoring-guide.md#11-written-answers-descriptive-exam-and-homework); grading: [manager
+guide](docs/manager-guide.md); limits and failure modes: [runbook section
+25](docs/operations-runbook.md#25-written-answers-and-homework).
 
 ## Features: Certificates
 Passing a course can give the employee a certificate (ADR-018).

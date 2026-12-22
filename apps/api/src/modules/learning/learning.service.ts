@@ -20,6 +20,8 @@ import {
   type ProgressReport,
   type ProgressResult,
   type CertificateConfig,
+  type HomeworkConfig,
+  type LearnerHomeworkInfo,
   type ScormPackageRef,
 } from '@skillforge/shared';
 import type { Kysely } from 'kysely';
@@ -62,6 +64,8 @@ export interface EnrollmentRow {
     steps: FrozenGuidedStep[] | null;
     /** Whether passing issues a certificate, as frozen at publish (ADR-018). */
     certificate: CertificateConfig | null;
+    /** Homework courses only (ADR-025); its test is the single written question built from it. */
+    homework: HomeworkConfig | null;
     /** SCORM courses only: the package frozen at publish (ADR-026). */
     scorm: ScormPackageRef | null;
   };
@@ -157,6 +161,7 @@ export class LearningService {
       flashcards?: FlashcardDeck | null;
       guided?: { steps?: FrozenGuidedStep[] } | null;
       certificate?: CertificateConfig | null;
+      homework?: HomeworkConfig | null;
       scorm?: ScormPackageRef | null;
     };
     return {
@@ -182,6 +187,7 @@ export class LearningService {
         flashcards: config.flashcards && Array.isArray(config.flashcards.cards) ? config.flashcards : null,
         steps: config.guided && Array.isArray(config.guided.steps) ? config.guided.steps : null,
         certificate: config.certificate?.enabled ? config.certificate : null,
+        homework: config.homework ?? null,
         scorm: config.scorm && typeof config.scorm.packageId === 'string' ? config.scorm : null,
       },
     };
@@ -202,7 +208,22 @@ export class LearningService {
       attempts,
       flashcards: e.version.flashcards ? this.flashcardSummary(e, items, await this.cardStates(e.id, this.db)) : null,
       steps: e.version.steps ? this.stepList(e, await this.stepRows(e.id, this.db)) : null,
+      homework: e.version.homework ? await this.homeworkInfo(e.version.homework) : null,
       scorm: await scormInfo(this.db, e, attempts),
+    };
+  }
+
+  /** The homework as the learner sees it: no model answer, no keywords (ADR-025). */
+  private async homeworkInfo(hw: HomeworkConfig): Promise<LearnerHomeworkInfo> {
+    const files = await this.files(hw.starterAssetIds, this.db);
+    return {
+      instructions: hw.instructions,
+      starterFiles: hw.starterAssetIds.flatMap((id) => {
+        const f = files.find((x) => x.id === id);
+        return f ? [{ assetId: f.id, name: f.name, kind: f.kind }] : [];
+      }),
+      rubric: hw.written.items.map((i) => ({ label: i.label, maxPoints: i.maxPoints })),
+      minWords: hw.written.minWords,
     };
   }
 
@@ -529,7 +550,7 @@ export class LearningService {
   async attemptSummaries(enrollmentId: string, db: Kysely<Database>): Promise<LearnerAttemptSummary[]> {
     const rows = await db
       .selectFrom('attempts')
-      .select(['id', 'attempt_number', 'status', 'started_at', 'submitted_at', 'score', 'passed', 'attempt_given_back'])
+      .select(['id', 'attempt_number', 'status', 'started_at', 'submitted_at', 'score', 'passed', 'attempt_given_back', 'result_note'])
       .where('enrollment_id', '=', enrollmentId)
       .where('status', 'in', [...LEARNER_ATTEMPT_STATUSES])
       .orderBy('attempt_number')
@@ -547,8 +568,8 @@ export class LearningService {
           .execute()
       : [];
     return rows.map((r) => {
-      // Status only while under review or voided (Q7.5): no score until a reviewer decides.
-      const held = r.status === 'NEEDS_REVIEW' || r.status === 'VOIDED';
+      // Status only while under review, voided or waiting to be graded (Q7.5): no score until a person decides.
+      const held = r.status === 'NEEDS_REVIEW' || r.status === 'VOIDED' || r.status === 'GRADING';
       return {
         id: r.id,
         attemptNumber: r.attempt_number,
@@ -559,6 +580,7 @@ export class LearningService {
         score: held || r.score == null ? null : Number(r.score),
         passed: held || r.passed == null ? null : !!r.passed,
         givenBack: !!r.attempt_given_back,
+        resultNote: r.result_note,
       };
     });
   }
@@ -576,18 +598,21 @@ export class LearningService {
       proctored: e.version.isProctored,
       attemptsUsed: used,
       allowedAttempts: e.allowedAttempts,
-      lockedReason: open ? null : this.lockedReason(e, items, used, attempts.some((a) => a.status === 'NEEDS_REVIEW')),
+      lockedReason: open
+        ? null
+        : this.lockedReason(e, items, used, attempts.some((a) => a.status === 'GRADING') ? 'GRADING' : attempts.some((a) => a.status === 'NEEDS_REVIEW')),
       openAttemptId: open?.id ?? null,
     };
   }
 
   /** Why a new attempt cannot start, in plain words; null when it can. */
-  lockedReason(e: EnrollmentRow, items: LearnerContentItem[], attemptsUsed: number, underReview = false): string | null {
+  lockedReason(e: EnrollmentRow, items: LearnerContentItem[], attemptsUsed: number, underReview: boolean | 'GRADING' = false): string | null {
     const left = items.filter((i) => i.role === 'PRIMARY' && i.percent < i.requiredPct);
     if (left.length > 0) {
       return `Finish the main content first: ${left.map((i) => `${i.name} (${i.percent}% of ${i.requiredPct}%)`).join(', ')}.`;
     }
     if (e.status === 'PASSED' && e.version.moduleType !== 'PRACTICE_TEST') return 'You have passed this course.';
+    if (underReview === 'GRADING') return 'Your last attempt is waiting to be graded. You can try again once it has been graded.';
     if (underReview) return 'Your last attempt is under review. You can try again once your manager has decided.';
     if (e.allowedAttempts != null && attemptsUsed >= e.allowedAttempts) {
       return 'No attempts left. Your manager or an admin can allow more attempts.';

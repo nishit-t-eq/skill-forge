@@ -1050,3 +1050,89 @@ Everything one run did:
 
 **Turn it off**: set `GOOGLE_DIRECTORY_SYNC=false` (or remove it) and restart the API and worker. People added or
 changed stay as they are; nothing is undone. Delete the key in Google Cloud and remove the delegation if it is off for good.
+
+## 25. Written answers and homework
+Descriptive Exams and Homework are graded by a person with a rubric (ADR-025, migration 0019). Nothing is graded
+by a machine; the server only suggests draft points. There are no new settings: hand-in files use the existing file
+storage (section 13) and quota, emails use section 17, and grading uses the review queue (section 22).
+
+**What is stored**
+| Where | What |
+|---|---|
+| `questions.rubric` | The written part of a bank question (type `WRITTEN`): model answer, answer box, minimum words, rubric items with points and keywords. Frozen into the version at publish. |
+| `course_versions.config` | `homework` (instructions, starter file IDs, rubric) and the frozen test. A Homework is frozen as one written question with the key `homework`. |
+| `attempts.answers_json` | A written answer is the text itself (at most 20,000 characters). Answer-saved events store only the length. |
+| `attempt_rubric_scores` | Per attempt, question and rubric item: the draft points written at hand-in and the final points written by the grader. |
+| `attempt_files` | Hand-in files linked to an attempt (at most 5). A returned homework's files are linked again to the next attempt, not copied. |
+| `content_assets` with `asset_role = 'SUBMISSION'` | The hand-in files. Never listed in the asset library and never served by `/assets/{id}/file`. |
+| `attempts.grader_notes`, `attempts.result_note` | The grader's feedback, and `Returned` for homework returned for changes. |
+| `review_decisions` with action `GRADE` or `RETURN` | One decision row covers the grade and, for a flagged proctored exam, the integrity outcome. |
+
+**Statuses**: hand-in sets the attempt to `GRADING` (or `VOIDED` when a proctored exam's integrity verdict is
+invalid; that goes through the normal review decision). Grading sets `PASSED` or `FAILED` from the final points
+against the pass mark (percent of the rubric points), or `FAILED`/`VOIDED` when the grader fails or voids it for
+integrity. While an attempt is `GRADING` the person cannot start another one (409 `WAITING_FOR_GRADE`).
+
+**Limits**
+| Limit | Value |
+|---|---|
+| Written answer | 20,000 characters |
+| Rubric | 1 to 10 items (Homework drafts may have none), 0.5 to 100 points each, at most 100 points in total, up to 20 keywords per item |
+| Minimum words | 0 to 3,000 |
+| Hand-in files | 5 per attempt, 25 MB each, counted toward `STORAGE_QUOTA_GB`; uploads share `UPLOAD_MAX_CONCURRENT_PER_USER` and the upload rate limit |
+| File types | PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), PNG, JPEG, text, CSV, ZIP. Checked by content: Office files must be real OOXML packages; text and CSV must be UTF-8 text with the right extension. Old .doc/.xls/.ppt files are refused |
+| Starter files | Up to 10 library files per Homework |
+| Feedback | 10 to 5,000 characters |
+
+Hand-in files are sent as downloads only (`Content-Disposition: attachment`, `application/octet-stream`,
+`X-Content-Type-Options: nosniff`, a sandbox CSP, `Cache-Control: no-store`) to the person, the graders who may
+see the attempt, L&D and Auditors. A file removed before hand-in is marked deleted and purged from disk with the
+other deleted files (section 13).
+
+**Draft points**: for each rubric item every keyword found (ignoring capital letters and extra spaces) and reaching
+the minimum words count as one check each; the item gets its share of the checks passed, rounded down to 0.5. An
+empty answer gets 0. Written answers are not part of the fast-answer integrity check.
+
+**Who grades**: the person's manager first; L&D after 3 working days, or at once for people without a manager; L&D
+can change a grade (changing a pass revokes the certificate, as in section 22). Homework can be returned for changes
+instead of graded; a return cannot be changed afterwards (the person simply hands in again).
+
+**Emails** (template `GRADING_NEEDED`): "Work ready to grade" goes to the manager when an attempt is handed in, once
+per attempt (dedupe key `grading-needed:<attempt>`). No manager: no email; the work is on the L&D queue. "A review
+decision was changed" goes to the manager when L&D changes a grade.
+
+**Routes**
+- Learner: `PUT /api/v1/my/attempts/{id}/answers/{questionKey}` with `{ "text": "..." }` (the key is `homework` for
+  Homework); `GET|POST /api/v1/my/attempts/{id}/files` (multipart field `file`), `DELETE|GET
+  /api/v1/my/attempts/{id}/files/{fileId}`; `POST /api/v1/my/attempts/{id}/submit` (Homework needs text or a file:
+  422 `EMPTY_HAND_IN`).
+- Graders: `GET /api/v1/reviews?filter=grade`, `GET /api/v1/reviews/{attemptId}` (with `grading`),
+  `POST /api/v1/reviews/{attemptId}/grade` `{ items: [{ questionKey, itemKey, points }], feedback, integrity?, giveBack? }`,
+  `POST /api/v1/reviews/{attemptId}/return` `{ feedback }`, `GET /api/v1/reviews/{attemptId}/files/{fileId}`.
+  `POST /reviews/{attemptId}/decision` accepts only a note for written work (409 `USE_GRADING`).
+
+**Audit**
+| What | Audit action | Details |
+|---|---|---|
+| Hand-in | `attempt.submit` / `attempt.auto_submitted` | attempt status, draft points, file IDs, attempts used and allowed, integrity facts when proctored |
+| File added or removed | `homework.file_add` / `homework.file_remove` | file ID, name, type, size, course, attempt number |
+| File refused | `asset.upload_rejected` | file name and reason (`too_large`, `unsupported_type`, `quota_exceeded`, `interrupted`, `error`) |
+| Graded | `review.grade` | decided as, feedback, points per item, total, score, pass mark, statuses, integrity decision, give back, attempts used and allowed |
+| L&D changed a grade | `review.grade_override` | as above, plus the previous decision and any certificate revoked |
+| Returned for changes | `review.return` | feedback, attempts used before and after, allowed, attempts left |
+
+**Common problems**
+| Symptom | Cause | Fix |
+|---|---|---|
+| "… is not a file you can hand in" (422 `UNSUPPORTED_FILE`) | The file's content is not one of the listed types, e.g. an old `.doc`, a renamed file, or a text file that is not UTF-8 | Save it as PDF or a current Office format and add it again |
+| "Files can be up to 25 MB" (413) | The file is too large | Compress it or split it into a ZIP of up to 25 MB |
+| 409 `TOO_MANY_FILES` | 5 files already linked | Remove one first |
+| Upload refused for storage | Company quota or low disk (section 13) | As section 13 |
+| A learner cannot start again: "Your last attempt is waiting to be graded" | Status `GRADING` | The manager or L&D grades it (`/reviews?filter=grade`) |
+| A grader gets 409 `WAITING_FOR_MANAGER` | L&D tried before 3 working days on someone who has a manager | Wait, or ask the manager |
+| 422 `INTEGRITY_DECISION_REQUIRED` | The exam was also flagged for integrity | Choose Accept, Fail for integrity or Void with the grade |
+| Publishing a Descriptive Exam lists "uses written answer questions only" | A choice question is in its test | Remove it; use written answer questions |
+
+**Useful queries**
+`SELECT t.id, t.submitted_at, c.title FROM attempts t JOIN course_versions v ON v.id = t.course_version_id JOIN courses c ON c.id = v.course_id WHERE t.status = 'GRADING' ORDER BY t.submitted_at;`
+`SELECT question_key, item_key, draft_points, final_points FROM attempt_rubric_scores WHERE attempt_id = '<attempt>';`

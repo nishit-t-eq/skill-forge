@@ -2,8 +2,13 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   DEADLINE_GRACE_SECONDS,
   DESKTOP_ONLY_MESSAGE,
+  draftRubricScore,
   drawAttempt,
+  HOMEWORK_QUESTION_KEY,
   isMobileUserAgent,
+  isWrittenModule,
+  RETURNED_NOTE,
+  SUBMISSION_MAX_FILES,
   gradeAttempt,
   isPassingScore,
   mayReveal,
@@ -29,6 +34,7 @@ import type { CertificateIssuer } from '../certificates/certificate-issuer';
 import { currentPolicy } from '../integrity/integrity-policy';
 import { scoreAtSubmit } from '../integrity/integrity-scoring';
 import { appendEvent } from './attempt-events';
+import { attemptFiles, learnerGrading, rubricScores } from './attempt-files';
 import { attemptsUsed, LEARNER_ATTEMPT_STATUSES } from './attempt-count';
 import { ProctoringService } from './proctoring.service';
 import { LearningService, type EnrollmentRow } from './learning.service';
@@ -53,6 +59,8 @@ interface AttemptRow {
   answers_json: AttemptAnswers | null;
   integrity_policy_id: string | null;
   attempt_given_back: number;
+  result_note: string | null;
+  grader_notes: string | null;
 }
 
 const ATTEMPT_COLUMNS = [
@@ -70,10 +78,14 @@ const ATTEMPT_COLUMNS = [
   'answers_json',
   'integrity_policy_id',
   'attempt_given_back',
+  'result_note',
+  'grader_notes',
 ] as const;
 
-/** Under review or voided: the learner sees the status only (Q7.5). */
-const HELD: readonly string[] = ['NEEDS_REVIEW', 'VOIDED'];
+/** Under review, voided or waiting to be graded: the learner sees the status only (Q7.5, ADR-025). */
+const HELD: readonly string[] = ['NEEDS_REVIEW', 'VOIDED', 'GRADING'];
+/** An earlier attempt waiting for a person blocks a new start. */
+const PENDING: readonly ('NEEDS_REVIEW' | 'GRADING')[] = ['NEEDS_REVIEW', 'GRADING'];
 
 /** What the start route knows about the device, besides the user agent in the request meta. */
 export interface DeviceHints {
@@ -136,16 +148,19 @@ export class AttemptService {
       const fresh = await this.learning.enrollment(actor, enrollmentId, ctx.tx);
       const items = await this.learning.items(fresh, ctx.tx);
       const used = await attemptsUsed(ctx.tx, e.id);
-      const underReview = !!(await ctx.tx.selectFrom('attempts').select('id').where('enrollment_id', '=', e.id).where('status', '=', 'NEEDS_REVIEW').executeTakeFirst());
+      const pendingRow = await ctx.tx.selectFrom('attempts').select('status').where('enrollment_id', '=', e.id).where('status', 'in', [...PENDING]).executeTakeFirst();
+      const underReview = pendingRow ? (pendingRow.status === 'GRADING' ? 'GRADING' : true) : false;
       const locked = this.learning.lockedReason(fresh, items, used, underReview);
       if (locked) {
         const code = !contentDone(items)
           ? 'CONTENT_NOT_DONE'
           : fresh.status === 'PASSED' && fresh.version.moduleType !== 'PRACTICE_TEST'
             ? 'ALREADY_PASSED'
-            : underReview
-              ? 'UNDER_REVIEW'
-              : 'NO_ATTEMPTS_LEFT';
+            : underReview === 'GRADING'
+              ? 'WAITING_FOR_GRADE'
+              : underReview
+                ? 'UNDER_REVIEW'
+                : 'NO_ATTEMPTS_LEFT';
         throw AppError.unprocessable(code, locked);
       }
       const policy = proctored ? await currentPolicy(ctx.tx, e.tenantId) : null;
@@ -155,6 +170,8 @@ export class AttemptService {
       const id = newId();
       const deadline = e.version.timeLimitMinutes ? new Date(now.getTime() + e.version.timeLimitMinutes * 60_000) : null;
       const attemptNumber = (await this.maxAttemptNumber(ctx.tx, e.id)) + 1;
+      // Homework returned for changes: the next attempt starts with the previous answer and files (Q7.13).
+      const prefill = e.version.moduleType === 'HOMEWORK_HELPER' ? await this.returnedAttempt(ctx.tx, e.id) : null;
       await ctx.tx
         .insertInto('attempts')
         .values({
@@ -168,12 +185,19 @@ export class AttemptService {
           randomization_seed: seed,
           question_order: JSON.stringify(draw.questionKeys),
           draw: JSON.stringify(draw),
-          answers_json: JSON.stringify({}),
+          answers_json: JSON.stringify(prefill?.answers ?? {}),
           ...(policy
             ? { integrity_policy_id: policy.id, client_device: 'DESKTOP', client_ip: meta.ip ?? null, client_user_agent: meta.userAgent ?? null }
             : {}),
         })
         .execute();
+      if (prefill && prefill.assetIds.length > 0) {
+        // Linked, not copied on disk (ADR-025): files are never changed once handed in.
+        await ctx.tx
+          .insertInto('attempt_files')
+          .values(prefill.assetIds.map((assetId, i) => ({ id: newId(), tenant_id: e.tenantId, attempt_id: id, asset_id: assetId, sort_order: i, created_at: now })))
+          .execute();
+      }
       // The new tab takes the lock before the attempt exists for anyone; no Redis rolls the start back (503).
       if (policy) await this.proctoring!.claim(id, input.sessionId!, meta);
       if (fresh.status === 'NOT_STARTED') {
@@ -204,6 +228,7 @@ export class AttemptService {
           allowedAttempts: e.allowedAttempts,
           deadlineAt: deadline?.toISOString() ?? null,
           proctored: !!policy,
+          ...(prefill ? { prefilledFromAttemptId: prefill.attemptId, filesLinked: prefill.assetIds.length } : {}),
           ...(policy ? { integrityPolicyVersion: policy.version, clientDevice: 'DESKTOP' } : {}),
         },
       });
@@ -225,13 +250,24 @@ export class AttemptService {
       const draw = attempt.draw!;
       const q = draw.questionKeys.includes(questionKey) ? e.version.test!.questions.find((x) => x.key === questionKey) : undefined;
       if (!q) throw AppError.notFound('Question');
+      const answers: AttemptAnswers = { ...(attempt.answers_json ?? {}) };
+      if (q.type === 'WRITTEN') {
+        // A written answer is saved as you type (ADR-025). The event records its length, not the text.
+        if (!('text' in input)) throw AppError.unprocessable('TEXT_REQUIRED', 'Send the answer as text.');
+        if (input.text.trim()) answers[questionKey] = input.text;
+        else delete answers[questionKey];
+        await ctx.tx.updateTable('attempts').set({ answers_json: JSON.stringify(answers) }).where('id', '=', attempt.id).execute();
+        await appendEvent(ctx.tx, attempt.id, 'answer.saved', { questionKey, chars: input.text.length }, now);
+        return { savedAt: now.toISOString() };
+      }
+      if (!('optionIds' in input)) throw AppError.unprocessable('INVALID_OPTION', 'Choose options from this question only.');
       const ids = input.optionIds;
       const known = new Set(q.options.map((o) => o.id));
       if (new Set(ids).size !== ids.length || ids.some((id) => !known.has(id))) {
         throw AppError.unprocessable('INVALID_OPTION', 'Choose options from this question only.');
       }
       if (q.type !== 'MCQ_MULTI' && ids.length > 1) throw AppError.unprocessable('INVALID_OPTION', 'Choose one option.');
-      const answers: AttemptAnswers = { ...(attempt.answers_json ?? {}), [questionKey]: ids };
+      answers[questionKey] = ids;
       if (ids.length === 0) delete answers[questionKey];
       await ctx.tx.updateTable('attempts').set({ answers_json: JSON.stringify(answers) }).where('id', '=', attempt.id).execute();
       await appendEvent(ctx.tx, attempt.id, 'answer.saved', { questionKey, optionIds: ids }, now);
@@ -247,6 +283,13 @@ export class AttemptService {
       const e = await this.learning.enrollment(actor, owned.enrollmentId, ctx.tx, true);
       const { attempt } = await this.attemptFor(actor, attemptId, ctx.tx, true);
       if (attempt.status !== 'IN_PROGRESS') throw AppError.conflict('ATTEMPT_CLOSED', 'This attempt has been submitted.');
+      if (e.version.moduleType === 'HOMEWORK_HELPER') {
+        const text = attempt.answers_json?.[HOMEWORK_QUESTION_KEY];
+        const files = (await attemptFiles(ctx.tx, [attempt.id])).get(attempt.id) ?? [];
+        if ((typeof text !== 'string' || !text.trim()) && files.length === 0) {
+          throw AppError.unprocessable('EMPTY_HAND_IN', 'Write your answer or add a file before handing in.');
+        }
+      }
       const now = clock.now();
       await this.finish(ctx, e, attempt, expired(attempt, now), now);
     });
@@ -266,7 +309,13 @@ export class AttemptService {
     const e = await this.learning.enrollment(actor, enrollmentId, this.db);
     const used = await attemptsUsed(this.db, e.id);
     const summary = (await this.learning.attemptSummaries(e.id, this.db)).find((s) => s.id === attempt.id);
-    return this.toLearner(e, attempt, used, summary?.autoSubmitted ?? false);
+    const written = isWrittenModule(e.version.moduleType);
+    const files = written ? ((await attemptFiles(this.db, [attempt.id])).get(attempt.id) ?? []) : [];
+    const finalized = written && (attempt.status === 'PASSED' || attempt.status === 'FAILED');
+    const grading = finalized
+      ? learnerGrading(e.version.test!, attempt.draw!.questionKeys, await rubricScores(this.db, attempt.id), attempt.grader_notes, attempt.result_note)
+      : null;
+    return this.toLearner(e, attempt, used, summary?.autoSubmitted ?? false, files, grading);
   }
 
   /** Submits every open attempt whose deadline and grace have passed (worker, every minute). */
@@ -306,6 +355,7 @@ export class AttemptService {
    * NEEDS_REVIEW, invalid makes it VOIDED. Only PASSED completes the course and issues a certificate.
    */
   private async finish(ctx: UowContext, e: EnrollmentRow, attempt: AttemptRow, auto: boolean, now: Date): Promise<void> {
+    if (isWrittenModule(e.version.moduleType)) return this.finishWritten(ctx, e, attempt, auto, now);
     const test = e.version.test!;
     const grade = gradeAttempt(test, attempt.draw!, attempt.answers_json ?? {});
     const graded = isPassingScore(grade.score, e.version.passingScore);
@@ -377,7 +427,115 @@ export class AttemptService {
     if (next === 'PASSED' && status0 !== 'PASSED') await this.learning.completed(ctx, e, attempt.id);
   }
 
-  private toLearner(e: EnrollmentRow, a: AttemptRow, attemptsUsed: number, autoSubmitted: boolean): LearnerAttempt {
+  /**
+   * Hands in written work (ADR-025): the server suggests draft points per rubric item, then the attempt
+   * waits for a person as GRADING. A proctored Descriptive Exam is also scored for integrity; invalid
+   * makes it VOIDED (decided like any voided attempt); a review flag is settled with the grade.
+   */
+  private async finishWritten(ctx: UowContext, e: EnrollmentRow, attempt: AttemptRow, auto: boolean, now: Date): Promise<void> {
+    const test = e.version.test!;
+    const keys = attempt.draw!.questionKeys;
+    const answers = attempt.answers_json ?? {};
+    const integrity = attempt.integrity_policy_id
+      ? await scoreAtSubmit(
+          ctx.tx,
+          {
+            attemptId: attempt.id,
+            tenantId: e.tenantId,
+            courseVersionId: attempt.course_version_id,
+            policyId: attempt.integrity_policy_id,
+            startedAt: new Date(attempt.started_at),
+            // Written answers are saved as you type, so answer timing says nothing: no fast-answer check.
+            questionKeys: [],
+          },
+          now,
+        )
+      : null;
+    const status: AttemptStatus = integrity?.verdict === 'INVALID' ? 'VOIDED' : 'GRADING';
+    const rows = keys.flatMap((key) => {
+      const q = test.questions.find((x) => x.key === key);
+      if (!q?.written) return [];
+      const text = answers[key];
+      return draftRubricScore(typeof text === 'string' ? text : '', q.written).map((d) => ({
+        attempt_id: attempt.id,
+        question_key: key,
+        item_key: d.itemKey,
+        draft_points: d.draftPoints,
+      }));
+    });
+    if (rows.length > 0) await ctx.tx.insertInto('attempt_rubric_scores').values(rows).execute();
+    const draftTotal = Math.round(rows.reduce((s, r) => s + r.draft_points, 0) * 100) / 100;
+    await ctx.tx
+      .updateTable('attempts')
+      .set({
+        status,
+        submitted_at: now,
+        score: null,
+        passed: status === 'VOIDED' ? false : null,
+        ...(integrity ? { integrity_score: integrity.score, integrity_verdict: integrity.verdict } : {}),
+      })
+      .where('id', '=', attempt.id)
+      .execute();
+    const used = await attemptsUsed(ctx.tx, e.id);
+    const files = (await attemptFiles(ctx.tx, [attempt.id])).get(attempt.id) ?? [];
+    const integrityFacts = integrity
+      ? { integrityScore: integrity.score, integrityVerdict: integrity.verdict, integrityPolicyVersion: integrity.policyVersion }
+      : {};
+    const facts = { attemptStatus: status, draftPoints: draftTotal, files: files.length, ...integrityFacts };
+    await appendEvent(ctx.tx, attempt.id, auto ? 'attempt.auto_submitted' : 'attempt.submitted', facts, now);
+    const next = nextEnrollmentStatus(e, status, used);
+    if (next !== e.status) await ctx.tx.updateTable('enrollments').set({ status: next }).where('id', '=', e.id).execute();
+    await ctx.audit({
+      action: auto ? 'attempt.auto_submitted' : 'attempt.submit',
+      resourceType: 'attempt',
+      resourceId: attempt.id,
+      details: {
+        enrollmentId: e.id,
+        courseId: e.course.id,
+        attemptNumber: attempt.attempt_number,
+        attemptsUsed: used,
+        allowedAttempts: e.allowedAttempts,
+        ...facts,
+        fileIds: files.map((f) => f.id),
+        enrollmentStatus: next,
+      },
+    });
+    // The queue item; the email worker tells the person's manager (ADR-024 for voided, ADR-025 for grading).
+    await ctx.emit({
+      aggregateType: 'attempt',
+      aggregateId: attempt.id,
+      eventType: status === 'GRADING' ? 'attempt.grading' : 'attempt.flagged',
+      payload: { attemptId: attempt.id, enrollmentId: e.id, status },
+    });
+  }
+
+  /** The latest attempt, when it was Homework returned for changes: its answer and files start the next one. */
+  private async returnedAttempt(db: Kysely<Database>, enrollmentId: string): Promise<{ attemptId: string; answers: AttemptAnswers; assetIds: string[] } | null> {
+    const last = await db
+      .selectFrom('attempts')
+      .select(['id', 'answers_json', 'result_note'])
+      .where('enrollment_id', '=', enrollmentId)
+      .orderBy('attempt_number', 'desc')
+      .limit(1)
+      .executeTakeFirst();
+    if (!last || last.result_note !== RETURNED_NOTE) return null;
+    const files = (await attemptFiles(db, [last.id])).get(last.id) ?? [];
+    const text = (last.answers_json ?? {})[HOMEWORK_QUESTION_KEY];
+    return {
+      attemptId: last.id,
+      answers: typeof text === 'string' ? { [HOMEWORK_QUESTION_KEY]: text } : {},
+      assetIds: files.slice(0, SUBMISSION_MAX_FILES).map((f) => f.id),
+    };
+  }
+
+  private toLearner(
+    e: EnrollmentRow,
+    a: AttemptRow,
+    attemptsUsed: number,
+    autoSubmitted: boolean,
+    files: LearnerAttempt['files'] = [],
+    grading: LearnerAttempt['grading'] = null,
+  ): LearnerAttempt {
     const test = e.version.test!;
     const draw = a.draw!;
     const byKey = new Map(test.questions.map((q) => [q.key, q]));
@@ -385,7 +543,9 @@ export class AttemptService {
     const held = HELD.includes(a.status);
     const submitted = a.status !== 'IN_PROGRESS';
     const answers = a.answers_json ?? {};
-    const grade = submitted && !held ? gradeAttempt(test, draw, answers) : null;
+    const written = isWrittenModule(e.version.moduleType);
+    // Written work is graded by a person: its result is the grading, never the choice-question grade.
+    const grade = submitted && !held && !written ? gradeAttempt(test, draw, answers) : null;
     const reveal =
       !!grade &&
       mayReveal(test.revealRule, { passed: !!a.passed || e.status === 'PASSED', attemptsUsed, allowedAttempts: e.allowedAttempts });
@@ -399,6 +559,7 @@ export class AttemptService {
       score: held || a.score == null ? null : Number(a.score),
       passed: held || a.passed == null ? null : !!a.passed,
       givenBack: !!a.attempt_given_back,
+      resultNote: a.result_note,
       proctored: !!a.integrity_policy_id,
       deadlineAt: a.deadline_at ? new Date(a.deadline_at).toISOString() : null,
       serverNow: clock.now().toISOString(),
@@ -416,10 +577,16 @@ export class AttemptService {
             return { id: o.id, text: o.text };
           }),
           ...(hints && q.hint ? { hint: q.hint } : {}),
+          // Box size and minimum words only: the model answer and keywords stay on the server.
+          ...(q.written ? { answerSize: q.written.answerSize, minWords: q.written.minWords } : {}),
         };
       }),
       answers,
-      result: grade ? { pointsEarned: grade.pointsEarned, pointsPossible: grade.pointsPossible } : null,
+      result: grade
+        ? { pointsEarned: grade.pointsEarned, pointsPossible: grade.pointsPossible }
+        : grading && grading.items.length > 0
+          ? { pointsEarned: grading.pointsEarned, pointsPossible: grading.pointsPossible }
+          : null,
       review:
         reveal && grade
           ? grade.questions.map((g) => {
@@ -429,6 +596,8 @@ export class AttemptService {
           : null,
       attemptsUsed,
       allowedAttempts: e.allowedAttempts,
+      files,
+      grading,
     };
   }
 
@@ -479,8 +648,9 @@ export class AttemptService {
   }
 }
 
-/** Proctored exam: Quiz courses with Proctored ticked. A Practice Test is never proctored. */
-export const isProctored = (e: EnrollmentRow) => e.version.isProctored && !!e.version.test && e.version.moduleType !== 'PRACTICE_TEST';
+/** Proctored exam: Quiz and Descriptive Exam courses with Proctored ticked. A Practice Test and Homework are never proctored. */
+export const isProctored = (e: EnrollmentRow) =>
+  e.version.isProctored && !!e.version.test && e.version.moduleType !== 'PRACTICE_TEST' && e.version.moduleType !== 'HOMEWORK_HELPER';
 
 /**
  * Where the enrollment goes after an attempt ends with `attemptStatus` (also used by review decisions).
@@ -489,7 +659,7 @@ export const isProctored = (e: EnrollmentRow) => e.version.isProctored && !!e.ve
 export function nextEnrollmentStatus(e: Pick<EnrollmentRow, 'status' | 'allowedAttempts'>, attemptStatus: string, used: number, otherPending = false): EnrollmentRow['status'] {
   if (e.status === 'PASSED') return 'PASSED';
   if (attemptStatus === 'PASSED') return 'PASSED';
-  if (attemptStatus === 'NEEDS_REVIEW' || attemptStatus === 'IN_PROGRESS' || otherPending) return 'IN_PROGRESS';
+  if (attemptStatus === 'NEEDS_REVIEW' || attemptStatus === 'GRADING' || attemptStatus === 'IN_PROGRESS' || otherPending) return 'IN_PROGRESS';
   if (e.allowedAttempts != null && used >= e.allowedAttempts) return 'FAILED';
   return 'IN_PROGRESS';
 }

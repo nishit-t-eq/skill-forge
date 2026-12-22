@@ -77,7 +77,7 @@ and works only on the integration routes. See the [integration API guide](integr
 | `assignment:read` | See a person’s attempts and learning record on a course | yes | yes | yes |  | yes |
 | `learning:self` | Take one’s own assigned courses in My Learning | yes | yes | yes | yes |  |
 | `attempt:review` | Reserved (the review queue uses review:decide) | yes | yes | yes |  |  |
-| `attempt:grade` | Reserved (grading written answers comes with Part 4b) | yes | yes | yes |  |  |
+| `attempt:grade` | Reserved (grading written work uses review:decide) | yes | yes | yes |  |  |
 | `report:read` | Open the Reports page and preview reports | yes | yes | yes |  | yes |
 | `report:export` | Download reports and the Weekly Matrix as CSV or Excel | yes | yes | yes |  | yes |
 | `certificate:read` | See and download one’s own certificates | yes | yes | yes | yes | yes |
@@ -251,6 +251,10 @@ Every route of the API, grouped by what it needs. Paths start with `/api/v1` exc
 - `GET /api/v1/my/attempts/{id}`
 - `PUT /api/v1/my/attempts/{id}/answers/{questionKey}`
 - `POST /api/v1/my/attempts/{id}/events`
+- `GET /api/v1/my/attempts/{id}/files`
+- `POST /api/v1/my/attempts/{id}/files`
+- `GET /api/v1/my/attempts/{id}/files/{fileId}`
+- `DELETE /api/v1/my/attempts/{id}/files/{fileId}`
 - `POST /api/v1/my/attempts/{id}/heartbeat`
 - `POST /api/v1/my/attempts/{id}/submit`
 - `GET /api/v1/my/enrollments/{id}`
@@ -288,12 +292,15 @@ Every route of the API, grouped by what it needs. Paths start with `/api/v1` exc
 **`review:decide`**
 
 - `POST /api/v1/reviews/{attemptId}/decision`
+- `POST /api/v1/reviews/{attemptId}/grade`
+- `POST /api/v1/reviews/{attemptId}/return`
 
 **`review:read`**
 
 - `GET /api/v1/reviews`
 - `GET /api/v1/reviews/summary`
 - `GET /api/v1/reviews/{attemptId}`
+- `GET /api/v1/reviews/{attemptId}/files/{fileId}`
 
 **`user:manage`**
 

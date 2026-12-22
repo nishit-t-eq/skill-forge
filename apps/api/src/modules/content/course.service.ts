@@ -6,9 +6,12 @@ import {
   defaultCertificateFor,
   type CertificateConfig,
   emptyDeck,
+  emptyHomework,
   isScormType,
   type ScormPackageRef,
   FLASHCARD_IMAGE_KINDS,
+  WRITTEN_DEFAULT_PASS_MARK,
+  type HomeworkConfig,
   GUIDED_FILE_KINDS,
   type AssetKind,
   type FlashcardDeck,
@@ -91,6 +94,9 @@ export const guidedSettingsOf = (config: Record<string, unknown>): GuidedConfig 
   };
 };
 
+/** Homework settings of a stored config (ADR-025). */
+const homeworkOf = (config: Record<string, unknown>) => (config.homework ?? null) as HomeworkConfig | null;
+
 /** The certificate setting of a stored config; off (null) when missing or switched off (ADR-018). */
 export const certificateOf = (config: Record<string, unknown>): CertificateConfig | null => {
   const c = config.certificate as CertificateConfig | null | undefined;
@@ -106,7 +112,9 @@ export const scormOf = (config: Record<string, unknown>): ScormPackageRef | null
 /** A stored config as the editor sees it: no frozen questions anywhere. */
 export const editableConfigOf = (config: Record<string, unknown>): CourseConfig => ({
   contentItems: itemsOf(config),
-  test: testSettingsOf(config),
+  // A published Homework also holds the test it freezes into; the editor works on the homework part.
+  test: homeworkOf(config) ? null : testSettingsOf(config),
+  homework: homeworkOf(config),
   flashcards: deckOf(config),
   guided: guidedSettingsOf(config),
   certificate: certificateOf(config),
@@ -125,6 +133,7 @@ export const assetIdsOf = (config: Record<string, unknown>): string[] => {
   for (const c of deckOf(config)?.cards ?? []) if (c.imageAssetId) ids.push(c.imageAssetId);
   for (const st of (config.guided as GuidedConfig | null | undefined)?.steps ?? [])
     if (st.type === 'READING' && st.assetId) ids.push(st.assetId);
+  ids.push(...(homeworkOf(config)?.starterAssetIds ?? []));
   return [...new Set(ids)];
 };
 
@@ -134,9 +143,16 @@ export const assetIdsOf = (config: Record<string, unknown>): string[] => {
  */
 const configForType = (moduleType: string, config: CourseConfig): CourseConfig => ({
   contentItems: moduleType === 'GUIDED_LEARNING' || isScormType(moduleType) ? [] : config.contentItems,
-  test: moduleType === 'ASSET_QUIZ' || moduleType === 'PRACTICE_TEST' ? config.test : null,
+  test:
+    moduleType === 'DESCRIPTIVE_EXAM' && config.test
+      ? // Written answers are graded by a person: no answers to reveal, no hints.
+        { ...config.test, revealRule: 'NEVER', hintsAllowed: false }
+      : moduleType === 'ASSET_QUIZ' || moduleType === 'PRACTICE_TEST'
+        ? config.test
+        : null,
   flashcards: moduleType === 'FLASHCARDS' ? (config.flashcards ?? emptyDeck()) : null,
   guided: moduleType === 'GUIDED_LEARNING' ? (config.guided ?? { steps: [] }) : null,
+  homework: moduleType === 'HOMEWORK_HELPER' ? (config.homework ?? emptyHomework()) : null,
   certificate: certificateOf(config),
   // Set by the package upload only; saveDraft puts back the stored value (ADR-026).
   scorm: null,
@@ -263,6 +279,7 @@ export class CourseService {
 
   async create(actor: Actor, meta: RequestMeta, input: CreateCourseInput): Promise<CourseDetail> {
     const id = newId();
+    const written = input.moduleType === 'DESCRIPTIVE_EXAM' || input.moduleType === 'HOMEWORK_HELPER';
     await this.uow.run(toUowActor(actor), meta, async (ctx) => {
       await ctx.tx
         .insertInto('courses')
@@ -286,19 +303,24 @@ export class CourseService {
               ? { contentItems: [], flashcards: emptyDeck() }
               : input.moduleType === 'GUIDED_LEARNING'
                 ? { contentItems: [], guided: { steps: [] } }
+                : input.moduleType === 'HOMEWORK_HELPER'
+                  ? { contentItems: [], homework: emptyHomework() }
                 : isScormType(input.moduleType)
                   ? { contentItems: [], scorm: null }
                   : { contentItems: [] }),
             ...(defaultCertificateFor(input.moduleType) ? { certificate: defaultCertificateFor(input.moduleType) } : {}),
           }),
           estimated_hours: null,
-          // SCORM courses pass at 70% when the package reports a score but not passed or failed (ADR-026).
-          passing_score: isScormType(input.moduleType) ? 70 : null,
-          // Quizzes default to three attempts (spec 5.4); Practice Tests and SCORM are unlimited; Flashcards
-          // and Guided Learning have no test.
-          max_attempts: input.moduleType === 'ASSET_QUIZ' ? 3 : null,
-          time_limit_minutes: null,
-          is_proctored: false,
+          // Written work passes at 70% of the rubric points by default (spec 6.1); SCORM courses pass at 70%
+          // when the package reports a score but not passed or failed (ADR-026).
+          passing_score: written || isScormType(input.moduleType) ? (written ? WRITTEN_DEFAULT_PASS_MARK : 70) : null,
+          // Quizzes and written work default to three attempts (spec 5.4); Practice Tests and SCORM are
+          // unlimited; Flashcards and Guided Learning have no test.
+          max_attempts: input.moduleType === 'ASSET_QUIZ' || written ? 3 : null,
+          // A Descriptive Exam is a timed written exam (spec example: 30 minutes); Homework has no time limit.
+          time_limit_minutes: input.moduleType === 'DESCRIPTIVE_EXAM' ? 30 : null,
+          // A Descriptive Exam is proctored by default (Q7.12); the author can turn it off.
+          is_proctored: input.moduleType === 'DESCRIPTIVE_EXAM',
           updated_by: actor.userId,
         })
         .execute();
@@ -377,15 +399,17 @@ export class CourseService {
       throw AppError.unprocessable('CERTIFICATE_NOT_ALLOWED', 'A Practice Test is for practice only and cannot issue a certificate.');
     const config = configForType(draftType.module_type, input.config);
     const noTest = hasNoTest(draftType.module_type);
+    const isHomework = draftType.module_type === 'HOMEWORK_HELPER';
     // A SCORM package runs at its own pace: a pass mark and attempts, but no time limit or proctoring.
     const scorm = isScormType(draftType.module_type);
     const settings = {
       estimatedHours: input.estimatedHours,
       passingScore: noTest ? null : input.passingScore,
       maxAttempts: noTest ? null : input.maxAttempts,
-      timeLimitMinutes: noTest || scorm ? null : input.timeLimitMinutes,
-      // A Practice Test is never proctored (ADR-024); nor is a SCORM course (ADR-026).
-      isProctored: noTest || scorm || draftType.module_type === 'PRACTICE_TEST' ? false : input.isProctored,
+      // Homework has no time limit (the assignment's due date applies, spec 7.1); nor has a SCORM package.
+      timeLimitMinutes: noTest || isHomework || scorm ? null : input.timeLimitMinutes,
+      // A Practice Test (ADR-024), Homework (ADR-025) and a SCORM course (ADR-026) are never proctored.
+      isProctored: noTest || isHomework || scorm || draftType.module_type === 'PRACTICE_TEST' ? false : input.isProctored,
     };
 
     const allIds = assetIdsOf(config);
@@ -534,8 +558,15 @@ export class CourseService {
     const test = draft.config.test;
     if (draft.moduleType === 'PRACTICE_TEST' && !test)
       problems.push({ field: 'test', message: 'Add questions to the practice test.' });
-    if (draft.moduleType === 'ASSET_QUIZ' && test && draft.passingScore == null) {
-      problems.push({ field: 'passingScore', message: 'Enter the pass mark (0 to 100).' });
+    if ((draft.moduleType === 'ASSET_QUIZ' && test) || draft.moduleType === 'DESCRIPTIVE_EXAM' || draft.moduleType === 'HOMEWORK_HELPER') {
+      if (draft.passingScore == null) problems.push({ field: 'passingScore', message: 'Enter the pass mark (0 to 100).' });
+    }
+    if (draft.moduleType === 'DESCRIPTIVE_EXAM' && !test)
+      problems.push({ field: 'test', message: 'Add written answer questions to the exam.' });
+    if (draft.moduleType === 'HOMEWORK_HELPER') {
+      const hw = homeworkOf(draft.config);
+      if (!hw?.instructions.trim()) problems.push({ field: 'homework', message: 'Write the instructions for the homework.' });
+      if (!hw || hw.written.items.length === 0) problems.push({ field: 'homework', message: 'Add at least one rubric item.' });
     }
     if (draft.moduleType === 'FLASHCARDS') problems.push(...flashcardProblems(deckOf(draft.config)));
     if (isScormType(draft.moduleType)) {
@@ -568,6 +599,8 @@ export class CourseService {
     // Proctored Quiz courses can be published (ADR-024). A Practice Test is never proctored.
     if (draft.isProctored && draft.moduleType === 'PRACTICE_TEST') {
       problems.push({ field: 'isProctored', message: 'A Practice Test is for practice and cannot be proctored. Turn off Proctored.' });
+    } else if (draft.isProctored && draft.moduleType === 'HOMEWORK_HELPER') {
+      problems.push({ field: 'isProctored', message: 'Homework is never proctored. Turn off Proctored.' });
     } else if (draft.isProctored && !test) {
       problems.push({ field: 'isProctored', message: 'A proctored course needs a test. Add questions or turn off Proctored.' });
     }

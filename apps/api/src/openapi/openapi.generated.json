@@ -70,7 +70,11 @@
     },
     {
       "name": "Review queue",
-      "description": "Flagged and voided proctored exam attempts: the queue, the evidence and decisions."
+      "description": "Flagged and voided proctored exam attempts, and written work to grade: the queue, the evidence, decisions and grades."
+    },
+    {
+      "name": "Homework hand-in",
+      "description": "Files handed in with a Homework attempt: add, remove and download, before handing in."
     },
     {
       "name": "Google Directory sync",
@@ -445,6 +449,11 @@
         "type": "object",
         "description": "TypeScript type `StepResult` in `packages/shared/src/guided.ts`. Its fields are listed there.",
         "x-typescript-type": "StepResult"
+      },
+      "SubmissionFileView": {
+        "type": "object",
+        "description": "TypeScript type `SubmissionFileView` in `packages/shared/src/written.ts`. Its fields are listed there.",
+        "x-typescript-type": "SubmissionFileView"
       },
       "TemporaryPasswordResult": {
         "type": "object",
@@ -1167,6 +1176,8 @@
               "PRACTICE_TEST",
               "FLASHCARDS",
               "GUIDED_LEARNING",
+              "DESCRIPTIVE_EXAM",
+              "HOMEWORK_HELPER",
               "SCORM_2004",
               "SCORM_12"
             ]
@@ -1577,6 +1588,100 @@
                   "steps"
                 ]
               },
+              "homework": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "instructions": {
+                    "type": "string",
+                    "maxLength": 20000
+                  },
+                  "starterAssetIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "maxItems": 10
+                  },
+                  "written": {
+                    "type": "object",
+                    "properties": {
+                      "modelAnswer": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "maxLength": 10000
+                      },
+                      "answerSize": {
+                        "type": "string",
+                        "enum": [
+                          "SHORT",
+                          "LONG"
+                        ]
+                      },
+                      "minWords": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 3000
+                      },
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "key": {
+                              "type": "string",
+                              "pattern": "^[a-z0-9]{1,12}$"
+                            },
+                            "label": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "maxPoints": {
+                              "type": "number",
+                              "minimum": 0.5,
+                              "maximum": 100
+                            },
+                            "keywords": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 100
+                              },
+                              "maxItems": 20
+                            }
+                          },
+                          "required": [
+                            "key",
+                            "label",
+                            "maxPoints",
+                            "keywords"
+                          ]
+                        },
+                        "maxItems": 10
+                      }
+                    },
+                    "required": [
+                      "modelAnswer",
+                      "answerSize",
+                      "minWords",
+                      "items"
+                    ]
+                  }
+                },
+                "default": null,
+                "required": [
+                  "instructions",
+                  "starterAssetIds",
+                  "written"
+                ]
+              },
               "certificate": {
                 "type": [
                   "object",
@@ -1813,19 +1918,37 @@
         "additionalProperties": false
       },
       "SaveAnswer": {
-        "type": "object",
-        "properties": {
-          "optionIds": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "pattern": "^[a-z0-9]{1,12}$"
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "optionIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9]{1,12}$"
+                },
+                "maxItems": 8
+              }
             },
-            "maxItems": 8
+            "required": [
+              "optionIds"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string",
+                "maxLength": 20000
+              }
+            },
+            "required": [
+              "text"
+            ],
+            "additionalProperties": false
           }
-        },
-        "required": [
-          "optionIds"
         ]
       },
       "IntegrityEventBatch": {
@@ -2324,7 +2447,8 @@
             "enum": [
               "MCQ_SINGLE",
               "MCQ_MULTI",
-              "TRUE_FALSE"
+              "TRUE_FALSE",
+              "WRITTEN"
             ]
           },
           "prompt": {
@@ -2356,7 +2480,6 @@
                 "isCorrect"
               ]
             },
-            "minItems": 2,
             "maxItems": 8
           },
           "explanation": {
@@ -2394,6 +2517,78 @@
               "maxLength": 40
             },
             "maxItems": 20
+          },
+          "written": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "modelAnswer": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 10000
+              },
+              "answerSize": {
+                "type": "string",
+                "enum": [
+                  "SHORT",
+                  "LONG"
+                ]
+              },
+              "minWords": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 3000
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9]{1,12}$"
+                    },
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "maxPoints": {
+                      "type": "number",
+                      "minimum": 0.5,
+                      "maximum": 100
+                    },
+                    "keywords": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 100
+                      },
+                      "maxItems": 20
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "label",
+                    "maxPoints",
+                    "keywords"
+                  ]
+                },
+                "minItems": 1,
+                "maxItems": 10
+              }
+            },
+            "required": [
+              "modelAnswer",
+              "answerSize",
+              "minWords",
+              "items"
+            ]
           }
         },
         "required": [
@@ -2490,6 +2685,75 @@
         "required": [
           "action",
           "note"
+        ],
+        "additionalProperties": false
+      },
+      "GradeInput": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "questionKey": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "itemKey": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9]{1,12}$"
+                },
+                "points": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                }
+              },
+              "required": [
+                "questionKey",
+                "itemKey",
+                "points"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 500
+          },
+          "feedback": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 5000
+          },
+          "integrity": {
+            "type": "string",
+            "enum": [
+              "ACCEPT",
+              "CONFIRM_FAIL",
+              "VOID"
+            ]
+          },
+          "giveBack": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "feedback"
+        ],
+        "additionalProperties": false
+      },
+      "ReturnInput": {
+        "type": "object",
+        "properties": {
+          "feedback": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 5000
+          }
+        },
+        "required": [
+          "feedback"
         ],
         "additionalProperties": false
       },
@@ -6455,8 +6719,7 @@
           },
           {
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "type": "string"
             },
             "required": true,
             "name": "questionKey",
@@ -6537,6 +6800,241 @@
         "responses": {
           "204": {
             "description": "Received."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/my/attempts/{id}/files": {
+      "get": {
+        "operationId": "Submission_list",
+        "summary": "My hand-in files on a Homework attempt",
+        "description": "**Access:** permission `learning:self` (by default: Super Admin, L&D Admin, Manager, Employee).",
+        "tags": [
+          "Homework hand-in"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "learning:self"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "learning:self",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SubmissionFileView"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "post": {
+        "operationId": "Submission_upload",
+        "summary": "Add a hand-in file to my open Homework attempt",
+        "description": "Up to 5 files of 25 MB: PDF, Word, Excel, PowerPoint, PNG, JPEG, text, CSV or ZIP, checked by content. Counts toward the company storage quota. 409 `TOO_MANY_FILES` or `ATTEMPT_CLOSED`; 413 `FILE_TOO_LARGE`; 422 `UNSUPPORTED_FILE`; 409 `QUOTA_EXCEEDED`.\n\n**Access:** permission `learning:self` (by default: Super Admin, L&D Admin, Manager, Employee). Limited per network address and minute (`upload`).",
+        "tags": [
+          "Homework hand-in"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "learning:self"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "learning:self",
+        "x-rate-limit": "upload",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubmissionFileView"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/my/attempts/{id}/files/{fileId}": {
+      "get": {
+        "operationId": "Submission_download",
+        "summary": "Download one of my hand-in files",
+        "description": "**Access:** permission `learning:self` (by default: Super Admin, L&D Admin, Manager, Employee).",
+        "tags": [
+          "Homework hand-in"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "learning:self"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "learning:self",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "fileId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file, always as a download (never shown in the browser).",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "Submission_remove",
+        "summary": "Remove a hand-in file before handing in",
+        "description": "**Access:** permission `learning:self` (by default: Super Admin, L&D Admin, Manager, Employee).",
+        "tags": [
+          "Homework hand-in"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "learning:self"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "learning:self",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "fileId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed."
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -7545,7 +8043,8 @@
               "enum": [
                 "MCQ_SINGLE",
                 "MCQ_MULTI",
-                "TRUE_FALSE"
+                "TRUE_FALSE",
+                "WRITTEN"
               ]
             },
             "required": false,
@@ -8163,7 +8662,7 @@
       "get": {
         "operationId": "Review_queue",
         "summary": "The review queue",
-        "description": "`filter`: `waiting` (default: what the signed-in person should decide), `overdue` (waiting 3+ working days), `decided` or `all`. Auditors see decided items only.\n\n**Access:** permission `review:read` (by default: Super Admin, L&D Admin, Manager, Auditor).",
+        "description": "`filter`: `waiting` (default: what the signed-in person should decide), `grade` (written work waiting for a grade), `overdue` (waiting 3+ working days), `decided` or `all`. Auditors see decided items only.\n\n**Access:** permission `review:read` (by default: Super Admin, L&D Admin, Manager, Auditor).",
         "tags": [
           "Review queue"
         ],
@@ -8182,6 +8681,7 @@
               "type": "string",
               "enum": [
                 "waiting",
+                "grade",
                 "overdue",
                 "decided",
                 "all"
@@ -8363,6 +8863,189 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/ReviewDecision"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/reviews/{attemptId}/files/{fileId}": {
+      "get": {
+        "operationId": "Review_file",
+        "summary": "Download a hand-in file",
+        "description": "**Access:** permission `review:read` (by default: Super Admin, L&D Admin, Manager, Auditor).",
+        "tags": [
+          "Review queue"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "review:read"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "review:read",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "attemptId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "fileId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file, always as a download (never shown in the browser).",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/reviews/{attemptId}/grade": {
+      "post": {
+        "operationId": "Review_grade",
+        "summary": "Grade written work (Descriptive Exam or Homework)",
+        "description": "Final points for every rubric item and feedback (10 characters or more). Sets PASSED or FAILED from the total and the pass mark. When the attempt is also flagged for integrity review, `integrity` (`ACCEPT`, `CONFIRM_FAIL`, `VOID` with optional `giveBack`) is required and both are one decision. An L&D Admin can grade again to change a grade. 409 `WAITING_FOR_MANAGER`, `ALREADY_DECIDED`, `RETURNED`, `NOT_WRITTEN_WORK`; 422 `GRADE_INCOMPLETE`, `POINTS_TOO_HIGH`, `INTEGRITY_DECISION_REQUIRED`, `NO_INTEGRITY_FLAG`.\n\n**Access:** permission `review:decide` (by default: Super Admin, L&D Admin, Manager).",
+        "tags": [
+          "Review queue"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "review:decide"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "review:decide",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "attemptId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GradeInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/reviews/{attemptId}/return": {
+      "post": {
+        "operationId": "Review_returnForChanges",
+        "summary": "Return Homework for changes",
+        "description": "Feedback required. The attempt ends FAILED with result \"Returned\"; the next attempt starts with the same answer and files. Counts toward the attempt limit. 409 `NOT_HOMEWORK`, `ALREADY_DECIDED`, `WAITING_FOR_MANAGER`.\n\n**Access:** permission `review:decide` (by default: Super Admin, L&D Admin, Manager).",
+        "tags": [
+          "Review queue"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "review:decide"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "review:decide",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "attemptId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReturnInput"
               }
             }
           }

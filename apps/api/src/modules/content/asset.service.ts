@@ -8,19 +8,24 @@ import {
   type AssetItem,
   type AssetKind,
   type UploadAssetResponse,
+  SUBMISSION_KIND_MIME,
+  SUBMISSION_MAX_BYTES,
+  SUBMISSION_TYPES_TEXT,
+  type SubmissionFileView,
+  type SubmissionKind,
 } from '@skillforge/shared';
 import { readFile } from 'node:fs/promises';
 import type { Readable } from 'node:stream';
 import type { Actor, RequestMeta } from '../../common/actor';
 import { AppError } from '../../common/errors';
-import { toUowActor, UnitOfWork } from '../../common/unit-of-work';
+import { toUowActor, UnitOfWork, type UowContext } from '../../common/unit-of-work';
 import { CONFIG, type AppConfig } from '../../config/config';
 import { DB } from '../../db/database';
 import { newId } from '../../db/ids';
 import type { AssetRole } from '../../db/types';
 import { loadRolesAndPermissions } from '../iam/role-permissions';
 import type { IncomingFile } from './multipart';
-import { isDocx, isUtf8Prefix, mp4DurationSeconds, pdfPageCount, sniffKind } from './storage/file-sniff';
+import { isDocx, isUtf8Prefix, mp4DurationSeconds, pdfPageCount, sniffKind, sniffSubmission } from './storage/file-sniff';
 import { FILE_STORAGE, type FileStorage, FileTooLargeError, type TempFile } from './storage/file-storage';
 import { clock } from '../../common/clock';
 
@@ -236,6 +241,87 @@ export class AssetService {
     }
   }
 
+  /**
+   * Stores a Homework hand-in file (spec 7.2, ADR-025): at most 25 MB, one of the listed types checked by
+   * content, counted toward the company quota like any upload. The file becomes a SUBMISSION asset, which
+   * the asset library never lists. `link` runs in the same transaction to attach it to the attempt and audit.
+   */
+  async storeSubmission(
+    actor: Actor,
+    meta: RequestMeta,
+    file: IncomingFile,
+    declaredBytes: number,
+    link: (ctx: UowContext, file: SubmissionFileView) => Promise<void>,
+  ): Promise<SubmissionFileView> {
+    const name = cleanFilename(file.filename);
+    try {
+      await this.checkSpace(actor, meta, name, Math.min(declaredBytes, SUBMISSION_MAX_BYTES), false);
+    } catch (err) {
+      file.stream.resume();
+      throw err;
+    }
+    let temp: TempFile;
+    try {
+      temp = await this.storage.receive(file.stream as Readable, SUBMISSION_MAX_BYTES);
+    } catch (err) {
+      if (err instanceof FileTooLargeError) {
+        await this.rejectAudit(actor, meta, name, 'too_large');
+        throw new AppError(413, 'FILE_TOO_LARGE', 'Files can be up to 25 MB.');
+      }
+      await this.rejectAudit(actor, meta, name, 'interrupted').catch(() => undefined);
+      throw err;
+    }
+    let committedKey: string | null = null;
+    try {
+      await this.checkSpace(actor, meta, name, temp.size, true);
+      const kind: SubmissionKind | null = await sniffSubmission(temp.head, name, this.storage.localPath(temp), temp.size);
+      if (!kind) {
+        await this.rejectAudit(actor, meta, name, 'unsupported_type');
+        throw AppError.unprocessable('UNSUPPORTED_FILE', `“${name}” is not a file you can hand in. Use a ${SUBMISSION_TYPES_TEXT} file.`);
+      }
+      committedKey = await this.storage.commit(temp, actor.tenantId);
+      const id = newId();
+      const now = clock.now();
+      const view: SubmissionFileView = { id, name, kind, sizeBytes: temp.size, uploadedAt: now.toISOString() };
+      const quota = this.quotaBytes;
+      const key = committedKey;
+      await this.uow.run(toUowActor(actor), meta, async (ctx) => {
+        if (quota !== null) {
+          await ctx.tx.selectFrom('tenants').select('id').where('id', '=', actor.tenantId).forUpdate().executeTakeFirst();
+          const used = await this.usedBytes(ctx.tx, actor.tenantId);
+          if (exceedsQuota(used, temp.size, quota)) throw this.quotaExceeded(used, quota);
+        }
+        await ctx.tx
+          .insertInto('content_assets')
+          .values({
+            id,
+            tenant_id: actor.tenantId,
+            course_version_id: null,
+            asset_role: 'SUBMISSION',
+            original_filename: name,
+            storage_key: key,
+            mime_type: SUBMISSION_KIND_MIME[kind],
+            size_bytes: temp.size,
+            sha256: temp.sha256,
+            duration_seconds: null,
+            page_count: null,
+            extracted_text: null,
+            uploaded_by: actor.userId,
+            created_at: now,
+          })
+          .execute();
+        await link(ctx, view);
+      });
+      return view;
+    } catch (err) {
+      if (committedKey) await this.storage.remove(committedKey).catch(() => undefined);
+      else await this.storage.discard(temp);
+      if (err instanceof AppError && err.code === 'QUOTA_EXCEEDED' && committedKey) await this.rejectAudit(actor, meta, name, 'quota_exceeded').catch(() => undefined);
+      if (!(err instanceof AppError)) await this.rejectAudit(actor, meta, name, 'error').catch(() => undefined);
+      throw err;
+    }
+  }
+
   private async detectKind(temp: TempFile, name: string): Promise<AssetKind | null> {
     const sniffed = sniffKind(temp.head, name);
     if (sniffed === 'ZIP') return (await isDocx(this.storage.localPath(temp))) ? 'DOCX' : null;
@@ -298,6 +384,8 @@ export class AssetService {
       .select(['id', 'original_filename', 'mime_type', 'storage_key', 'size_bytes', 'deleted_at'])
       .where('id', '=', id)
       .where('tenant_id', '=', actor.tenantId)
+      // Hand-in files are served only by the attempt and review routes, as downloads (ADR-025).
+      .where('asset_role', '!=', 'SUBMISSION')
       .executeTakeFirst();
     if (!asset) throw AppError.notFound('File');
     const kind = assetKindFromMime(asset.mime_type);
@@ -357,8 +445,8 @@ export class AssetService {
         'u.full_name as uploader_name',
       ])
       .where('a.tenant_id', '=', tenantId)
-      // SCORM package ZIPs belong to their course, not to the library (ADR-026).
-      .where('a.asset_role', '!=', 'SCORM_ZIP');
+      // Homework hand-in files (ADR-025) and SCORM package ZIPs (ADR-026) never appear in the library.
+      .where('a.asset_role', 'not in', ['SUBMISSION', 'SCORM_ZIP']);
   }
 
   private async withUsage(

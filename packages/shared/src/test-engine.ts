@@ -81,8 +81,8 @@ export interface AttemptGrade {
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
 /** True only when exactly the correct options were chosen (no partial credit). */
-export function isCorrect(q: FrozenQuestion, chosen: readonly string[] | undefined): boolean {
-  if (!chosen || chosen.length === 0) return false;
+export function isCorrect(q: FrozenQuestion, chosen: readonly string[] | string | undefined): boolean {
+  if (!chosen || typeof chosen === 'string' || chosen.length === 0) return false;
   const correct = new Set(q.options.filter((o) => o.isCorrect).map((o) => o.id));
   const picked = new Set(chosen);
   if (picked.size !== chosen.length || picked.size !== correct.size) return false;

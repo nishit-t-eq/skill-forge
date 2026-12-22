@@ -1,8 +1,11 @@
-import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
-import { reviewDecisionSchema, reviewQueueQuerySchema, type ReviewDetail, type ReviewQueueResponse, type ReviewSummary } from '@skillforge/shared';
+import { Body, Controller, Get, HttpCode, Inject, Param, ParseUUIDPipe, Post, Query, Res } from '@nestjs/common';
+import type { Response } from 'express';
+import { gradeInputSchema, returnInputSchema, reviewDecisionSchema, reviewQueueQuerySchema, type ReviewDetail, type ReviewQueueResponse, type ReviewSummary } from '@skillforge/shared';
 import type { Actor, RequestMeta } from '../../common/actor';
 import { CurrentActor, ReqMeta, RequirePermission } from '../../common/decorators';
 import { parse } from '../../common/zod';
+import { FILE_STORAGE, type FileStorage } from '../content/storage/file-storage';
+import { sendDownload } from '../homework/submission-download';
 import { ReviewService } from './review.service';
 
 const uuid = new ParseUUIDPipe();
@@ -14,7 +17,10 @@ const uuid = new ParseUUIDPipe();
  */
 @Controller('reviews')
 export class ReviewController {
-  constructor(private readonly reviews: ReviewService) {}
+  constructor(
+    private readonly reviews: ReviewService,
+    @Inject(FILE_STORAGE) private readonly storage: FileStorage,
+  ) {}
 
   @RequirePermission('review:read')
   @Get()
@@ -41,5 +47,28 @@ export class ReviewController {
   @HttpCode(200)
   decide(@CurrentActor() actor: Actor, @ReqMeta() meta: RequestMeta, @Param('attemptId', uuid) attemptId: string, @Body() body: unknown): Promise<ReviewDetail> {
     return this.reviews.decide(actor, meta, attemptId, parse(reviewDecisionSchema, body));
+  }
+
+  /** Written work (ADR-025): final points per rubric item and feedback; settles an integrity flag in the same step. */
+  @RequirePermission('review:decide')
+  @Post(':attemptId/grade')
+  @HttpCode(200)
+  grade(@CurrentActor() actor: Actor, @ReqMeta() meta: RequestMeta, @Param('attemptId', uuid) attemptId: string, @Body() body: unknown): Promise<ReviewDetail> {
+    return this.reviews.grade(actor, meta, attemptId, parse(gradeInputSchema, body));
+  }
+
+  /** Homework only: return for changes with feedback; the next attempt starts pre-filled. */
+  @RequirePermission('review:decide')
+  @Post(':attemptId/return')
+  @HttpCode(200)
+  returnForChanges(@CurrentActor() actor: Actor, @ReqMeta() meta: RequestMeta, @Param('attemptId', uuid) attemptId: string, @Body() body: unknown): Promise<ReviewDetail> {
+    return this.reviews.returnForChanges(actor, meta, attemptId, parse(returnInputSchema, body));
+  }
+
+  /** A Homework hand-in file, as a download only. */
+  @RequirePermission('review:read')
+  @Get(':attemptId/files/:fileId')
+  async file(@CurrentActor() actor: Actor, @Param('attemptId', uuid) attemptId: string, @Param('fileId', uuid) fileId: string, @Res() res: Response): Promise<void> {
+    await sendDownload(res, this.storage, await this.reviews.file(actor, attemptId, fileId));
   }
 }

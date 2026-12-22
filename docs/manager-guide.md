@@ -109,7 +109,32 @@ another person in the room or notes on paper, and a recorded event can have an i
 or a laptop going to sleep. Treat the events as one piece of evidence, together with the answers and what the person
 tells you.
 
-## 6. Reports and exports
+## 6. Grade written work
+
+Descriptive Exams and Homework are graded by a person (ADR-025). When someone in your team hands one in, you get an
+email **Work ready to grade** (when email is on) and it appears under **Review**, filter **To grade**.
+
+1. Open the attempt. For each question you see the answer and its word count, the **model answer** (open it under
+   "Model answer"), and a table of rubric items with their keywords, the **draft** points the server suggests and
+   a box for the **final points**. For Homework you also see the instructions and can download the handed-in files.
+2. Read the answer and set the final points for every item (0 up to the item's points, in steps of 0.5). The total
+   and percent update as you type; the pass mark is shown next to them.
+3. Write **feedback** of at least 10 characters. The person sees it with their points per item.
+4. If a proctored exam was also flagged for integrity, choose how to settle that in the same decision:
+   **Accept: the grade decides**, **Fail for integrity**, or **Void the attempt** (tick **Give this attempt back**
+   if it should not count against the limit).
+5. **Save grade**. The result is the final points against the pass mark; passing issues the certificate if the course
+   gives one.
+
+For Homework you can choose **Return for changes** instead: write what to change in the feedback box. The attempt
+counts as used and shows as "Returned for changes"; the next attempt starts from the returned answer and files.
+
+While work waits to be graded the person cannot start another attempt. L&D Admins grade work that has waited 3
+working days and work of people without a manager, and can change a grade with their own feedback; you get an email
+when they do, and a changed pass revokes the certificate. Use **Add a note** on the review screen for a note that
+changes nothing. Auditors can read graded work but not grade.
+
+## 7. Reports and exports
 
 **Reports & Exports** shows your team only; people outside it do not appear.
 
@@ -124,7 +149,7 @@ Each report has filters, a preview of the first 50 rows and **How the numbers ar
 **Download Excel** give every matching row (up to 50,000). Every download is recorded in the audit log. More in the
 [README](../README.md#features-reports-and-exports).
 
-## 7. Email notices
+## 8. Email notices
 
 When email is on (your server administrator turns it on), SkillForge sends:
 
@@ -135,6 +160,7 @@ When email is on (your server administrator turns it on), SkillForge sends:
 | Training overdue | the learner, and a separate copy to you | once, the day after the due date |
 | Certificate issued | the learner | when a certificate is issued |
 | Attempt needs your review | you | when an exam attempt of someone in your team is held for review or voided |
+| Work ready to grade | you | when someone in your team hands in a Descriptive Exam or Homework |
 | A review decision was changed | you | when an L&D Admin changes your decision on an exam attempt |
 
 - Choose **Notifications** at the top of the page to turn **Email me about my training** off or on. Your choice also
@@ -143,6 +169,6 @@ When email is on (your server administrator turns it on), SkillForge sends:
 
 More in the [README](../README.md#features-email-notifications).
 
-## 8. Who may do what
+## 9. Who may do what
 
 The full list of roles and permissions is in the [permission matrix](permission-matrix.md).

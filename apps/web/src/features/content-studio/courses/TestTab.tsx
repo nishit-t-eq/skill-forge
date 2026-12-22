@@ -31,7 +31,12 @@ const short = (s: string) => (s.length > 90 ? `${s.slice(0, 89)}…` : s);
 export const defaultTest = (moduleType: AuthorableModuleType): TestConfig => ({
   selection: { mode: 'FIXED', questionIds: [] },
   shuffle: true,
-  revealRule: moduleType === 'PRACTICE_TEST' ? 'AFTER_EACH_ATTEMPT' : 'AFTER_PASS_OR_LAST',
+  revealRule:
+    moduleType === 'DESCRIPTIVE_EXAM'
+      ? 'NEVER'
+      : moduleType === 'PRACTICE_TEST'
+        ? 'AFTER_EACH_ATTEMPT'
+        : 'AFTER_PASS_OR_LAST',
   hintsAllowed: moduleType === 'PRACTICE_TEST',
 });
 
@@ -69,6 +74,9 @@ export function TestTab({
     queryFn: ({ signal }) => questionApi.list({}, signal),
   });
   const practice = moduleType === 'PRACTICE_TEST';
+  // A Descriptive Exam uses written answer questions only; other tests use choice questions (ADR-025).
+  const written = moduleType === 'DESCRIPTIVE_EXAM';
+  const usable = (bank.data ?? []).filter((q) => (q.type === 'WRITTEN') === written);
 
   if (!test) {
     return (
@@ -76,7 +84,9 @@ export function TestTab({
         icon={CircleHelp}
         title="No test yet"
         body={
-          practice
+          written
+            ? 'A Descriptive Exam needs written answer questions before it can be published.'
+            : practice
             ? 'A practice test needs questions before it can be published.'
             : 'Add a test to make employees pass it after the content.'
         }
@@ -100,7 +110,7 @@ export function TestTab({
       [next[i], next[i + d]] = [next[i + d]!, next[i]!];
       set({ selection: { mode: 'FIXED', questionIds: next } });
     };
-    const available = (bank.data ?? []).filter((q) => !sel.questionIds.includes(q.id));
+    const available = usable.filter((q) => !sel.questionIds.includes(q.id));
     return (
       <div className="space-y-3">
         {sel.questionIds.length === 0 ? (
@@ -201,7 +211,7 @@ export function TestTab({
 
   const poolRules = () => {
     if (sel.mode !== 'POOL') return null;
-    const counts = poolCounts(sel.rules, bank.data ?? []);
+    const counts = poolCounts(sel.rules, usable);
     const setRules = (rules: PoolRule[]) => set({ selection: { mode: 'POOL', rules } });
     return (
       <div className="space-y-3">
@@ -243,9 +253,9 @@ export function TestTab({
           try again in a moment.
         </p>
       )}
-      {bank.data?.length === 0 && (
+      {bank.data && usable.length === 0 && (
         <p className="text-sm text-fg-secondary">
-          The question bank is empty.{' '}
+          {written ? 'The question bank has no written answer questions.' : 'The question bank is empty.'}{' '}
           <Link to="../../questions" relative="path" className="text-brand hover:underline">
             Add questions
           </Link>{' '}
@@ -301,6 +311,12 @@ export function TestTab({
             Allow hints
           </label>
         )}
+        {written ? (
+          <p className="text-sm text-fg-secondary">
+            Model answers and keywords are shown to graders only. Employees see their points per rubric item and the
+            feedback once their work has been graded.
+          </p>
+        ) : (
         <div className="max-w-sm space-y-1">
           <label htmlFor={ids.reveal} className="text-sm font-medium text-fg">
             Show correct answers and explanations
@@ -318,8 +334,9 @@ export function TestTab({
             ))}
           </select>
         </div>
+        )}
       </div>
-      {!practice && (
+      {!practice && !written && (
         <div>
           <Button onClick={() => onChange(null)}>Remove the test</Button>
         </div>

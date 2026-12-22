@@ -4,6 +4,7 @@ import { createDatabase } from '../db/database';
 import { LocalDiskStorage } from '../modules/content/storage/local-disk.storage';
 import { seedIntegrityDemo } from './demo-integrity';
 import { DEMO_DOMAIN, seedDemo } from './demo-seed';
+import { seedWrittenDemo } from './demo-written';
 
 /** `pnpm seed:demo [--reset]` — loads demo data. `--reset` wipes all data first. Refused in production. */
 async function main() {
@@ -30,6 +31,7 @@ async function main() {
     }
     const seeded = await seedDemo(db, { storage: new LocalDiskStorage(FILE_STORAGE_DIR), certSigningSecret: CERT_SIGNING_SECRET, appBaseUrl: APP_BASE_URL });
     await seedIntegrityDemo(db, seeded, { certSigningSecret: CERT_SIGNING_SECRET, appBaseUrl: APP_BASE_URL });
+    await seedWrittenDemo(db, seeded);
     const { tenantId } = seeded;
     console.log(JSON.stringify({ msg: 'demo data loaded', tenantId, domain: DEMO_DOMAIN }));
   } finally {

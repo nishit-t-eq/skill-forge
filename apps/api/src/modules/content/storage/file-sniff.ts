@@ -1,5 +1,5 @@
 import { open } from 'node:fs/promises';
-import type { AssetKind } from '@skillforge/shared';
+import type { AssetKind, SubmissionKind } from '@skillforge/shared';
 
 /**
  * Decides a file's type from its bytes (spec 4.2). Names and browser-claimed types are never
@@ -174,6 +174,37 @@ export async function pdfPageCount(path: string, chunkBytes = PDF_CHUNK_BYTES): 
       carry = last ? '' : text.slice(-PDF_OVERLAP);
     }
     return count > 0 ? count : null;
+  } finally {
+    await fh.close();
+  }
+}
+
+/**
+ * A Homework hand-in file's type from its bytes (spec 7.2): PDF, PNG and JPEG by signature; Word, Excel
+ * and PowerPoint by the parts inside the ZIP; any other ZIP as ZIP; text and CSV by name plus content
+ * that is valid UTF-8 without NUL bytes. Anything else is refused.
+ */
+export async function sniffSubmission(head: Buffer, filename: string, path: string, size: number): Promise<SubmissionKind | null> {
+  const kind = sniffKind(head, filename);
+  if (kind === 'PDF' || kind === 'PNG' || kind === 'JPEG') return kind;
+  if (kind === 'ZIP') {
+    const names = await zipEntryNames(path);
+    if (!names) return null;
+    if (names.includes('[Content_Types].xml')) {
+      if (names.includes('word/document.xml')) return 'DOCX';
+      if (names.includes('xl/workbook.xml')) return 'XLSX';
+      if (names.includes('ppt/presentation.xml')) return 'PPTX';
+    }
+    return 'ZIP';
+  }
+  if (kind !== null && kind !== 'MARKDOWN') return null;
+  const text = /\.txt$/i.test(filename) ? 'TEXT' : /\.csv$/i.test(filename) ? 'CSV' : null;
+  if (!text || size === 0) return null;
+  const fh = await open(path, 'r');
+  try {
+    const buf = Buffer.alloc(size);
+    await fh.read(buf, 0, size, 0);
+    return looksLikeText(buf) ? text : null;
   } finally {
     await fh.close();
   }

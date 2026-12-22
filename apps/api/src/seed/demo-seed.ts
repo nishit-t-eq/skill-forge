@@ -25,6 +25,9 @@ import {
   makeDemoPdf,
   pitchGuided,
   type DemoQuestion,
+  CONSULTATIVE_QUESTIONS,
+  consultativeTest,
+  DATA_REFLECTION_HOMEWORK,
 } from './demo-tests';
 import { seedStarterPackage } from './demo-scorm';
 
@@ -235,6 +238,7 @@ export async function seedDemo(db: DB, opts: SeedOptions = {}): Promise<{ tenant
             question_type: q.type,
             prompt: q.prompt,
             options: JSON.stringify(q.options),
+            rubric: q.written ? JSON.stringify(q.written) : null,
             explanation: q.explanation,
             hint: q.hint,
             points: q.points,
@@ -251,6 +255,7 @@ export async function seedDemo(db: DB, opts: SeedOptions = {}): Promise<{ tenant
     await insertQuestions(SECURITY_QUESTIONS, 0);
     const crmQuestionIds = await insertQuestions(CRM_QUESTIONS, SECURITY_QUESTIONS.length);
     const pitchQuestionIds = await insertQuestions(PITCH_QUESTIONS, SECURITY_QUESTIONS.length + CRM_QUESTIONS.length);
+    const consultativeQuestionIds = await insertQuestions(CONSULTATIVE_QUESTIONS, SECURITY_QUESTIONS.length + CRM_QUESTIONS.length + PITCH_QUESTIONS.length);
     const bank = await loadBank(tx, tenantId);
 
     // Demo PDFs (the Security Awareness handbook and the pitch guide) when the seed has somewhere to store files.
@@ -285,16 +290,19 @@ export async function seedDemo(db: DB, opts: SeedOptions = {}): Promise<{ tenant
     const securityItems: ContentItem[] = handbookId ? [{ assetId: handbookId, role: 'PRIMARY', requiredPct: 100 }] : [];
     const authoredConfig: Record<string, CourseConfig> = {
       // Quizzes issue a certificate when passed (ADR-018): Security Awareness for a year, the AI quiz for good.
-      security: { contentItems: securityItems, test: SECURITY_TEST, flashcards: null, guided: null, certificate: { enabled: true, validMonths: 12 }, scorm: null },
-      crm: { contentItems: [], test: crmTest(crmQuestionIds), flashcards: null, guided: null, certificate: null, scorm: null },
-      objections: { contentItems: [], test: null, flashcards: OBJECTION_DECK, guided: null, certificate: null, scorm: null },
-      pitch: { contentItems: [], test: null, flashcards: null, guided: pitchGuided(pitchQuestionIds, pitchGuideId), certificate: null, scorm: null },
-      aiTools: { contentItems: [], test: null, flashcards: null, guided: null, certificate: { enabled: true, validMonths: null }, scorm: null },
+      security: { contentItems: securityItems, test: SECURITY_TEST, flashcards: null, guided: null, homework: null, certificate: { enabled: true, validMonths: 12 }, scorm: null },
+      crm: { contentItems: [], test: crmTest(crmQuestionIds), flashcards: null, guided: null, homework: null, certificate: null, scorm: null },
+      objections: { contentItems: [], test: null, flashcards: OBJECTION_DECK, guided: null, homework: null, certificate: null, scorm: null },
+      pitch: { contentItems: [], test: null, flashcards: null, guided: pitchGuided(pitchQuestionIds, pitchGuideId), homework: null, certificate: null, scorm: null },
+      aiTools: { contentItems: [], test: null, flashcards: null, guided: null, homework: null, certificate: { enabled: true, validMonths: null }, scorm: null },
+      // Part 4b: written work graded by a person (ADR-025).
+      consultative: { contentItems: [], test: consultativeTest(consultativeQuestionIds), flashcards: null, guided: null, homework: null, certificate: null, scorm: null },
+      dataReflection: { contentItems: [], test: null, flashcards: null, guided: null, homework: DATA_REFLECTION_HOMEWORK, certificate: null, scorm: null },
     };
 
     // Git Fundamentals plays the SCORM 2004 starter package (master spec 5.3) when there is file storage.
     const starter = opts.storage ? await seedStarterPackage(tx, opts.storage, tenantId, lndId) : null;
-    authoredConfig.git = { contentItems: [], test: null, flashcards: null, guided: null, certificate: null, scorm: starter?.ref ?? null };
+    authoredConfig.git = { contentItems: [], test: null, flashcards: null, guided: null, homework: null, certificate: null, scorm: starter?.ref ?? null };
 
     const courseInfo: Record<string, { id: string; versionId: string; moduleType: ModuleType; title: string; maxAttempts: number | null }> = {};
     for (const c of COURSES) {
@@ -307,7 +315,7 @@ export async function seedDemo(db: DB, opts: SeedOptions = {}): Promise<{ tenant
         moduleType: c.moduleType,
         estimatedHours: c.hours,
         passingScore: c.passing,
-        maxAttempts: c.moduleType === 'ASSET_QUIZ' ? 3 : null,
+        maxAttempts: c.moduleType === 'ASSET_QUIZ' || c.moduleType === 'DESCRIPTIVE_EXAM' || c.moduleType === 'HOMEWORK_HELPER' ? 3 : null,
         timeLimitMinutes: c.timeLimit ?? null,
         isProctored: c.proctored ?? false,
         config: authorable ? (authoredConfig[c.key] ?? { contentItems: [] }) : c.config,

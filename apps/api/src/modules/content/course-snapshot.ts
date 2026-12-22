@@ -9,6 +9,7 @@ import {
   type ContentItem,
   type FrozenQuestion,
   type FrozenTest,
+  type HomeworkConfig,
   type ModuleTypeCode,
   type ScormPackageRef,
 } from '@skillforge/shared';
@@ -101,7 +102,11 @@ export function diffSnapshots(
       .join(',');
   if (order(contentItems(prev.config)) !== order(contentItems(next.config)))
     out.push({ field: 'content', label: 'Files reordered' });
-  out.push(...diffTests(testOf(prev.config), testOf(next.config)));
+  const hwPrev = homeworkOf(prev.config);
+  const hwNext = homeworkOf(next.config);
+  // A Homework's test is built from its settings, so its changes are reported once, as Homework changes.
+  if (hwPrev || hwNext) out.push(...diffHomework(hwPrev, hwNext, name));
+  else out.push(...diffTests(testOf(prev.config), testOf(next.config)));
   out.push(...diffFlashcards(deckOf(prev.config), deckOf(next.config)));
   out.push(...diffGuided(stepsOf(prev.config), stepsOf(next.config)));
   out.push(...diffScorm(prev.config.scorm as ScormPackageRef | null | undefined, next.config.scorm as ScormPackageRef | null | undefined));
@@ -175,6 +180,22 @@ export function diffGuided(prev: GuidedStep[] | null, next: GuidedStep[] | null)
     if (!after.has(key)) out.push({ field: 'guided', label: 'Step removed', before: name(s) });
   if (sharedOrder(prev ?? [], before, after) !== sharedOrder(next ?? [], before, after))
     out.push({ field: 'guided', label: 'Steps reordered' });
+  return out;
+}
+
+const homeworkOf = (config: Record<string, unknown>) => (config.homework ?? null) as HomeworkConfig | null;
+
+/** What changed in a Homework (spec 7.1): instructions, starter files and rubric. */
+export function diffHomework(prev: HomeworkConfig | null, next: HomeworkConfig | null, name: (id: string) => string): ChangeSummaryEntry[] {
+  if (!prev || !next) return prev === next ? [] : [{ field: 'homework', label: next ? 'Homework added' : 'Homework removed' }];
+  const out: ChangeSummaryEntry[] = [];
+  if (prev.instructions !== next.instructions) out.push({ field: 'homework', label: 'Instructions changed' });
+  for (const id of next.starterAssetIds) if (!prev.starterAssetIds.includes(id)) out.push({ field: 'homework', label: 'Starter file added', after: name(id) });
+  for (const id of prev.starterAssetIds) if (!next.starterAssetIds.includes(id)) out.push({ field: 'homework', label: 'Starter file removed', before: name(id) });
+  if (prev.written.minWords !== next.written.minWords)
+    out.push({ field: 'homework', label: 'Minimum words', before: prev.written.minWords, after: next.written.minWords });
+  if (canonicalJson(prev.written.items) !== canonicalJson(next.written.items) || prev.written.modelAnswer !== next.written.modelAnswer)
+    out.push({ field: 'homework', label: 'Rubric or model answer changed' });
   return out;
 }
 

@@ -141,7 +141,7 @@ export interface CourseVersionAssetsTable {
   asset_id: string;
 }
 
-export type AssetRole = 'PRIMARY_CONTENT' | 'SUPPLEMENTAL' | 'SCORM_ZIP' | 'VIDEO' | 'PDF' | 'DOC' | 'IMAGE';
+export type AssetRole = 'PRIMARY_CONTENT' | 'SUPPLEMENTAL' | 'SCORM_ZIP' | 'VIDEO' | 'PDF' | 'DOC' | 'IMAGE' | 'SUBMISSION';
 export interface ContentAssetsTable {
   id: string;
   tenant_id: string;
@@ -267,7 +267,7 @@ export interface EnrollmentsTable {
   completed_at: NullableDt;
 }
 
-export type QuestionTypeCode = 'MCQ_SINGLE' | 'MCQ_MULTI' | 'TRUE_FALSE' | 'SHORT_ANSWER' | 'DESCRIPTIVE' | 'CODE' | 'FILE_UPLOAD';
+export type QuestionTypeCode = 'MCQ_SINGLE' | 'MCQ_MULTI' | 'TRUE_FALSE' | 'SHORT_ANSWER' | 'DESCRIPTIVE' | 'CODE' | 'FILE_UPLOAD' | 'WRITTEN';
 
 export interface QuestionBankItemsTable {
   id: string;
@@ -314,9 +314,11 @@ export interface AttemptsTable {
   randomization_seed: string;
   question_order: NullableJson<string[]>;
   draw: NullableJson<{ questionKeys: string[]; optionOrder: Record<string, string[]> }>;
-  answers_json: NullableJson<Record<string, string[]>>;
+  answers_json: NullableJson<Record<string, string[] | string>>;
   graded_by: ColumnType<string | null, string | null | undefined, string | null>;
   grader_notes: ColumnType<string | null, string | null | undefined, string | null>;
+  /** "Returned" for Homework returned for changes (ADR-025). */
+  result_note: ColumnType<string | null, string | null | undefined, string | null>;
   reviewed_at: NullableDt;
   reviewed_by: ColumnType<string | null, string | null | undefined, string | null>;
   /** A reviewer gave this voided attempt back: it does not count against the limit (Q7.3). */
@@ -338,6 +340,26 @@ export interface ReviewDecisionsTable {
   status_after: string;
   previous_decision_id: string | null;
   created_at: ColumnType<Date, Date | string | undefined, never>;
+}
+
+/** Draft points the server suggested and final points a person gave, per rubric item (ADR-025). */
+export interface AttemptRubricScoresTable {
+  attempt_id: string;
+  question_key: string;
+  item_key: string;
+  draft_points: number;
+  final_points: ColumnType<number | null, number | null | undefined, number | null>;
+  updated_at: UpdatedAt;
+}
+
+/** Homework hand-in files of an attempt (content_assets with role SUBMISSION). */
+export interface AttemptFilesTable {
+  id: string;
+  tenant_id: string;
+  attempt_id: string;
+  asset_id: string;
+  sort_order: number;
+  created_at: CreatedAt;
 }
 
 export interface AttemptEventsTable {
@@ -650,6 +672,8 @@ export interface Database {
   attempts: AttemptsTable;
   attempt_events: AttemptEventsTable;
   review_decisions: ReviewDecisionsTable;
+  attempt_rubric_scores: AttemptRubricScoresTable;
+  attempt_files: AttemptFilesTable;
   asset_progress: AssetProgressTable;
   flashcard_progress: FlashcardProgressTable;
   flashcard_sessions: FlashcardSessionsTable;

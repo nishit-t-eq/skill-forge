@@ -5,6 +5,7 @@ import { flashcardDeckSchema } from './flashcards';
 import { guidedConfigSchema } from './guided';
 import { scormPackageRefSchema } from './scorm';
 import { testConfigSchema } from './tests';
+import { homeworkConfigSchema } from './written';
 
 /** Content Studio shared definitions (spec 2026-12-16-content-studio-design, ADR-011/012). */
 
@@ -21,7 +22,20 @@ export const MODULE_TYPES = [
 export type ModuleTypeCode = (typeof MODULE_TYPES)[number];
 
 /** Module types that can be authored in Content Studio today. The others arrive in later parts. */
-export const AUTHORABLE_MODULE_TYPES = ['ASSET_QUIZ', 'PRACTICE_TEST', 'FLASHCARDS', 'GUIDED_LEARNING', 'SCORM_2004', 'SCORM_12'] as const satisfies readonly ModuleTypeCode[];
+export const AUTHORABLE_MODULE_TYPES = [
+  'ASSET_QUIZ',
+  'PRACTICE_TEST',
+  'FLASHCARDS',
+  'GUIDED_LEARNING',
+  'DESCRIPTIVE_EXAM',
+  'HOMEWORK_HELPER',
+  'SCORM_2004',
+  'SCORM_12',
+] as const satisfies readonly ModuleTypeCode[];
+
+/** Course types graded by a person with a rubric through the review queue (Part 4b, ADR-025). */
+export const WRITTEN_MODULE_TYPES = ['DESCRIPTIVE_EXAM', 'HOMEWORK_HELPER'] as const satisfies readonly ModuleTypeCode[];
+export const isWrittenModule = (t: string) => (WRITTEN_MODULE_TYPES as readonly string[]).includes(t);
 export type AuthorableModuleType = (typeof AUTHORABLE_MODULE_TYPES)[number];
 
 export const MODULE_TYPE_LABELS: Record<ModuleTypeCode, string> = {
@@ -30,7 +44,7 @@ export const MODULE_TYPE_LABELS: Record<ModuleTypeCode, string> = {
   ASSET_QUIZ: 'Quiz',
   FLASHCARDS: 'Flashcards',
   PRACTICE_TEST: 'Practice Test',
-  HOMEWORK_HELPER: 'Homework Helper',
+  HOMEWORK_HELPER: 'Homework',
   GUIDED_LEARNING: 'Guided Learning',
   DESCRIPTIVE_EXAM: 'Descriptive Exam',
 };
@@ -88,7 +102,8 @@ export const contentItemSchema = z.object({
 export type ContentItem = z.infer<typeof contentItemSchema>;
 
 /**
- * Draft configuration: the files; for a Quiz or Practice Test the test settings; for Flashcards the deck;
+ * Draft configuration: the files; for a Quiz, Practice Test or Descriptive Exam the test settings;
+ * for Homework the instructions, starter files and rubric; for Flashcards the deck;
  * for Guided Learning the steps; whether passing issues a certificate (ADR-018). Parts that do not apply
  * are null; a certificate that is off is null too.
  */
@@ -97,6 +112,8 @@ export const courseConfigSchema = z.object({
   test: testConfigSchema.nullable().default(null),
   flashcards: flashcardDeckSchema.nullable().default(null),
   guided: guidedConfigSchema.nullable().default(null),
+  /** Homework only (spec 7.1). */
+  homework: homeworkConfigSchema.nullable().default(null),
   certificate: certificateConfigSchema.nullable().default(null),
   /**
    * SCORM courses only: the uploaded package (ADR-026). Set by the package upload, never by a draft

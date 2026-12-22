@@ -30,6 +30,8 @@ const item = (over: Partial<ReviewQueueItem> = {}): ReviewQueueItem => ({
   decision: null,
   canDecide: true,
   canOverride: false,
+  moduleType: 'ASSET_QUIZ',
+  toGrade: false,
   ...over,
 });
 
@@ -57,6 +59,7 @@ const detail = (over: Partial<ReviewDetail> = {}): ReviewDetail => ({
   chain: { intact: true, brokenAt: null },
   answers: [{ key: 'q1', prompt: 'Where may customer data be stored?', type: 'MCQ_SINGLE', points: 1, earned: 1, options: [{ id: 'a', text: 'Approved systems', isCorrect: true, chosen: true }] }],
   history: [],
+  grading: null,
   passMarkReached: true,
   allowedActions: ['APPROVE_PASS', 'CONFIRM_FAIL', 'VOID', 'NOTE'],
   blockedReason: null,

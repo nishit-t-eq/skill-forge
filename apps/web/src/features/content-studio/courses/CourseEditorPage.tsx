@@ -6,6 +6,7 @@ import {
   CERTIFICATE_MIN_MONTHS,
   GUIDED_STEP_LABELS,
   isScormType,
+  isWrittenModule,
   MODULE_TYPE_LABELS,
   updateCourseDetailsSchema,
   updateDraftSchema,
@@ -31,10 +32,12 @@ import { Drawer } from '@/components/ui/Drawer';
 import { StateMessage } from '@/components/ui/StateMessage';
 import { toast } from '@/components/ui/Toast';
 import { api, ApiError } from '@/lib/apiClient';
+import { writtenError } from '../written/RubricEditor';
 import { CardsTab } from './CardsTab';
 import { CourseStatus } from './CoursesPage';
 import { ScormPackageTab } from './ScormPackageTab';
 import { courseApi, courseKeys } from './courseApi';
+import { homeworkFormOf, homeworkInputOf, HomeworkTab, type HomeworkForm } from './HomeworkTab';
 import { StepsTab } from './StepsTab';
 import { TestTab } from './TestTab';
 
@@ -63,6 +66,8 @@ interface Form {
   test: TestConfig | null;
   flashcards: FlashcardDeck | null;
   guided: GuidedConfig | null;
+  /** Homework courses only (ADR-025). */
+  homework: HomeworkForm | null;
   certificateOn: boolean;
   /** Empty: never expires. */
   certificateMonths: string;
@@ -87,6 +92,7 @@ function fromDetail(c: CourseDetail): Form {
     test: c.draft.config.test ?? null,
     flashcards: c.draft.config.flashcards ?? null,
     guided: c.draft.config.guided ?? null,
+    homework: c.draft.config.homework ? homeworkFormOf(c.draft.config.homework) : null,
     certificateOn: !!c.draft.config.certificate?.enabled,
     certificateMonths: text(c.draft.config.certificate?.validMonths ?? null),
   };
@@ -108,6 +114,7 @@ const draftOf = (f: Form) => ({
     test: f.test,
     flashcards: f.flashcards,
     guided: f.guided,
+    homework: f.homework ? homeworkInputOf(f.homework) : null,
     certificate: f.certificateOn ? { enabled: true, validMonths: num(f.certificateMonths) } : null,
   },
   estimatedHours: num(f.estimatedHours),
@@ -117,7 +124,16 @@ const draftOf = (f: Form) => ({
   isProctored: f.isProctored,
 });
 
-type Tab = 'Details' | 'Content' | 'Package' | 'Test' | 'Settings' | 'Cards' | 'Steps' | 'Versions';
+type Tab =
+  | 'Details'
+  | 'Content'
+  | 'Package'
+  | 'Test'
+  | 'Homework'
+  | 'Settings'
+  | 'Cards'
+  | 'Steps'
+  | 'Versions';
 
 /** The tabs a course type uses (spec Part 3 section 9): tabs that do not apply are hidden. */
 export const tabsFor = (moduleType: ModuleTypeCode): Tab[] =>
@@ -127,7 +143,9 @@ export const tabsFor = (moduleType: ModuleTypeCode): Tab[] =>
       ? ['Details', 'Steps', 'Versions']
       : isScormType(moduleType)
         ? ['Details', 'Package', 'Settings', 'Versions']
-        : ['Details', 'Content', 'Test', 'Settings', 'Versions'];
+        : moduleType === 'HOMEWORK_HELPER'
+          ? ['Details', 'Homework', 'Settings', 'Versions']
+          : ['Details', 'Content', 'Test', 'Settings', 'Versions'];
 
 function Field({
   label,
@@ -203,7 +221,7 @@ export function CourseEditorPage() {
   const library = useQuery({
     queryKey: ['assets', '', ''],
     queryFn: ({ signal }) => api.get<AssetItem[]>('/assets', undefined, signal),
-    enabled: tab === 'Content' || tab === 'Cards' || tab === 'Steps',
+    enabled: tab === 'Content' || tab === 'Cards' || tab === 'Steps' || tab === 'Homework',
   });
   const versions = useQuery({
     queryKey: courseKeys.versions(courseId),
@@ -309,6 +327,13 @@ export function CourseEditorPage() {
         return setFormError(
           `Check the certificate: it can be valid for ${CERTIFICATE_MIN_MONTHS} to ${CERTIFICATE_MAX_MONTHS} months, or leave the months empty if it never expires.`,
         );
+      if (issue && issue.path[0] === 'config' && issue.path[1] === 'homework') {
+        return setFormError(
+          issue.path[2] === 'written'
+            ? `Check the homework rubric: ${writtenError(issue.path.slice(2), issue.message)}`
+            : `Check the homework: ${issue.message}`,
+        );
+      }
       if (
         issue &&
         issue.path[0] === 'config' &&
@@ -679,6 +704,15 @@ export function CourseEditorPage() {
             />
           )}
 
+          {tab === 'Homework' && form.homework && (
+            <HomeworkTab
+              homework={form.homework}
+              library={library.data ?? []}
+              names={names}
+              onChange={(homework) => set({ homework })}
+            />
+          )}
+
           {tab === 'Cards' && form.flashcards && (
             <CardsTab
               deck={form.flashcards}
@@ -705,7 +739,9 @@ export function CourseEditorPage() {
                 hint={
                   isScormType(course.data.draft.moduleType)
                     ? 'Used when the package reports a score but not whether the learner passed.'
-                    : 'The score an attempt needs to pass the test.'
+                    : isWrittenModule(course.data.draft.moduleType)
+                      ? 'The share of the rubric points an attempt needs to pass, once graded.'
+                      : 'The score an attempt needs to pass the test.'
                 }
               >
                 <input
@@ -747,7 +783,8 @@ export function CourseEditorPage() {
                   logged.
                 </p>
               </div>
-              {!isScormType(course.data.draft.moduleType) && (
+              {!isScormType(course.data.draft.moduleType) &&
+                course.data.draft.moduleType !== 'HOMEWORK_HELPER' && (
               <Field
                 id={ids.time}
                 label="Time limit (minutes)"
@@ -765,6 +802,7 @@ export function CourseEditorPage() {
               </Field>
               )}
               {course.data.draft.moduleType !== 'PRACTICE_TEST' &&
+                course.data.draft.moduleType !== 'HOMEWORK_HELPER' &&
                 !isScormType(course.data.draft.moduleType) && (
                 <label className="flex items-start gap-2 text-sm text-fg">
                   <input

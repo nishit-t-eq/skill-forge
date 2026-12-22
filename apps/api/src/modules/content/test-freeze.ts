@@ -1,5 +1,9 @@
 import {
+  HOMEWORK_QUESTION_KEY,
   QUESTION_TYPES,
+  rubricTotal,
+  type HomeworkConfig,
+  type WrittenConfig,
   type CertificateConfig,
   type FrozenGuidedStep,
   type GuidedConfig,
@@ -27,6 +31,7 @@ export interface BankQuestion {
   points: number;
   difficulty: Difficulty;
   tags: string[];
+  written: WrittenConfig | null;
 }
 
 /** Every live question of a company, oldest first, so a pool freezes in a stable order. */
@@ -43,6 +48,7 @@ export async function loadBank(db: Kysely<Database>, tenantId: string): Promise<
       'points',
       'difficulty',
       'tags',
+      'rubric',
     ])
     .where('tenant_id', '=', tenantId)
     .where('deleted_at', 'is', null)
@@ -60,8 +66,13 @@ export async function loadBank(db: Kysely<Database>, tenantId: string): Promise<
     points: Number(r.points),
     difficulty: (r.difficulty ?? 'MEDIUM') as Difficulty,
     tags: (r.tags ?? []) as string[],
+    written: r.question_type === 'WRITTEN' && r.rubric ? (r.rubric as WrittenConfig) : null,
   }));
 }
+
+/** Which bank questions a course type may use: written answers for a Descriptive Exam, choice questions elsewhere. */
+export type QuestionKind = 'CHOICE' | 'WRITTEN';
+const fits = (q: BankQuestion, kind: QuestionKind) => (kind === 'WRITTEN') === (q.type === 'WRITTEN');
 
 export function matchesRule(q: BankQuestion, rule: PoolRule): boolean {
   if (rule.difficulty && q.difficulty !== rule.difficulty) return false;
@@ -81,6 +92,7 @@ const frozen = (q: BankQuestion, rule: number | null): FrozenQuestion => ({
   difficulty: q.difficulty,
   tags: [...q.tags],
   rule,
+  ...(q.written ? { written: structuredClone(q.written) } : {}),
 });
 
 /**
@@ -89,8 +101,10 @@ const frozen = (q: BankQuestion, rule: number | null): FrozenQuestion => ({
  */
 export function freezeTest(
   test: TestConfig,
-  bank: BankQuestion[],
+  allBank: BankQuestion[],
+  kind: QuestionKind = 'CHOICE',
 ): { test: FrozenTest; problems: PublishProblem[] } {
+  const bank = allBank.filter((q) => fits(q, kind));
   const settings = {
     selection: test.selection,
     shuffle: test.shuffle,
@@ -106,9 +120,18 @@ export function freezeTest(
       const q = byId.get(id);
       return q ? [frozen(q, null)] : [];
     });
-    const missing = ids.length - questions.length;
+    const wrongKind = ids.filter((id) => !byId.has(id) && allBank.some((q) => q.id === id)).length;
+    const missing = ids.length - questions.length - wrongKind;
     if (ids.length === 0)
       problems.push({ field: 'test', message: 'Add at least one question to the test.' });
+    if (wrongKind > 0)
+      problems.push({
+        field: 'test',
+        message:
+          kind === 'WRITTEN'
+            ? 'A Descriptive Exam uses written answer questions only. Remove the choice questions.'
+            : 'Written answer questions can be used in a Descriptive Exam only. Remove them from this test.',
+      });
     if (missing > 0) {
       problems.push({
         field: 'test',
@@ -147,7 +170,7 @@ export function freezeGuided(
   guided: GuidedConfig,
   bank: BankQuestion[],
 ): { guided: { steps: FrozenGuidedStep[] }; problems: PublishProblem[] } {
-  const byId = new Map(bank.map((q) => [q.id, q]));
+  const byId = new Map(bank.filter((q) => fits(q, 'CHOICE')).map((q) => [q.id, q]));
   const problems: PublishProblem[] = [];
   const steps = guided.steps.map((step, i): FrozenGuidedStep => {
     if (step.type !== 'CHECKPOINT') return step;
@@ -170,6 +193,34 @@ export function freezeGuided(
 }
 
 /**
+ * A Homework freezes as a test with one written question (ADR-025): the instructions are its prompt and
+ * the rubric its written part, so attempts, answer saves, limits and grading reuse the test engine.
+ */
+export function homeworkTest(homework: HomeworkConfig): FrozenTest {
+  return {
+    selection: { mode: 'FIXED', questionIds: [] },
+    shuffle: false,
+    revealRule: 'NEVER',
+    hintsAllowed: false,
+    questions: [
+      {
+        key: HOMEWORK_QUESTION_KEY,
+        type: 'WRITTEN',
+        prompt: homework.instructions,
+        options: [],
+        explanation: null,
+        hint: null,
+        points: rubricTotal(homework.written.items),
+        difficulty: 'MEDIUM',
+        tags: [],
+        rule: null,
+        written: structuredClone(homework.written),
+      },
+    ],
+  };
+}
+
+/**
  * The snapshot a draft would publish: the test settings and checkpoints with their frozen questions.
  * Parts that are null or missing (test, flashcards, guided) are left out, so versions published before
  * those parts existed keep the same hash. The certificate setting is kept only when it is on (ADR-018),
@@ -179,16 +230,20 @@ export function publishSnapshot(
   draft: CourseSnapshot,
   bank: BankQuestion[],
 ): { snapshot: CourseSnapshot; problems: PublishProblem[] } {
-  const { test, flashcards, guided, certificate, ...rest } = draft.config as Record<string, unknown> & {
+  const { test, flashcards, guided, certificate, homework, ...rest } = draft.config as Record<string, unknown> & {
     test?: TestConfig | null;
     flashcards?: unknown;
     guided?: GuidedConfig | null;
     certificate?: CertificateConfig | null;
+    homework?: HomeworkConfig | null;
   };
   const config: Record<string, unknown> = { ...rest };
   const problems: PublishProblem[] = [];
-  if (test) {
-    const out = freezeTest(test, bank);
+  if (homework) {
+    config.homework = homework;
+    config.test = homeworkTest(homework);
+  } else if (test) {
+    const out = freezeTest(test, bank, draft.moduleType === 'DESCRIPTIVE_EXAM' ? 'WRITTEN' : 'CHOICE');
     config.test = out.test;
     problems.push(...out.problems);
   }

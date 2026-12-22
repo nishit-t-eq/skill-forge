@@ -1,4 +1,4 @@
-import type { AttemptAnswers, LearnerAttempt, LearnerQuestion } from '@skillforge/shared';
+import { HOMEWORK_QUESTION_KEY, type AttemptAnswers, type LearnerAttempt, type LearnerQuestion } from '@skillforge/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ArrowRight, Ban, CircleCheck, CircleX, Clock, Hourglass, Lightbulb, Maximize, ShieldCheck, TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -14,6 +14,7 @@ import { attemptsText } from './CoursePlayerPage';
 import { learningApi, learningKeys } from './learningApi';
 import { forgetSessionId, leaveFullscreen, sessionIdFor } from './proctoring/examSession';
 import { useProctoring, type Proctoring } from './proctoring/useProctoring';
+import { GradedWork, HomeworkHandIn, useTextSaver, WrittenAnswer, type TextSaveState } from './WrittenWork';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const clock = (ms: number) => {
@@ -43,15 +44,34 @@ function QuestionView({
   total,
   chosen,
   onChoose,
+  text,
+  onText,
+  saveState,
 }: {
   q: LearnerQuestion;
   index: number;
   total: number;
   chosen: string[];
   onChoose: (ids: string[]) => void;
+  text: string;
+  onText: (text: string) => void;
+  saveState: TextSaveState;
 }) {
   const [showHint, setShowHint] = useState(false);
   const multi = q.type === 'MCQ_MULTI';
+  if (q.type === 'WRITTEN') {
+    return (
+      <div className="space-y-4" data-question-key={q.key}>
+        <div className="space-y-1">
+          <p className="text-xs font-semibold uppercase tracking-wide text-fg-secondary">
+            Question {index + 1} of {total} · {q.points} point{q.points === 1 ? '' : 's'}
+          </p>
+          <p className="whitespace-pre-wrap text-lg text-fg">{q.prompt}</p>
+        </div>
+        <WrittenAnswer q={q} value={text} onChange={onText} saveState={saveState} label={`Your answer to question ${index + 1}`} />
+      </div>
+    );
+  }
   return (
     <fieldset className="space-y-4" data-question-key={q.key}>
       <legend className="space-y-1">
@@ -103,14 +123,16 @@ const backLink = (enrollmentId: string) => (
 
 /** Under review or voided: the status only, never the integrity score or the events (Q7.5). */
 function HeldResult({ a, enrollmentId }: { a: LearnerAttempt; enrollmentId: string }) {
-  const review = a.status === 'NEEDS_REVIEW';
+  const review = a.status === 'NEEDS_REVIEW' || a.status === 'GRADING';
   return (
     <Card className="space-y-3 p-6 text-center">
       {review ? <Hourglass size={40} className="mx-auto text-brand" aria-hidden="true" /> : <Ban size={40} className="mx-auto text-pill-review-fg" aria-hidden="true" />}
-      <h1 className="text-2xl font-semibold text-fg">{review ? 'Under review' : 'Voided'}</h1>
+      <h1 className="text-2xl font-semibold text-fg">{a.status === 'GRADING' ? 'Handed in' : review ? 'Under review' : 'Voided'}</h1>
       <p className="mx-auto max-w-md text-sm text-fg">
-        {review
-          ? 'Your manager will review this attempt. You will see your result once they have decided.'
+        {a.status === 'GRADING'
+          ? 'Your work is waiting to be graded. You will see your points and feedback once it has been graded.'
+          : review
+            ? 'Your manager will review this attempt. You will see your result once they have decided.'
           : a.givenBack
             ? 'This attempt was voided and given back to you: it does not count against your attempts.'
             : 'This attempt was voided. It counts as one of your attempts.'}
@@ -124,7 +146,8 @@ function HeldResult({ a, enrollmentId }: { a: LearnerAttempt; enrollmentId: stri
 
 function Result({ a, enrollmentId }: { a: LearnerAttempt; enrollmentId: string }) {
   const reviewOf = new Map((a.review ?? []).map((r) => [r.key, r]));
-  if (a.status === 'NEEDS_REVIEW' || a.status === 'VOIDED') return <HeldResult a={a} enrollmentId={enrollmentId} />;
+  if (a.status === 'NEEDS_REVIEW' || a.status === 'VOIDED' || a.status === 'GRADING') return <HeldResult a={a} enrollmentId={enrollmentId} />;
+  const returned = a.resultNote === 'Returned';
   return (
     <div className="space-y-4">
       <Card className="space-y-3 p-6 text-center">
@@ -133,7 +156,8 @@ function Result({ a, enrollmentId }: { a: LearnerAttempt; enrollmentId: string }
         ) : (
           <CircleX size={40} className="mx-auto text-pill-review-fg" aria-hidden="true" />
         )}
-        <h1 className="text-2xl font-semibold text-fg">{a.passed ? 'You passed' : 'Not passed this time'}</h1>
+        <h1 className="text-2xl font-semibold text-fg">{a.passed ? 'You passed' : returned ? 'Returned for changes' : 'Not passed this time'}</h1>
+        {returned && <p className="mx-auto max-w-md text-sm text-fg">Read the feedback below, then try again from the course page. Your next attempt starts from this hand-in.</p>}
         <p className="text-4xl font-semibold text-fg">{a.score}%</p>
         {a.result && (
           <p className="text-sm text-fg-secondary">
@@ -143,13 +167,15 @@ function Result({ a, enrollmentId }: { a: LearnerAttempt; enrollmentId: string }
         {a.autoSubmitted && <p className="text-sm text-fg-secondary">The time ran out, so your saved answers were submitted.</p>}
         {backLink(enrollmentId)}
       </Card>
-      {a.review ? (
+      {a.grading && <GradedWork a={a} grading={a.grading} />}
+      {a.grading ? null : a.review ? (
         <Card className="space-y-4 p-4">
           <h2 className="text-lg font-semibold text-fg">Answers</h2>
           <ol className="space-y-4">
             {a.questions.map((q, i) => {
               const r = reviewOf.get(q.key);
-              const mine = a.answers[q.key] ?? [];
+              const given = a.answers[q.key];
+              const mine = Array.isArray(given) ? given : [];
               return (
                 <li key={q.key} className="space-y-2 border-t border-border-subtle pt-3 first:border-0 first:pt-0">
                   <p className="text-base text-fg">
@@ -238,8 +264,14 @@ export function TestPlayerPage() {
   const submittedOnTimeout = useRef(false);
   const proctoredOpen = !!query.data?.proctored && query.data.status === 'IN_PROGRESS';
 
+  // Answers load once per attempt: later cache updates (a saved answer, an added file) must not
+  // overwrite what the person typed since.
+  const loadedFor = useRef<string | null>(null);
   useEffect(() => {
-    if (query.data) setAnswers(query.data.answers);
+    if (query.data && loadedFor.current !== query.data.id) {
+      loadedFor.current = query.data.id;
+      setAnswers(query.data.answers);
+    }
   }, [query.data]);
 
   useEffect(() => {
@@ -268,7 +300,8 @@ export function TestPlayerPage() {
   };
   const submit = useMutation({
     mutationFn: async () => {
-      // Every recorded event reaches the server before it scores the attempt.
+      // Written answers typed last, and every recorded event, reach the server before it scores the attempt.
+      if (!(await text.flush())) throw new Error('Your last changes were not saved. Please try again.');
       if (examSession) await proctoring.flush();
       return learningApi.submit(attemptId, examSession);
     },
@@ -282,6 +315,20 @@ export function TestPlayerPage() {
       toast.error(err instanceof ApiError ? err.message : 'Could not submit. Please try again.');
     },
   });
+
+  const saveError = (err: unknown) => {
+    if (duplicate(err)) return proctoring.block();
+    if (err instanceof ApiError && err.code === 'ATTEMPT_TIME_UP') {
+      submit.mutate();
+      return;
+    }
+    toast.error(err instanceof ApiError ? err.message : 'Your answer was not saved. Keep this page open and try again.');
+  };
+  // Written answers save as the person types (ADR-025).
+  const text = useTextSaver(async (key, value) => {
+    await learningApi.saveText(attemptId, key, value, examSession);
+    queryClient.setQueryData<LearnerAttempt>(learningKeys.attempt(attemptId), (old) => (old ? { ...old, answers: { ...old.answers, [key]: value } } : old));
+  }, saveError);
 
   const save = useMutation({
     mutationFn: ({ key, ids }: { key: string; ids: string[] }) => learningApi.saveAnswer(attemptId, key, ids, examSession),
@@ -320,13 +367,38 @@ export function TestPlayerPage() {
   if (a.proctored && !sessionId) return <div role="status" aria-label="Loading the exam" className="skeleton h-96" />;
 
   const q = a.questions[index]!;
-  const answered = (key: string) => (answers[key]?.length ?? 0) > 0;
+  const answered = (key: string) => {
+    const v = answers[key];
+    return typeof v === 'string' ? v.trim().length > 0 : (v?.length ?? 0) > 0;
+  };
+  const textOf = (key: string) => {
+    const v = answers[key];
+    return typeof v === 'string' ? v : '';
+  };
+  const write = (value: string) => {
+    setAnswers((prev) => ({ ...prev, [q.key]: value }));
+    text.change(q.key, value);
+  };
   const unanswered = a.questions.map((x, i) => ({ x, i })).filter(({ x }) => !answered(x.key));
   const choose = (ids: string[]) => {
     if (a.proctored && answered(q.key)) proctoring.record({ type: 'ANSWER_CHANGED', at: new Date().toISOString(), questionKey: q.key });
     setAnswers((prev) => ({ ...prev, [q.key]: ids }));
     save.mutate({ key: q.key, ids });
   };
+
+  if (a.questions.length === 1 && q.key === HOMEWORK_QUESTION_KEY) {
+    return (
+      <div className="space-y-4">
+        <header className="flex flex-wrap items-center gap-3">
+          {backLink(enrollmentId)}
+          <span className="text-sm text-fg-secondary">
+            Attempt {a.attemptNumber} · {attemptsText(a.attemptsUsed, a.allowedAttempts)}
+          </span>
+        </header>
+        <HomeworkHandIn a={a} enrollmentId={enrollmentId} text={textOf(q.key)} onText={write} saveState={text.state} handingIn={submit.isPending} onHandIn={() => submit.mutate()} />
+      </div>
+    );
+  }
 
   return (
     <form
@@ -389,14 +461,24 @@ export function TestPlayerPage() {
               )}
               <div className="flex gap-2">
                 <Button onClick={() => setReviewing(false)}>Keep working</Button>
-                <Button variant="primary" disabled={submit.isPending || save.isPending} onClick={() => submit.mutate()}>
+                <Button variant="primary" disabled={submit.isPending || save.isPending || text.state === 'saving'} onClick={() => submit.mutate()}>
                   Submit answers
                 </Button>
               </div>
             </div>
           ) : (
             <div className="space-y-6">
-              <QuestionView key={q.key} q={q} index={index} total={a.questions.length} chosen={answers[q.key] ?? []} onChoose={choose} />
+              <QuestionView
+                key={q.key}
+                q={q}
+                index={index}
+                total={a.questions.length}
+                chosen={Array.isArray(answers[q.key]) ? (answers[q.key] as string[]) : []}
+                onChoose={choose}
+                text={textOf(q.key)}
+                onText={write}
+                saveState={text.state}
+              />
               <div className="flex items-center justify-between">
                 <Button disabled={index === 0} onClick={() => setIndex(index - 1)}>
                   <ArrowLeft size={14} aria-hidden="true" /> Previous

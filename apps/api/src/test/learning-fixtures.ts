@@ -15,7 +15,7 @@ export interface FileSpec {
 
 export interface CourseSpec {
   title: string;
-  moduleType?: 'ASSET_QUIZ' | 'PRACTICE_TEST';
+  moduleType?: 'ASSET_QUIZ' | 'PRACTICE_TEST' | 'DESCRIPTIVE_EXAM';
   files?: FileSpec[];
   questions?: Record<string, unknown>[];
   test?: Omit<TestConfig, 'selection'> & { selection?: TestConfig['selection'] };

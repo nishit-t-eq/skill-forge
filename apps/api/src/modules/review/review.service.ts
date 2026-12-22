@@ -1,6 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
+  countWords,
   INTEGRITY_EVENT_LABELS,
+  isWrittenModule,
+  percentOf,
+  RETURNED_NOTE,
   REVIEW_ESCALATION_WORKING_DAYS,
   gradeAttempt,
   isPassingScore,
@@ -9,6 +13,9 @@ import {
   type AttemptAnswers,
   type AttemptDraw,
   type FrozenTest,
+  type GradeInput,
+  type GradingView,
+  type ReturnInput,
   type IntegrityVerdict,
   type ReviewAction,
   type ReviewDecisionInput,
@@ -35,8 +42,10 @@ import { ScopeService, type Visibility } from '../iam/scope.service';
 import { policyFor, scoredEvents } from '../integrity/integrity-scoring';
 import { verifyChain } from '../learning/attempt-events';
 import { attemptsUsed } from '../learning/attempt-count';
+import { attemptFiles, rubricScores } from '../learning/attempt-files';
 import { nextEnrollmentStatus } from '../learning/attempt.service';
 import { LearningService } from '../learning/learning.service';
+import { linkedFile } from '../homework/submission-download';
 
 /** Reason written on a certificate revoked because L&D changed an approved pass (spec 5.3). */
 export const OVERRIDE_REVOKE_REASON = 'Review decision changed';
@@ -64,6 +73,9 @@ interface Row {
   course_title: string;
   version_number: number;
   passing_score: number | null;
+  module_type: string;
+  result_note: string | null;
+  grader_notes: string | null;
 }
 
 interface DecisionRow {
@@ -94,6 +106,8 @@ interface Assessed {
   canDecide: boolean;
   canOverride: boolean;
   blockedReason: string | null;
+  /** Written work graded through `grade`/`return` rather than the integrity decisions (ADR-025). */
+  gradeFlow: boolean;
 }
 
 const iso = (d: Date | string | null) => (d ? new Date(d).toISOString() : null);
@@ -133,7 +147,7 @@ export class ReviewService {
     const all = await this.visibleItems(actor, q.filter);
     const items = all.filter((a) => this.matches(actor, a, q.filter));
     // Waiting work oldest first; history newest first.
-    const sorted = q.filter === 'waiting' || q.filter === 'overdue' ? items : [...items].reverse();
+    const sorted = q.filter === 'waiting' || q.filter === 'overdue' || q.filter === 'grade' ? items : [...items].reverse();
     const page = sorted.slice((q.page - 1) * q.pageSize, q.page * q.pageSize);
     return { filter: q.filter, items: page.map((a) => this.toItem(a)), total: items.length, page: q.page, pageSize: q.pageSize };
   }
@@ -178,7 +192,7 @@ export class ReviewService {
     const integrity = policy ? scoreIntegrity(await scoredEvents(this.db, attemptId), policy.rules, { questionCount: draw?.questionKeys.length ?? 0 }) : null;
     const passMarkReached = r.score != null && isPassingScore(Number(r.score), r.passing_score == null ? null : Number(r.passing_score));
     const allowedActions: ReviewAction[] = [];
-    if (a.canDecide || a.canOverride) {
+    if (!a.gradeFlow && (a.canDecide || a.canOverride)) {
       if (passMarkReached) allowedActions.push('APPROVE_PASS');
       allowedActions.push('CONFIRM_FAIL', 'VOID');
     }
@@ -207,7 +221,7 @@ export class ReviewService {
       chain: { intact: brokenAt === null, brokenAt },
       answers: (draw?.questionKeys ?? []).flatMap((key) => {
         const q = byKey.get(key);
-        if (!q) return [];
+        if (!q || q.written) return [];
         const chosen = new Set(answers[key] ?? []);
         return [
           {
@@ -227,6 +241,45 @@ export class ReviewService {
       certificate: certificate
         ? { id: certificate.id, status: certificate.revoked_at ? 'REVOKED' : certificate.expires_at && new Date(certificate.expires_at) <= now ? 'EXPIRED' : 'VALID' }
         : null,
+      grading: isWrittenModule(r.module_type) && test && draw ? await this.gradingView(a, test, draw, answers) : null,
+    };
+  }
+
+  /** The grading panel: answers, model answers, keywords, draft and final points, files (reviewers only). */
+  private async gradingView(a: Assessed, test: FrozenTest, draw: AttemptDraw, answers: AttemptAnswers): Promise<GradingView> {
+    const r = a.row;
+    const [scores, files] = await Promise.all([rubricScores(this.db, r.attempt_id), attemptFiles(this.db, [r.attempt_id])]);
+    const byKey = new Map(test.questions.map((q) => [q.key, q]));
+    const questions = draw.questionKeys.flatMap((key) => {
+      const q = byKey.get(key);
+      if (!q?.written) return [];
+      const text = answers[key];
+      const answer = typeof text === 'string' ? text : '';
+      return [
+        {
+          questionKey: key,
+          prompt: q.prompt,
+          modelAnswer: q.written.modelAnswer,
+          minWords: q.written.minWords,
+          answer,
+          wordCount: countWords(answer),
+          items: q.written.items.map((i) => {
+            const s = scores.find((x) => x.questionKey === key && x.itemKey === i.key);
+            return { itemKey: i.key, label: i.label, maxPoints: i.maxPoints, keywords: i.keywords, draftPoints: s?.draftPoints ?? null, finalPoints: s?.finalPoints ?? null };
+          }),
+        },
+      ];
+    });
+    return {
+      kind: r.module_type === 'HOMEWORK_HELPER' ? 'HOMEWORK_HELPER' : 'DESCRIPTIVE_EXAM',
+      questions,
+      files: files.get(r.attempt_id) ?? [],
+      pointsPossible: Math.round(questions.reduce((s, q) => s + q.items.reduce((t, i) => t + i.maxPoints, 0), 0) * 100) / 100,
+      feedback: r.grader_notes,
+      resultNote: r.result_note,
+      integrityDecisionNeeded: a.gradeFlow && r.integrity_verdict === 'REVIEW' && !a.current,
+      canGrade: a.gradeFlow && (a.canDecide || (a.canOverride && a.current?.action === 'GRADE')),
+      canReturn: a.gradeFlow && r.module_type === 'HOMEWORK_HELPER' && a.canDecide,
     };
   }
 
@@ -239,6 +292,7 @@ export class ReviewService {
       await ctx.tx.selectFrom('attempts').select('id').where('id', '=', attemptId).forUpdate().executeTakeFirst();
       const a = await this.assessOne(actor, ctx.tx, attemptId);
       if (input.action === 'NOTE') return this.addNote(ctx, actor, a, input.note);
+      if (a.gradeFlow) throw AppError.conflict('USE_GRADING', 'Written work is decided by grading it. Use Grade or Return for changes.');
       await this.applyDecision(ctx, actor, a, input);
     });
     return this.detail(actor, attemptId);
@@ -307,41 +361,7 @@ export class ReviewService {
       .execute();
     const usedAfter = await attemptsUsed(ctx.tx, r.enrollment_id);
 
-    // Enrollment, certificate and assignment follow the decision.
-    const e = await this.learning.enrollment(null, r.enrollment_id, ctx.tx);
-    const enrollmentBefore = e.status;
-    let certificateRevoked: string | null = null;
-    let enrollmentAfter = enrollmentBefore;
-    if (action === 'APPROVE_PASS') {
-      if (e.status !== 'PASSED') {
-        enrollmentAfter = 'PASSED';
-        await ctx.tx.updateTable('enrollments').set({ status: 'PASSED', progress_pct: 100, completed_at: now }).where('id', '=', e.id).execute();
-        await this.learning.completed(ctx, e, r.attempt_id);
-      }
-    } else {
-      if (r.status === 'PASSED') certificateRevoked = await this.revokeFor(ctx, actor, r);
-      const others = await ctx.tx
-        .selectFrom('attempts')
-        .select('status')
-        .where('enrollment_id', '=', e.id)
-        .where('id', '!=', r.attempt_id)
-        .where('status', 'in', ['PASSED', 'IN_PROGRESS', 'NEEDS_REVIEW'])
-        .execute();
-      const passedElsewhere = others.some((o) => o.status === 'PASSED');
-      const pending = others.some((o) => o.status !== 'PASSED');
-      enrollmentAfter = passedElsewhere ? 'PASSED' : nextEnrollmentStatus({ status: 'IN_PROGRESS', allowedAttempts: e.allowedAttempts }, statusAfter, usedAfter, pending);
-      if (enrollmentAfter !== enrollmentBefore) {
-        await ctx.tx
-          .updateTable('enrollments')
-          .set({ status: enrollmentAfter, ...(enrollmentBefore === 'PASSED' ? { completed_at: null } : {}) })
-          .where('id', '=', e.id)
-          .execute();
-        if (enrollmentBefore === 'PASSED') {
-          // The assignment is no longer complete.
-          await ctx.tx.updateTable('assignments').set({ status: 'ACTIVE' }).where('id', '=', e.assignmentId).where('status', '=', 'COMPLETED').execute();
-        }
-      }
-    }
+    const { e, enrollmentBefore, enrollmentAfter, certificateRevoked } = await this.settle(ctx, actor, r, statusAfter, usedAfter, now);
 
     await ctx.audit({
       action: override ? 'review.override' : 'review.decide',
@@ -377,6 +397,269 @@ export class ReviewService {
     }
   }
 
+  /**
+   * The enrollment, certificate and assignment follow a decision: a pass completes the course (and issues
+   * the certificate); anything else revokes a certificate this attempt earned and moves the enrollment on.
+   */
+  private async settle(ctx: UowContext, actor: Actor, r: Row, statusAfter: AttemptStatus, usedAfter: number, now: Date) {
+    const e = await this.learning.enrollment(null, r.enrollment_id, ctx.tx);
+    const enrollmentBefore = e.status;
+    let certificateRevoked: string | null = null;
+    let enrollmentAfter = enrollmentBefore;
+    if (statusAfter === 'PASSED') {
+      if (e.status !== 'PASSED') {
+        enrollmentAfter = 'PASSED';
+        await ctx.tx.updateTable('enrollments').set({ status: 'PASSED', progress_pct: 100, completed_at: now }).where('id', '=', e.id).execute();
+        await this.learning.completed(ctx, e, r.attempt_id);
+      }
+    } else {
+      if (r.status === 'PASSED') certificateRevoked = await this.revokeFor(ctx, actor, r);
+      const others = await ctx.tx
+        .selectFrom('attempts')
+        .select('status')
+        .where('enrollment_id', '=', e.id)
+        .where('id', '!=', r.attempt_id)
+        .where('status', 'in', ['PASSED', 'IN_PROGRESS', 'NEEDS_REVIEW', 'GRADING'])
+        .execute();
+      const passedElsewhere = others.some((o) => o.status === 'PASSED');
+      const pending = others.some((o) => o.status !== 'PASSED');
+      enrollmentAfter = passedElsewhere ? 'PASSED' : nextEnrollmentStatus({ status: 'IN_PROGRESS', allowedAttempts: e.allowedAttempts }, statusAfter, usedAfter, pending);
+      if (enrollmentAfter !== enrollmentBefore) {
+        await ctx.tx
+          .updateTable('enrollments')
+          .set({ status: enrollmentAfter, ...(enrollmentBefore === 'PASSED' ? { completed_at: null } : {}) })
+          .where('id', '=', e.id)
+          .execute();
+        if (enrollmentBefore === 'PASSED') {
+          // The assignment is no longer complete.
+          await ctx.tx.updateTable('assignments').set({ status: 'ACTIVE' }).where('id', '=', e.assignmentId).where('status', '=', 'COMPLETED').execute();
+        }
+      }
+    }
+    return { e, enrollmentBefore, enrollmentAfter, certificateRevoked };
+  }
+
+  // ---- Grading written work (Part 4b, ADR-025) ----
+
+  /** Locks the enrollment, then the attempt (as in submit), and assesses it for this viewer. */
+  private async lockAndAssess(ctx: UowContext, actor: Actor, attemptId: string): Promise<Assessed> {
+    const head = await ctx.tx.selectFrom('attempts').select('enrollment_id').where('id', '=', attemptId).executeTakeFirst();
+    if (!head) throw AppError.notFound('Attempt');
+    await ctx.tx.selectFrom('enrollments').select('id').where('id', '=', head.enrollment_id).forUpdate().executeTakeFirst();
+    await ctx.tx.selectFrom('attempts').select('id').where('id', '=', attemptId).forUpdate().executeTakeFirst();
+    return this.assessOne(actor, ctx.tx, attemptId);
+  }
+
+  /**
+   * Finalizes the grade of written work (spec 6.3, Q7.9/Q7.10): final points per rubric item and feedback
+   * set PASSED or FAILED from the total and the pass mark. When the attempt is also flagged for integrity
+   * review, the same request settles it (one decision). L&D can change a grade later with new points.
+   */
+  async grade(actor: Actor, meta: RequestMeta, attemptId: string, input: GradeInput): Promise<ReviewDetail> {
+    await this.uow.run(toUowActor(actor), meta, async (ctx) => {
+      const a = await this.lockAndAssess(ctx, actor, attemptId);
+      const r = a.row;
+      if (!a.gradeFlow) throw AppError.conflict('NOT_WRITTEN_WORK', 'This attempt has no written work to grade.');
+      const override = !!a.current;
+      if (override) {
+        if (!a.canOverride) throw AppError.conflict('ALREADY_DECIDED', 'This work has already been graded. An L&D Admin can change the grade.');
+        if (a.current!.action === 'RETURN') throw AppError.conflict('RETURNED', 'This homework was returned for changes. Grade the next attempt instead.');
+      } else if (!a.canDecide) {
+        throw AppError.conflict('WAITING_FOR_MANAGER', a.blockedReason ?? 'You cannot grade this work.');
+      }
+      const integrityNeeded = r.integrity_verdict === 'REVIEW' && !override;
+      if (integrityNeeded && !input.integrity) {
+        throw AppError.unprocessable('INTEGRITY_DECISION_REQUIRED', 'This attempt was also flagged by the exam integrity checks. Decide on it with the grade.');
+      }
+      if (!integrityNeeded && input.integrity) throw AppError.unprocessable('NO_INTEGRITY_FLAG', 'This attempt needs no integrity decision.');
+
+      const { test, draw } = await this.writtenTest(ctx.tx, attemptId);
+      const expected = draw.questionKeys.flatMap((key) => (test.questions.find((q) => q.key === key)?.written?.items ?? []).map((item) => ({ key, item })));
+      const given = new Map(input.items.map((i) => [`${i.questionKey}/${i.itemKey}`, i.points]));
+      if (given.size !== input.items.length || given.size !== expected.length || expected.some((x) => !given.has(`${x.key}/${x.item.key}`))) {
+        throw AppError.unprocessable('GRADE_INCOMPLETE', 'Give points for every rubric item, once each.');
+      }
+      const tooHigh = expected.find((x) => given.get(`${x.key}/${x.item.key}`)! > x.item.maxPoints);
+      if (tooHigh) throw AppError.unprocessable('POINTS_TOO_HIGH', `“${tooHigh.item.label}” is worth at most ${tooHigh.item.maxPoints} points.`);
+
+      const earned = Math.round(input.items.reduce((s, i) => s + i.points, 0) * 100) / 100;
+      const possible = Math.round(expected.reduce((s, x) => s + x.item.maxPoints, 0) * 100) / 100;
+      const score = percentOf(earned, possible);
+      const passingScore = r.passing_score == null ? null : Number(r.passing_score);
+      const reached = isPassingScore(score, passingScore);
+      const statusAfter: AttemptStatus = input.integrity === 'VOID' ? 'VOIDED' : input.integrity === 'CONFIRM_FAIL' || !reached ? 'FAILED' : 'PASSED';
+      const giveBack = input.integrity === 'VOID' && !!input.giveBack;
+      const now = clock.now();
+      const usedBefore = await attemptsUsed(ctx.tx, r.enrollment_id);
+      for (const x of expected) {
+        const points = given.get(`${x.key}/${x.item.key}`)!;
+        await ctx.tx
+          .insertInto('attempt_rubric_scores')
+          .values({ attempt_id: r.attempt_id, question_key: x.key, item_key: x.item.key, draft_points: 0, final_points: points })
+          .onDuplicateKeyUpdate({ final_points: points })
+          .execute();
+      }
+      await ctx.tx
+        .updateTable('attempts')
+        .set({
+          status: statusAfter,
+          score,
+          passed: statusAfter === 'PASSED',
+          grader_notes: input.feedback,
+          graded_by: actor.userId,
+          result_note: null,
+          attempt_given_back: giveBack ? 1 : 0,
+          reviewed_at: now,
+          reviewed_by: actor.userId,
+        })
+        .where('id', '=', r.attempt_id)
+        .execute();
+      const decisionId = newId();
+      const decidedAs: ReviewerRole = override ? 'LND' : a.role!;
+      await ctx.tx
+        .insertInto('review_decisions')
+        .values({
+          id: decisionId,
+          tenant_id: actor.tenantId,
+          attempt_id: r.attempt_id,
+          action: 'GRADE',
+          decided_by: actor.userId,
+          decided_as: decidedAs,
+          note: input.feedback,
+          give_back: giveBack ? 1 : 0,
+          status_before: r.status,
+          status_after: statusAfter,
+          previous_decision_id: a.current?.id ?? null,
+          created_at: now,
+        })
+        .execute();
+      const usedAfter = await attemptsUsed(ctx.tx, r.enrollment_id);
+      const settled = await this.settle(ctx, actor, r, statusAfter, usedAfter, now);
+      await ctx.audit({
+        action: override ? 'review.grade_override' : 'review.grade',
+        resourceType: 'attempt',
+        resourceId: r.attempt_id,
+        details: {
+          decisionId,
+          decidedAs,
+          feedback: input.feedback,
+          employeeId: r.person_id,
+          employeeName: r.person_name,
+          courseId: r.course_id,
+          courseTitle: r.course_title,
+          attemptNumber: r.attempt_number,
+          points: input.items,
+          pointsEarned: earned,
+          pointsPossible: possible,
+          score,
+          passingScore,
+          statusBefore: r.status,
+          statusAfter,
+          integrityScore: r.integrity_score,
+          integrityVerdict: r.integrity_verdict,
+          integrityDecision: input.integrity ?? null,
+          givenBack: giveBack,
+          attemptsUsedBefore: usedBefore,
+          attemptsUsed: usedAfter,
+          allowedAttempts: settled.e.allowedAttempts,
+          enrollmentStatusBefore: settled.enrollmentBefore,
+          enrollmentStatusAfter: settled.enrollmentAfter,
+          previousDecisionId: a.current?.id ?? null,
+          previousDecision: a.current?.action ?? null,
+          certificateRevoked: settled.certificateRevoked,
+        },
+      });
+      if (override) {
+        await ctx.emit({ aggregateType: 'attempt', aggregateId: r.attempt_id, eventType: 'review.overridden', payload: { attemptId: r.attempt_id, decisionId } });
+      }
+    });
+    return this.detail(actor, attemptId);
+  }
+
+  /**
+   * Returns Homework for changes (spec 7.3, Q7.13): the attempt ends FAILED with result "Returned" and the
+   * feedback; the next attempt starts pre-filled. It counts toward the attempt limit; give-back does not apply.
+   */
+  async returnForChanges(actor: Actor, meta: RequestMeta, attemptId: string, input: ReturnInput): Promise<ReviewDetail> {
+    await this.uow.run(toUowActor(actor), meta, async (ctx) => {
+      const a = await this.lockAndAssess(ctx, actor, attemptId);
+      const r = a.row;
+      if (!a.gradeFlow || r.module_type !== 'HOMEWORK_HELPER') throw AppError.conflict('NOT_HOMEWORK', 'Only homework can be returned for changes.');
+      if (a.current) throw AppError.conflict('ALREADY_DECIDED', 'This work has already been graded or returned.');
+      if (!a.canDecide) throw AppError.conflict('WAITING_FOR_MANAGER', a.blockedReason ?? 'You cannot return this work.');
+      const now = clock.now();
+      const usedBefore = await attemptsUsed(ctx.tx, r.enrollment_id);
+      await ctx.tx
+        .updateTable('attempts')
+        .set({ status: 'FAILED', passed: false, score: null, result_note: RETURNED_NOTE, grader_notes: input.feedback, graded_by: actor.userId, reviewed_at: now, reviewed_by: actor.userId })
+        .where('id', '=', r.attempt_id)
+        .execute();
+      const decisionId = newId();
+      await ctx.tx
+        .insertInto('review_decisions')
+        .values({
+          id: decisionId,
+          tenant_id: actor.tenantId,
+          attempt_id: r.attempt_id,
+          action: 'RETURN',
+          decided_by: actor.userId,
+          decided_as: a.role!,
+          note: input.feedback,
+          status_before: r.status,
+          status_after: 'FAILED',
+          previous_decision_id: null,
+          created_at: now,
+        })
+        .execute();
+      const usedAfter = await attemptsUsed(ctx.tx, r.enrollment_id);
+      const settled = await this.settle(ctx, actor, r, 'FAILED', usedAfter, now);
+      const allowed = settled.e.allowedAttempts;
+      await ctx.audit({
+        action: 'review.return',
+        resourceType: 'attempt',
+        resourceId: r.attempt_id,
+        details: {
+          decisionId,
+          decidedAs: a.role,
+          feedback: input.feedback,
+          employeeId: r.person_id,
+          employeeName: r.person_name,
+          courseId: r.course_id,
+          courseTitle: r.course_title,
+          attemptNumber: r.attempt_number,
+          statusBefore: r.status,
+          statusAfter: 'FAILED',
+          resultNote: RETURNED_NOTE,
+          attemptsUsedBefore: usedBefore,
+          attemptsUsed: usedAfter,
+          allowedAttempts: allowed,
+          attemptsLeft: allowed == null ? null : Math.max(0, allowed - usedAfter),
+          enrollmentStatusBefore: settled.enrollmentBefore,
+          enrollmentStatusAfter: settled.enrollmentAfter,
+        },
+      });
+    });
+    return this.detail(actor, attemptId);
+  }
+
+  /** A hand-in file of an attempt this viewer may see (the person's graders, L&D, Auditors once decided). */
+  async file(actor: Actor, attemptId: string, fileId: string) {
+    await this.assessOne(actor, this.db, attemptId);
+    return linkedFile(this.db, actor.tenantId, attemptId, fileId);
+  }
+
+  private async writtenTest(db: Kysely<Database>, attemptId: string): Promise<{ test: FrozenTest; draw: AttemptDraw }> {
+    const v = await db
+      .selectFrom('attempts as t')
+      .innerJoin('course_versions as v', 'v.id', 't.course_version_id')
+      .select(['v.config', 't.draw'])
+      .where('t.id', '=', attemptId)
+      .executeTakeFirstOrThrow();
+    const test = ((v.config ?? {}) as { test?: FrozenTest | null }).test;
+    if (!test || !v.draw) throw AppError.conflict('NOT_WRITTEN_WORK', 'This attempt has no written work to grade.');
+    return { test, draw: v.draw as AttemptDraw };
+  }
+
   /** The certificate this attempt earned, revoked with the existing rules (spec 5.3). */
   private async revokeFor(ctx: UowContext, actor: Actor, r: Row): Promise<string | null> {
     const certs = await ctx.tx.selectFrom('certificates').select(['id', 'payload_json', 'revoked_at']).where('enrollment_id', '=', r.enrollment_id).where('tenant_id', '=', actor.tenantId).execute();
@@ -398,6 +681,7 @@ export class ReviewService {
     if (filter === 'all') return true;
     if (a.current) return false;
     if (filter === 'overdue') return a.overdue;
+    if (filter === 'grade') return a.row.status === 'GRADING' && (a.role === 'MANAGER' || a.overdue || a.noManager);
     // Waiting: what this person is expected to act on.
     return a.role === 'MANAGER' || a.overdue || a.noManager;
   }
@@ -457,22 +741,29 @@ export class ReviewService {
         'c.title as course_title',
         'cv.version_number',
         'cv.passing_score',
+        'cv.module_type',
+        't.result_note',
+        't.grader_notes',
       ])
       .where('a.tenant_id', '=', actor.tenantId)
       .where('a.deleted_at', 'is', null)
-      .where('t.integrity_verdict', 'in', ['REVIEW', 'INVALID'])
+      // Flagged or voided proctored attempts (ADR-024), and every handed-in written work to grade (ADR-025).
+      .where((eb) => eb.or([eb('t.integrity_verdict', 'in', ['REVIEW', 'INVALID']), eb('cv.module_type', 'in', ['DESCRIPTIVE_EXAM', 'HOMEWORK_HELPER'])]))
+      .where('t.status', '!=', 'IN_PROGRESS')
       .where('t.submitted_at', 'is not', null)
       .where('u.id', '!=', actor.userId);
     if (!v.all) qb = qb.where('u.id', 'in', v.userIds);
     if (attemptId) qb = qb.where('t.id', '=', attemptId);
     const decided = sql<boolean>`EXISTS (SELECT 1 FROM review_decisions d WHERE d.attempt_id = t.id AND d.action <> 'NOTE')`;
-    if (filter === 'waiting' || filter === 'overdue') qb = qb.where(sql<boolean>`NOT ${decided}`);
+    if (filter === 'waiting' || filter === 'overdue' || filter === 'grade') qb = qb.where(sql<boolean>`NOT ${decided}`);
+    if (filter === 'grade') qb = qb.where('t.status', '=', 'GRADING');
     else if (filter === 'decided') qb = qb.where(decided);
-    if (filter === 'waiting' || filter === 'overdue') qb = qb.orderBy('t.submitted_at', 'asc').orderBy('t.id');
+    const oldestFirst = filter === 'waiting' || filter === 'overdue' || filter === 'grade';
+    if (oldestFirst) qb = qb.orderBy('t.submitted_at', 'asc').orderBy('t.id');
     else qb = qb.orderBy('t.submitted_at', 'desc').orderBy('t.id').limit(MAX_LISTED);
     const out = (await qb.execute()) as unknown as Row[];
     // History lists come newest first from the database; `queue` reverses only waiting lists, so flip here.
-    return filter === 'waiting' || filter === 'overdue' ? out : out.reverse();
+    return oldestFirst ? out : out.reverse();
   }
 
   private async assess(actor: Actor, db: Kysely<Database>, rows: Row[], v: Visibility): Promise<Assessed[]> {
@@ -518,7 +809,9 @@ export class ReviewService {
             ? `The manager decides first. L&D can decide once it has waited ${REVIEW_ESCALATION_WORKING_DAYS} working days.`
             : 'You cannot decide on this attempt.';
       }
-      return { row, history, current, waited, overdue, noManager, role, canDecide, canOverride, blockedReason };
+      // A voided Descriptive Exam (invalid integrity) is decided like any voided attempt, not graded.
+      const gradeFlow = isWrittenModule(row.module_type) && row.integrity_verdict !== 'INVALID';
+      return { row, history, current, waited, overdue, noManager, role, canDecide, canOverride, blockedReason, gradeFlow };
     });
   }
 
@@ -526,6 +819,8 @@ export class ReviewService {
     const r = a.row;
     return {
       attemptId: r.attempt_id,
+      moduleType: r.module_type,
+      toGrade: a.gradeFlow && !a.current && r.status === 'GRADING',
       person: { id: r.person_id, fullName: r.person_name },
       course: { id: r.course_id, title: r.course_title },
       versionNumber: r.version_number,

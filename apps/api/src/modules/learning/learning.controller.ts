@@ -10,6 +10,7 @@ import {
   progressReportSchema,
   reflectionSchema,
   saveAnswerSchema,
+  HOMEWORK_QUESTION_KEY,
   type FlashcardAnswerResult,
   type FlashcardSessionResponse,
   type LearnerAttempt,
@@ -36,6 +37,14 @@ const stepKey = {
   transform(value: string): string {
     if (!itemKeySchema.safeParse(value).success) throw AppError.notFound('Step');
     return value;
+  },
+};
+
+/** A question key: a bank question's id, or "homework" for a Homework's single answer (ADR-025). */
+const questionKeyPipe = {
+  transform(value: string): string {
+    if (value === HOMEWORK_QUESTION_KEY || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) return value;
+    throw AppError.notFound('Question');
   },
 };
 
@@ -88,7 +97,7 @@ export class LearningController {
   saveAnswer(
     @CurrentActor() actor: Actor,
     @Param('id', uuid) id: string,
-    @Param('questionKey', uuid) questionKey: string,
+    @Param('questionKey', questionKeyPipe) questionKey: string,
     @Body() body: unknown,
     @ReqMeta() meta: RequestMeta,
     @Headers(SESSION_HEADER) session?: string,

@@ -1,4 +1,5 @@
 import type {
+  GradeInput,
   IntegrityPolicyView,
   IntegrityRules,
   ReviewDecisionInput,
@@ -6,8 +7,10 @@ import type {
   ReviewFilter,
   ReviewQueueResponse,
   ReviewSummary,
+  ReturnInput,
+  SubmissionFileView,
 } from '@skillforge/shared';
-import { api } from '@/lib/apiClient';
+import { api, downloadFile } from '@/lib/apiClient';
 
 export const REVIEW_PAGE_SIZE = 25;
 
@@ -25,6 +28,9 @@ export const reviewApi = {
   summary: (signal?: AbortSignal) => api.get<ReviewSummary>('/reviews/summary', undefined, signal),
   detail: (attemptId: string, signal?: AbortSignal) => api.get<ReviewDetail>(`/reviews/${attemptId}`, undefined, signal),
   decide: (attemptId: string, input: ReviewDecisionInput) => api.post<ReviewDetail>(`/reviews/${attemptId}/decision`, input),
+  grade: (attemptId: string, input: GradeInput) => api.post<ReviewDetail>(`/reviews/${attemptId}/grade`, input),
+  returnForChanges: (attemptId: string, input: ReturnInput) => api.post<ReviewDetail>(`/reviews/${attemptId}/return`, input),
+  downloadFile: (attemptId: string, file: SubmissionFileView) => downloadFile(`/reviews/${attemptId}/files/${file.id}`, file.name),
   policy: (signal?: AbortSignal) => api.get<IntegrityPolicyView>('/settings/integrity-policy', undefined, signal),
   savePolicy: (rules: IntegrityRules) => api.put<IntegrityPolicyView>('/settings/integrity-policy', { rules }),
   resetPolicy: () => api.post<IntegrityPolicyView>('/settings/integrity-policy/reset'),
@@ -37,6 +43,7 @@ export const ATTEMPT_STATUS_LABELS: Record<string, string> = {
   PASSED: 'Passed',
   FAILED: 'Failed',
   IN_PROGRESS: 'In progress',
+  GRADING: 'Waiting to grade',
 };
 
 export const VERDICT_LABELS: Record<string, string> = {

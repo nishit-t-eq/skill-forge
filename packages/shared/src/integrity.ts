@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { GradingView } from './written';
 import { addDays, workingDaysBetween } from './matrix';
 
 /**
@@ -430,7 +431,8 @@ export const reviewDecisionSchema = z
   .refine((d) => !d.giveBack || d.action === 'VOID', { path: ['giveBack'], message: 'Only a voided attempt can be given back.' });
 export type ReviewDecisionInput = z.infer<typeof reviewDecisionSchema>;
 
-export const REVIEW_FILTERS = ['waiting', 'overdue', 'decided', 'all'] as const;
+/** `grade`: written work waiting for a grade (Part 4b), also listed under `waiting`. */
+export const REVIEW_FILTERS = ['waiting', 'grade', 'overdue', 'decided', 'all'] as const;
 export type ReviewFilter = (typeof REVIEW_FILTERS)[number];
 
 export const reviewQueueQuerySchema = z
@@ -461,6 +463,10 @@ export interface ReviewDecisionView {
 
 export interface ReviewQueueItem {
   attemptId: string;
+  /** The course type: written work (Descriptive Exam, Homework) is graded here too (ADR-025). */
+  moduleType: string;
+  /** Written work waiting for a grade. */
+  toGrade: boolean;
   person: { id: string; fullName: string };
   course: { id: string; title: string };
   versionNumber: number;
@@ -543,6 +549,8 @@ export interface ReviewDetail extends ReviewQueueItem {
   /** Why deciding is not possible now, in plain words; null when it is or for read-only viewers. */
   blockedReason: string | null;
   certificate: { id: string; status: string } | null;
+  /** Written work (Descriptive Exam, Homework): answers, rubric, draft points and files (ADR-025). */
+  grading: GradingView | null;
 }
 
 // ---- Settings → Exam integrity ----

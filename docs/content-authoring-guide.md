@@ -36,7 +36,7 @@ Questions live in one bank and are reused by courses. Open **Questions** and cho
 
 | Field | What to enter |
 |---|---|
-| Type | Single choice, Multiple choice ("select every correct answer") or True or false |
+| Type | Single choice, Multiple choice ("select every correct answer"), True or false, or Written answer (see [section 11](#11-written-answers-descriptive-exam-and-homework)) |
 | Question | The text the learner sees |
 | Options | 2 to 8 options; mark the correct one (or, for multiple choice, every correct one) |
 | Explanation | Shown with the correct answer, when the course allows it |
@@ -61,6 +61,8 @@ changed later.
 | Flashcards | views any main files, then runs card sessions | the mastery share of cards is learned |
 | Guided Learning | works through steps in order | every step is done |
 | SCORM package | works through a package from an authoring tool | the package reports completed and passed |
+| Descriptive Exam | writes answers to written questions in a timed exam | a person grades it and the points reach the pass mark |
+| Homework | writes an answer and can add files | a person grades it and the points reach the pass mark |
 
 Every type has a **Details** tab and a **Versions** tab. The other tabs depend on the type.
 
@@ -225,3 +227,54 @@ bookmark (location), answers and suspend data are saved a few seconds after each
 **Starter template.** `templates/scorm2004-starter/` in the code is a complete SCORM 2004 4th Edition quiz (the
 demo course "Git Fundamentals"). To make a quiz without an authoring tool, change the questions in `quiz-data.js`
 and the titles in `imsmanifest.xml`, zip the contents of the folder and upload it.
+
+## 11. Written answers, Descriptive Exam and Homework
+
+Written work is graded by a person with a rubric (ADR-025). The server suggests draft points from the keywords and
+the length; the grader always decides.
+
+**Write a written answer question** (Questions, **New question**, type **Written answer**)
+
+| Field | What to enter |
+|---|---|
+| Question | The text the learner answers |
+| Model answer | Optional. A good answer, for graders only; learners never see it |
+| Answer box | **Short box** or **Long box** |
+| Minimum words | 0 to 3,000; 0 means any answer that is not empty |
+| Rubric | 1 to 10 items. Each has a name (the learner sees it with their points), points (0.5 to 100, in steps of 0.5) and optional keywords, separated by commas |
+
+The question is worth the rubric total (at most 100 points); the Points field shows it. Keywords match whole words
+or phrases, ignoring capital letters and extra spaces.
+
+How the draft points work: for each rubric item, every keyword found counts as one check and reaching the minimum
+words counts as one more. The item gets its share of the checks passed, rounded down to half points. An item with
+no keywords gets full points when the length is met. An empty answer gets 0. Keywords are a hint for the grader,
+so choose words a good answer would use rather than a list to tick off.
+
+**Descriptive Exam**
+1. Create a course of type **Descriptive Exam**. It starts with a 30-minute time limit, 3 attempts, a 70% pass mark
+   and **Proctored** ticked (Settings tab). Untick **Proctored** for an exam taken at home without the checks.
+2. On **Test**, add **written answer questions only** (fixed list or pools, as for a Quiz). Choice questions cannot
+   be used here, and written answer questions cannot be used in a Quiz or Practice Test. Answers are never shown
+   to the learner.
+3. The pass mark is the share of the rubric points needed to pass once graded. **Publish**.
+
+**Homework**
+1. Create a course of type **Homework**. It starts with 3 attempts and a 70% pass mark. Homework has no time limit
+   and is never proctored.
+2. On **Homework**, write the **Instructions**: what to do and what to hand in.
+3. Optionally add up to 10 **starter files** from the Asset Library (a template, a data file). Learners download them.
+4. Build the **rubric** as for a written answer question: model answer, answer box, minimum words and items.
+   Publishing needs the instructions and at least one rubric item.
+5. Set the pass mark and attempts on **Settings**, then **Publish**.
+
+Learners answer in a text box (saved as a draft while they type) and can add up to 5 files of up to 25 MB each:
+PDF, Word, Excel, PowerPoint, PNG or JPEG image, text, CSV or ZIP. Each file is checked by its content, counts
+toward the company's storage, and is only ever downloaded, never opened in the browser. Hand-in files do not appear
+in the Asset Library. **Hand in** sends the work to be graded; it needs an answer or at least one file.
+
+**Grading** is done by the person's manager on the review screen (filter **To grade**), or by L&D after 3 working
+days or for people without a manager. See the [manager guide](manager-guide.md#6-grade-written-work). A grader can
+return Homework for changes: the attempt counts as used and the next attempt starts from the returned answer and
+files.
+

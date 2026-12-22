@@ -22,6 +22,8 @@ export interface TemplateData {
     certificateRevoked: boolean;
     attemptId: string;
   };
+  /** To the person's manager when written work is handed in (ADR-025). */
+  GRADING_NEEDED: { managerName: string; learnerName: string; courseTitle: string; attemptNumber: number; attemptId: string };
   TEST: { name: string };
 }
 
@@ -208,6 +210,19 @@ export function renderEmail<T extends EmailTemplate>(template: T, data: Template
       if (d.certificateRevoked) blocks.push({ kind: 'p', text: 'The certificate for this course was revoked.' });
       blocks.push({ kind: 'link', label: 'Open the review', url: `${base}/reviews/${encodeURIComponent(d.attemptId)}` });
       return build(`Review decision changed: ${d.learnerName}, ${d.courseTitle}`, blocks, REVIEW_FOOTER);
+    }
+    case 'GRADING_NEEDED': {
+      const d = data as TemplateData['GRADING_NEEDED'];
+      return build(
+        `Work ready to grade: ${d.learnerName}, ${d.courseTitle}`,
+        [
+          { kind: 'p', text: `Hello ${d.managerName},` },
+          { kind: 'p', text: `${d.learnerName} handed in attempt ${d.attemptNumber} at ${d.courseTitle}. It is waiting for your grade.` },
+          { kind: 'p', text: 'Please open it, check the suggested points against the rubric and finalize the grade. If nobody grades it within 3 working days, L&D will see it too.' },
+          { kind: 'link', label: 'Grade the work', url: `${base}/reviews/${encodeURIComponent(d.attemptId)}` },
+        ],
+        REVIEW_FOOTER,
+      );
     }
     case 'TEST': {
       const d = data as TemplateData['TEST'];

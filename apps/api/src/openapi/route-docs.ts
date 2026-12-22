@@ -87,7 +87,11 @@ export const TAGS: Record<string, { name: string; description: string }> = {
   },
   review: {
     name: 'Review queue',
-    description: 'Flagged and voided proctored exam attempts: the queue, the evidence and decisions.',
+    description: 'Flagged and voided proctored exam attempts, and written work to grade: the queue, the evidence, decisions and grades.',
+  },
+  homework: {
+    name: 'Homework hand-in',
+    description: 'Files handed in with a Homework attempt: add, remove and download, before handing in.',
   },
   directory: {
     name: 'Google Directory sync',
@@ -358,6 +362,18 @@ export const ROUTE_DOCS: Record<string, RouteDoc> = {
     description:
       'For a proctored attempt, send the tab’s session id in the `X-Exam-Session` header. A proctored attempt ends PASSED or FAILED when clean, NEEDS_REVIEW (shown as Under review) or VOIDED; the learner sees the status only.',
   },
+  'GET /api/v1/my/attempts/{id}/files': { summary: 'My hand-in files on a Homework attempt' },
+  'POST /api/v1/my/attempts/{id}/files': {
+    summary: 'Add a hand-in file to my open Homework attempt',
+    multipart: { fields: {} },
+    description:
+      'Up to 5 files of 25 MB: PDF, Word, Excel, PowerPoint, PNG, JPEG, text, CSV or ZIP, checked by content. Counts toward the company storage quota. 409 `TOO_MANY_FILES` or `ATTEMPT_CLOSED`; 413 `FILE_TOO_LARGE`; 422 `UNSUPPORTED_FILE`; 409 `QUOTA_EXCEEDED`.',
+  },
+  'DELETE /api/v1/my/attempts/{id}/files/{fileId}': { summary: 'Remove a hand-in file before handing in', response: { status: 204, description: 'Removed.' } },
+  'GET /api/v1/my/attempts/{id}/files/{fileId}': {
+    summary: 'Download one of my hand-in files',
+    response: { contentType: 'application/octet-stream', description: 'The file, always as a download (never shown in the browser).' },
+  },
   'POST /api/v1/my/attempts/{id}/heartbeat': {
     summary: 'Keep this tab’s hold on a proctored exam',
     description:
@@ -495,7 +511,7 @@ export const ROUTE_DOCS: Record<string, RouteDoc> = {
   'GET /api/v1/reviews': {
     summary: 'The review queue',
     description:
-      '`filter`: `waiting` (default: what the signed-in person should decide), `overdue` (waiting 3+ working days), `decided` or `all`. Auditors see decided items only.',
+      '`filter`: `waiting` (default: what the signed-in person should decide), `grade` (written work waiting for a grade), `overdue` (waiting 3+ working days), `decided` or `all`. Auditors see decided items only.',
   },
   'GET /api/v1/reviews/summary': { summary: 'How many items wait for me (menu badge)' },
   'GET /api/v1/reviews/{attemptId}': {
@@ -506,6 +522,20 @@ export const ROUTE_DOCS: Record<string, RouteDoc> = {
     summary: 'Decide on a flagged attempt, or add a note',
     description:
       'Actions: `APPROVE_PASS` (only when the score reached the pass mark), `CONFIRM_FAIL`, `VOID` (with `giveBack` to not count it), `NOTE`. A note of at least 10 characters is required. 409 `WAITING_FOR_MANAGER`, `ALREADY_DECIDED` or `DECISION_UNCHANGED`; 422 `BELOW_PASS_MARK`.',
+  },
+
+  'POST /api/v1/reviews/{attemptId}/grade': {
+    summary: 'Grade written work (Descriptive Exam or Homework)',
+    description:
+      'Final points for every rubric item and feedback (10 characters or more). Sets PASSED or FAILED from the total and the pass mark. When the attempt is also flagged for integrity review, `integrity` (`ACCEPT`, `CONFIRM_FAIL`, `VOID` with optional `giveBack`) is required and both are one decision. An L&D Admin can grade again to change a grade. 409 `WAITING_FOR_MANAGER`, `ALREADY_DECIDED`, `RETURNED`, `NOT_WRITTEN_WORK`; 422 `GRADE_INCOMPLETE`, `POINTS_TOO_HIGH`, `INTEGRITY_DECISION_REQUIRED`, `NO_INTEGRITY_FLAG`.',
+  },
+  'POST /api/v1/reviews/{attemptId}/return': {
+    summary: 'Return Homework for changes',
+    description: 'Feedback required. The attempt ends FAILED with result "Returned"; the next attempt starts with the same answer and files. Counts toward the attempt limit. 409 `NOT_HOMEWORK`, `ALREADY_DECIDED`, `WAITING_FOR_MANAGER`.',
+  },
+  'GET /api/v1/reviews/{attemptId}/files/{fileId}': {
+    summary: 'Download a hand-in file',
+    response: { contentType: 'application/octet-stream', description: 'The file, always as a download (never shown in the browser).' },
   },
 
   // ---- Audit and this document ----

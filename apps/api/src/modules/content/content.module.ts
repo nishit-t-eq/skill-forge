@@ -25,6 +25,6 @@ import { UploadLimiter } from './upload-limiter';
     BundleService,
     QuestionService,
   ],
-  exports: [FILE_STORAGE, AssetService, CourseService, BundleService, QuestionService],
+  exports: [FILE_STORAGE, AssetService, CourseService, BundleService, QuestionService, UploadLimiter],
 })
 export class ContentModule {}

@@ -16,6 +16,7 @@ export * from './email';
 export * from './retention';
 export * from './integrations';
 export * from './integrity';
+export * from './written';
 export * from './directory-sync';
 export * from './scorm';
 export * from './scorm-runtime';

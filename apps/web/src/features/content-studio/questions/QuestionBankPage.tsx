@@ -20,6 +20,7 @@ import { Pill } from '@/components/ui/Pill';
 import { StateMessage } from '@/components/ui/StateMessage';
 import { toast } from '@/components/ui/Toast';
 import { ApiError } from '@/lib/apiClient';
+import { emptyWrittenForm, RubricEditor, writtenError, writtenFormOf, writtenFormTotal, writtenInputOf, type WrittenForm } from '../written/RubricEditor';
 import { questionApi, questionKeys } from './questionApi';
 
 const inputClass = 'h-9 w-full rounded-md border border-border-strong bg-surface px-3 text-base text-fg';
@@ -41,6 +42,8 @@ interface Form {
   points: string;
   difficulty: Difficulty;
   tags: string;
+  /** Written answers only (ADR-025). */
+  written: WrittenForm;
 }
 
 const emptyForm = (): Form => ({
@@ -55,6 +58,7 @@ const emptyForm = (): Form => ({
   points: '1',
   difficulty: 'MEDIUM',
   tags: '',
+  written: emptyWrittenForm(),
 });
 
 const formOf = (q: QuestionItem): Form => ({
@@ -66,10 +70,25 @@ const formOf = (q: QuestionItem): Form => ({
   points: String(q.points),
   difficulty: q.difficulty,
   tags: q.tags.join(', '),
+  written: q.written ? writtenFormOf(q.written) : emptyWrittenForm(),
 });
 
 /** Turns the form into the save input. Blank optional text becomes null; tags are split on commas. */
 function inputOf(f: Form): SaveQuestionInput {
+  const tags = [...new Set(f.tags.split(',').map((t) => t.trim()).filter(Boolean))];
+  if (f.type === 'WRITTEN') {
+    return {
+      type: f.type,
+      prompt: f.prompt,
+      options: [],
+      explanation: null,
+      hint: null,
+      points: writtenFormTotal(f.written),
+      difficulty: f.difficulty,
+      tags,
+      written: writtenInputOf(f.written),
+    };
+  }
   return {
     type: f.type,
     prompt: f.prompt,
@@ -146,8 +165,12 @@ export function QuestionBankPage() {
           ? 'Enter the question text.'
           : field === 'options' && issue?.path.length && issue.path.length > 1
             ? 'Every option needs some text.'
-            : field === 'points'
-              ? 'Points must be between 0.5 and 100, in steps of 0.5.'
+            : field === 'written'
+              ? writtenError(issue?.path ?? [], issue?.message)
+              : field === 'points'
+                ? editing.form.type === 'WRITTEN'
+                  ? 'The rubric must be worth between 0.5 and 100 points.'
+                  : 'Points must be between 0.5 and 100, in steps of 0.5.'
               : (issue?.message ?? 'Please check the form.'),
       );
       return;
@@ -216,7 +239,7 @@ export function QuestionBankPage() {
         filtered ? (
           <StateMessage icon={CircleHelp} title="No matching questions" body="Try other filters." />
         ) : (
-          <StateMessage icon={CircleHelp} title="No questions yet" body="Add questions here, then use them in quizzes and practice tests." />
+          <StateMessage icon={CircleHelp} title="No questions yet" body="Add questions here, then use them in quizzes, practice tests and Descriptive Exams." />
         )
       ) : (
         <div className="overflow-x-auto">
@@ -338,6 +361,7 @@ function QuestionForm({
     tags: useId(),
   };
   const multi = form.type === 'MCQ_MULTI';
+  const written = form.type === 'WRITTEN';
   const set = (patch: Partial<Form>) => onChange({ ...form, ...patch });
   const setOption = (id: string, patch: Partial<QuestionOption>) =>
     set({ options: form.options.map((o) => (o.id === id ? { ...o, ...patch } : o)) });
@@ -345,6 +369,8 @@ function QuestionForm({
     set({ options: form.options.map((o) => (multi ? (o.id === id ? { ...o, isCorrect: checked } : o) : { ...o, isCorrect: o.id === id })) });
 
   const changeType = (type: QuestionType) => {
+    if (type === 'WRITTEN') return set({ type });
+    if (form.type === 'WRITTEN') return set({ type, options: type === 'TRUE_FALSE' ? TRUE_FALSE_OPTIONS.map((o) => ({ ...o })) : emptyForm().options });
     if (type === 'TRUE_FALSE') return set({ type, options: TRUE_FALSE_OPTIONS.map((o) => ({ ...o })) });
     let options = form.type === 'TRUE_FALSE' ? emptyForm().options : form.options;
     // Single choice keeps only the first correct mark.
@@ -387,6 +413,10 @@ function QuestionForm({
           </label>
           <textarea id={ids.prompt} rows={3} className={areaClass} value={form.prompt} onChange={(e) => set({ prompt: e.target.value })} maxLength={10000} />
         </div>
+        {written ? (
+          <RubricEditor idPrefix="question-rubric" value={form.written} onChange={(w) => set({ written: w })} />
+        ) : (
+          <>
         <fieldset className="space-y-2">
           <legend className="text-sm font-medium text-fg">
             Options <span className="font-normal text-fg-secondary">({multi ? 'tick every correct option' : 'pick the correct option'})</span>
@@ -435,12 +465,23 @@ function QuestionForm({
           <textarea id={ids.hint} rows={2} className={areaClass} value={form.hint} onChange={(e) => set({ hint: e.target.value })} maxLength={2000} />
           <p className="text-xs text-fg-secondary">Shown only in practice tests that allow hints.</p>
         </div>
+          </>
+        )}
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1">
             <label htmlFor={ids.points} className="text-sm font-medium text-fg">
               Points
             </label>
-            <input id={ids.points} type="number" min={0.5} max={100} step={0.5} className={inputClass} value={form.points} onChange={(e) => set({ points: e.target.value })} />
+            {written ? (
+              <>
+                <input id={ids.points} readOnly className={inputClass} value={writtenFormTotal(form.written)} aria-describedby={`${ids.points}-help`} />
+                <p id={`${ids.points}-help`} className="text-xs text-fg-secondary">
+                  The rubric total.
+                </p>
+              </>
+            ) : (
+              <input id={ids.points} type="number" min={0.5} max={100} step={0.5} className={inputClass} value={form.points} onChange={(e) => set({ points: e.target.value })} />
+            )}
           </div>
           <div className="space-y-1">
             <label htmlFor={ids.difficulty} className="text-sm font-medium text-fg">
@@ -471,8 +512,18 @@ function QuestionForm({
       <section aria-label="Preview" className="space-y-2 rounded-md border border-border-subtle bg-surface-subtle p-4">
         <h3 className="text-xs font-semibold uppercase tracking-wide text-fg-secondary">What the employee sees</h3>
         <p className="whitespace-pre-wrap text-base text-fg">{form.prompt.trim() || 'Your question appears here.'}</p>
+        {written && (
+          <textarea
+            disabled
+            aria-hidden="true"
+            tabIndex={-1}
+            rows={form.written.answerSize === 'LONG' ? 6 : 2}
+            className={areaClass}
+            placeholder={Number(form.written.minWords) > 0 ? `At least ${form.written.minWords} words` : 'Your answer'}
+          />
+        )}
         <ul className="space-y-1">
-          {form.options.map((o) => (
+          {(written ? [] : form.options).map((o) => (
             <li key={o.id} className="flex items-center gap-2 text-sm text-fg">
               <input type={multi ? 'checkbox' : 'radio'} disabled aria-hidden="true" tabIndex={-1} />
               <span>{o.text.trim() || '…'}</span>

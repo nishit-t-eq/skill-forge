@@ -9,6 +9,7 @@ export const EMAIL_TEMPLATES = [
   'CERTIFICATE_ISSUED',
   'REVIEW_NEEDED',
   'REVIEW_OVERRIDDEN',
+  'GRADING_NEEDED',
   'TEST',
 ] as const;
 export type EmailTemplate = (typeof EMAIL_TEMPLATES)[number];
@@ -29,6 +30,7 @@ export const EMAIL_TEMPLATE_LABELS: Record<EmailTemplate, string> = {
   CERTIFICATE_ISSUED: 'Certificate issued',
   REVIEW_NEEDED: 'Attempt needs your review (manager)',
   REVIEW_OVERRIDDEN: 'Review decision changed by L&D (manager)',
+  GRADING_NEEDED: 'Work ready to grade (manager)',
   TEST: 'Test email',
 };
 

@@ -18,6 +18,7 @@ import { Pill } from '@/components/ui/Pill';
 import { StateMessage } from '@/components/ui/StateMessage';
 import { toast } from '@/components/ui/Toast';
 import { ApiError } from '@/lib/apiClient';
+import { GradingPanel } from './GradingPanel';
 import { INTEGRITY_DISCLAIMER, reviewApi, reviewKeys } from './reviewApi';
 import { IntegrityText, StatusPill } from './ReviewQueuePage';
 
@@ -78,7 +79,10 @@ function Fact({ term, children }: { term: string; children: ReactNode }) {
   );
 }
 
-/** The review screen (spec 5.2): facts, integrity, the timeline, answers, earlier decisions and the actions. */
+/**
+ * The review screen (spec 5.2): facts, integrity, the timeline, answers, earlier decisions and the actions.
+ * Written work (Descriptive Exam, Homework) is graded here too, in the grading panel (ADR-025).
+ */
 export function ReviewDetailPage() {
   const { attemptId = '' } = useParams();
   const query = useQuery({ queryKey: reviewKeys.detail(attemptId), queryFn: ({ signal }) => reviewApi.detail(attemptId, signal) });
@@ -212,6 +216,9 @@ export function ReviewDetailPage() {
             </ol>
           </Card>
 
+          {d.grading ? (
+            <GradingPanel key={`${d.attemptId}-${d.decision?.id ?? 'none'}`} d={d} g={d.grading} />
+          ) : (
           <Card className="p-4">
             <h2 className="pb-3 text-lg font-semibold text-fg">Answers</h2>
             <ol className="space-y-4">
@@ -236,6 +243,7 @@ export function ReviewDetailPage() {
               ))}
             </ol>
           </Card>
+          )}
         </div>
 
         <div className="space-y-4">
@@ -312,8 +320,8 @@ function DecisionPanel({ d }: { d: ReviewDetail }) {
           if (action && noteOk) decide.mutate();
         }}
       >
-        <h2 className="text-lg font-semibold text-fg">{overriding ? 'Change the decision' : 'Decision'}</h2>
-        {overriding && (
+        <h2 className="text-lg font-semibold text-fg">{d.grading ? 'Add a note' : overriding ? 'Change the decision' : 'Decision'}</h2>
+        {overriding && !d.grading && (
           <p className="text-sm text-fg-secondary">
             As an L&amp;D Admin you can change the decision. The earlier decision stays in the history, and the manager is told by email. Changing an approved pass revokes the
             certificate.

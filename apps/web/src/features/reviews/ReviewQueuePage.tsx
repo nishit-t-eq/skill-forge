@@ -16,13 +16,14 @@ const dateTime = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeri
 
 const FILTER_LABELS: Record<ReviewFilter, string> = {
   waiting: 'Waiting for me',
+  grade: 'To grade',
   overdue: 'Waiting 3+ days',
   decided: 'Decided',
   all: 'All',
 };
 
 export function StatusPill({ status }: { status: string }) {
-  const tone = status === 'PASSED' ? 'dedicated' : status === 'NEEDS_REVIEW' ? 'floating' : status === 'IN_PROGRESS' ? 'brand' : 'review';
+  const tone = status === 'PASSED' ? 'dedicated' : status === 'NEEDS_REVIEW' || status === 'GRADING' ? 'floating' : status === 'IN_PROGRESS' ? 'brand' : 'review';
   return <Pill tone={tone}>{ATTEMPT_STATUS_LABELS[status] ?? status}</Pill>;
 }
 
@@ -38,6 +39,7 @@ export function IntegrityText({ score, verdict }: { score: number | null; verdic
 function Markers({ item }: { item: ReviewQueueItem }) {
   return (
     <span className="flex flex-wrap gap-1">
+      {item.toGrade && <Pill tone="brand">To grade</Pill>}
       {item.overdue && <Pill tone="review">Waiting 3+ days</Pill>}
       {item.noManager && <Pill tone="neutral">No manager</Pill>}
       {item.decision && <Pill tone="neutral">{REVIEW_ACTION_LABELS[item.decision.action]}</Pill>}
@@ -46,13 +48,13 @@ function Markers({ item }: { item: ReviewQueueItem }) {
 }
 
 /**
- * The review queue (spec 5): flagged and voided proctored attempts. Managers see their team; L&D sees
+ * The review queue (spec 5): flagged and voided proctored attempts, and written work to grade (Part 4b). Managers see their team; L&D sees
  * items waiting 3+ working days and people without a manager, and everything under All; Auditors see
  * decided items, read only.
  */
 export function ReviewQueuePage() {
   const canDecide = useCan('review:decide');
-  const filters: ReviewFilter[] = canDecide ? ['waiting', 'overdue', 'decided', 'all'] : ['decided', 'all'];
+  const filters: ReviewFilter[] = canDecide ? ['waiting', 'grade', 'overdue', 'decided', 'all'] : ['decided', 'all'];
   const [filter, setFilter] = useState<ReviewFilter>(filters[0]!);
   const [page, setPage] = useState(1);
   const query = useQuery({
@@ -99,7 +101,11 @@ export function ReviewQueuePage() {
           <StateMessage
             icon={ClipboardCheck}
             title="Nothing here"
-            body={filter === 'waiting' ? 'No attempts are waiting for your decision.' : 'No attempts match this filter.'}
+            body={filter === 'waiting'
+                ? 'No attempts are waiting for your decision.'
+                : filter === 'grade'
+                  ? 'No written work is waiting to be graded.'
+                  : 'No attempts match this filter.'}
           />
         ) : (
           <table className="w-full text-sm">

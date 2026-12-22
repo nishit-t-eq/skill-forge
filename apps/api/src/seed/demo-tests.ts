@@ -1,4 +1,4 @@
-import type { Difficulty, FlashcardDeck, GuidedConfig, QuestionType, TestConfig } from '@skillforge/shared';
+import type { Difficulty, FlashcardDeck, GuidedConfig, HomeworkConfig, QuestionType, TestConfig, WrittenConfig } from '@skillforge/shared';
 
 /** A demo question for the question bank (made-up content, spec Section 17). */
 export interface DemoQuestion {
@@ -10,6 +10,8 @@ export interface DemoQuestion {
   points: number;
   difficulty: Difficulty;
   tags: string[];
+  /** Written answers only. */
+  written?: WrittenConfig;
 }
 
 const tf = (
@@ -356,3 +358,70 @@ export function makeDemoPdf(pages: string[][]): Buffer {
   out += `trailer\n<< /Size ${objects.length} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
   return Buffer.from(out, 'latin1');
 }
+
+/** Written answer questions for the Consultative Selling Exam (Part 4b, made-up content). */
+export const CONSULTATIVE_QUESTIONS: DemoQuestion[] = [
+  {
+    type: 'WRITTEN',
+    prompt: 'A customer says your product is too expensive. Describe how you would respond in a consultative way.',
+    options: [],
+    explanation: '',
+    hint: null,
+    points: 10,
+    difficulty: 'MEDIUM',
+    tags: ['consultative'],
+    written: {
+      modelAnswer: 'Acknowledge the concern, ask open questions about the budget and the cost of the problem, then link the price to the value they told you about.',
+      answerSize: 'LONG',
+      minWords: 40,
+      items: [
+        { key: 'ack', label: 'Acknowledges the concern', maxPoints: 3, keywords: ['understand'] },
+        { key: 'ask', label: 'Asks open questions', maxPoints: 4, keywords: ['question', 'budget'] },
+        { key: 'value', label: 'Links price to value', maxPoints: 3, keywords: ['value'] },
+      ],
+    },
+  },
+  {
+    type: 'WRITTEN',
+    prompt: 'List three questions you would ask in a first discovery call, and say why each one matters.',
+    options: [],
+    explanation: '',
+    hint: null,
+    points: 6,
+    difficulty: 'EASY',
+    tags: ['consultative'],
+    written: {
+      modelAnswer: 'What problem are you trying to solve? Who else is involved in the decision? What happens if nothing changes?',
+      answerSize: 'LONG',
+      minWords: 30,
+      items: [
+        { key: 'three', label: 'Three relevant questions', maxPoints: 3, keywords: ['problem', 'decision'] },
+        { key: 'why', label: 'Explains why each matters', maxPoints: 3, keywords: ['because'] },
+      ],
+    },
+  },
+];
+
+export const consultativeTest = (questionIds: string[]): TestConfig => ({
+  selection: { mode: 'FIXED', questionIds },
+  shuffle: false,
+  revealRule: 'NEVER',
+  hintsAllowed: false,
+});
+
+/** The Data Handling Reflection homework (Part 4b, made-up content). */
+export const DATA_REFLECTION_HOMEWORK: HomeworkConfig = {
+  instructions:
+    'Describe how you classify and store customer data in your daily work.\n\n- Name the data classes you handle.\n- Explain where each class is stored and who can see it.\n- Attach any checklist or diagram you use (optional).',
+  starterAssetIds: [],
+  written: {
+    modelAnswer: 'Names public, internal and confidential data; stores confidential data only in approved systems with access limited to the team that needs it; deletes it when no longer needed.',
+    answerSize: 'LONG',
+    minWords: 80,
+    items: [
+      { key: 'classes', label: 'Names the data classes', maxPoints: 4, keywords: ['confidential', 'internal'] },
+      { key: 'storage', label: 'Explains storage and access', maxPoints: 4, keywords: ['access', 'stored'] },
+      { key: 'retention', label: 'Mentions deleting old data', maxPoints: 2, keywords: ['delete'] },
+    ],
+  },
+};

@@ -2,15 +2,22 @@ import type { LearnerScormInfo } from './scorm';
 import { z } from 'zod';
 import type { LearnerFlashcardSummary } from './flashcards';
 import type { LearnerGuidedStep } from './guided';
+import { writtenConfigSchema, type LearnerGrading, type LearnerHomeworkInfo, type SubmissionFileView, type WrittenConfig, WRITTEN_ANSWER_MAX_CHARS } from './written';
 
-/** Question types in Content Studio Part 2. Short answer, descriptive, code and file upload come with Part 4. */
-export const QUESTION_TYPES = ['MCQ_SINGLE', 'MCQ_MULTI', 'TRUE_FALSE'] as const;
+/**
+ * Question types. Choice questions (Part 2) are marked by the server; a written answer (Part 4b) is
+ * graded by a person with a rubric and is used by Descriptive Exams only.
+ */
+export const QUESTION_TYPES = ['MCQ_SINGLE', 'MCQ_MULTI', 'TRUE_FALSE', 'WRITTEN'] as const;
 export type QuestionType = (typeof QUESTION_TYPES)[number];
+export const CHOICE_QUESTION_TYPES = ['MCQ_SINGLE', 'MCQ_MULTI', 'TRUE_FALSE'] as const satisfies readonly QuestionType[];
 export const QUESTION_TYPE_LABELS: Record<QuestionType, string> = {
   MCQ_SINGLE: 'Single choice',
   MCQ_MULTI: 'Multiple choice',
   TRUE_FALSE: 'True or false',
+  WRITTEN: 'Written answer',
 };
+export const isWrittenType = (t: string) => t === 'WRITTEN';
 
 export const DIFFICULTIES = ['EASY', 'MEDIUM', 'HARD'] as const;
 export type Difficulty = (typeof DIFFICULTIES)[number];
@@ -41,7 +48,8 @@ export const saveQuestionSchema = z
   .object({
     type: z.enum(QUESTION_TYPES),
     prompt: z.string().trim().min(1).max(10000),
-    options: z.array(questionOptionSchema).min(2).max(8),
+    /** Choice questions: 2 to 8 options. A written answer has none. */
+    options: z.array(questionOptionSchema).max(8),
     explanation: z.string().trim().max(5000).nullable(),
     hint: z.string().trim().max(2000).nullable(),
     points: z
@@ -51,8 +59,21 @@ export const saveQuestionSchema = z
       .refine((p) => Number.isInteger(p * 2), 'Use steps of 0.5 points'),
     difficulty: z.enum(DIFFICULTIES),
     tags: z.array(tag).max(20),
+    /** Written answers only: model answer, box size, minimum words and rubric (ADR-025). */
+    written: writtenConfigSchema.nullable().optional(),
   })
   .superRefine((q, ctx) => {
+    if (q.type === 'WRITTEN') {
+      if (!q.written) ctx.addIssue({ code: 'custom', path: ['written'], message: 'A written answer needs a rubric.' });
+      if (q.options.length > 0) ctx.addIssue({ code: 'custom', path: ['options'], message: 'A written answer has no options.' });
+      const total = q.written ? q.written.items.reduce((s, i) => s + i.maxPoints, 0) : 0;
+      if (q.written && Math.abs(total - q.points) > 0.001) {
+        ctx.addIssue({ code: 'custom', path: ['points'], message: 'The points must equal the rubric total.' });
+      }
+      return;
+    }
+    if (q.written) ctx.addIssue({ code: 'custom', path: ['written'], message: 'Only a written answer has a rubric.' });
+    if (q.options.length < 2) ctx.addIssue({ code: 'custom', path: ['options'], message: 'Add at least two options.' });
     const correct = q.options.filter((o) => o.isCorrect).length;
     if (new Set(q.options.map((o) => o.id)).size !== q.options.length) {
       ctx.addIssue({ code: 'custom', path: ['options'], message: 'Each option needs its own id.' });
@@ -119,6 +140,8 @@ export interface FrozenQuestion {
   tags: string[];
   /** Index of the pool rule this question belongs to (pool mode only). */
   rule: number | null;
+  /** Written answers only (model answer and keywords stay on the server). */
+  written?: WrittenConfig;
 }
 
 /** What a published version's `config.test` holds. Server side only. */
@@ -132,12 +155,13 @@ export interface AttemptDraw {
   optionOrder: Record<string, string[]>;
 }
 
-/** option ids chosen per question key */
-export type AttemptAnswers = Record<string, string[]>;
+/** Per question key: the option ids chosen, or the text of a written answer. */
+export type AttemptAnswers = Record<string, string[] | string>;
 
-export const saveAnswerSchema = z.object({
-  optionIds: z.array(optionId).max(8),
-});
+export const saveAnswerSchema = z.union([
+  z.object({ optionIds: z.array(optionId).max(8) }).strict(),
+  z.object({ text: z.string().max(WRITTEN_ANSWER_MAX_CHARS, 'The answer is too long.') }).strict(),
+]);
 export type SaveAnswerInput = z.infer<typeof saveAnswerSchema>;
 
 export const setAttemptLimitSchema = z.object({
@@ -174,6 +198,9 @@ export interface LearnerQuestion {
   points: number;
   /** Only when the course allows hints. */
   hint?: string;
+  /** Written answers: the box size and the fewest words expected. */
+  answerSize?: 'SHORT' | 'LONG';
+  minWords?: number;
 }
 
 export interface LearnerQuestionReview {
@@ -187,7 +214,7 @@ export interface LearnerQuestionReview {
  * NEEDS_REVIEW is shown as "Under review" and VOIDED as "Voided". Learners see the status only (Q7.5):
  * never the integrity score or the recorded events; score and result stay hidden until a decision.
  */
-export type LearnerAttemptStatus = 'IN_PROGRESS' | 'PASSED' | 'FAILED' | 'NEEDS_REVIEW' | 'VOIDED';
+export type LearnerAttemptStatus = 'IN_PROGRESS' | 'PASSED' | 'FAILED' | 'NEEDS_REVIEW' | 'VOIDED' | 'GRADING';
 
 export interface LearnerAttemptSummary {
   id: string;
@@ -200,6 +227,8 @@ export interface LearnerAttemptSummary {
   passed: boolean | null;
   /** A reviewer gave this voided attempt back: it does not count against the limit (Q7.3). */
   givenBack: boolean;
+  /** "Returned" when a Homework was returned for changes (Q7.13). */
+  resultNote: string | null;
 }
 
 export interface LearnerAttempt extends LearnerAttemptSummary {
@@ -214,6 +243,10 @@ export interface LearnerAttempt extends LearnerAttemptSummary {
   review: LearnerQuestionReview[] | null;
   attemptsUsed: number;
   allowedAttempts: number | null;
+  /** Homework hand-in files (Part 4b). */
+  files: SubmissionFileView[];
+  /** Written work, once a person finalized the grade: points per rubric item and feedback. */
+  grading: LearnerGrading | null;
 }
 
 export interface LearnerContentItem {
@@ -255,6 +288,8 @@ export interface LearnerEnrollment {
   flashcards: LearnerFlashcardSummary | null;
   /** Guided Learning courses only. */
   steps: LearnerGuidedStep[] | null;
+  /** Homework courses only. */
+  homework: LearnerHomeworkInfo | null;
   /** SCORM courses only (ADR-026). */
   scorm?: LearnerScormInfo | null;
 }
