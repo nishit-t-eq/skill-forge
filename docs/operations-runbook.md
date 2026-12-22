@@ -854,7 +854,7 @@ existing MySQL and Redis.
 | `DUPLICATE_SESSION` | Server | The exam was opened in a second tab or window. Fatal by default: the attempt is voided |
 | `IP_UA_CHANGE` | Server | A save or submit came from another network address or browser than the start. Once per new pair |
 | `IMPOSSIBLE_LATENCY` | Server, at submission | Questions answered faster than 3 seconds, or than 15% of the median time once 20 attempts exist |
-| `EXAM_TAKEOVER` | Server | "Continue here" moved the exam to this tab (ADR-029). 5 points each, at most 50, by default. Replaces the `DUPLICATE_SESSION` of the same session id when scoring; both stay in the history |
+| `EXAM_TAKEOVER` | Server | "Continue here" moved the exam to this tab (ADR-029). 5 points each, at most 50, by default. Replaces, when scoring, the `DUPLICATE_SESSION` of the same session id and any `IP_UA_CHANGE` to the takeover's own address and browser (product owner, 2026-12-22); all stay in the history |
 
 - Browsers send events in batches (at most 50 a batch, 30 batches a minute per attempt, 2,000 events per
   attempt). Events after submission, or for someone else's attempt, are ignored without an error.

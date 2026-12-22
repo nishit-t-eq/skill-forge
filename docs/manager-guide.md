@@ -82,7 +82,8 @@ person is in your team, with an email **Attempt needs your review** (when email 
 
 **Moved the exam to another browser** means the person chose **Continue here** to move a running exam from one
 tab or browser to another, for example after closing the first browser. It costs a few points (5 each by default)
-and replaces the second-tab event for that browser, so a single switch does not void the attempt. Many moves in
+and replaces the second-tab event and the "network address or browser changed" event for the browser it moved
+to, so a single honest switch costs only those few points. Many moves in
 one attempt, or moves between different networks, are worth a conversation: a takeover could hide a second
 person. The timeline shows when each move happened and from which browser.
 

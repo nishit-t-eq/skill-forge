@@ -93,6 +93,18 @@ describe('integrity scoring (spec 6.3, ADR-024)', () => {
     expect(score(Array.from({ length: 12 }, (_, i) => ev('EXAM_TAKEOVER', i, { sessionId: `s${i}` }))).score).toBe(50);
   });
 
+  it('lets a takeover replace the browser-changed event for the browser it moved to, but not others', () => {
+    const refused = ev('DUPLICATE_SESSION', 10, { sessionId: 'b' });
+    const moved = ev('EXAM_TAKEOVER', 12, { sessionId: 'b', previousSessionId: 'a', ip: '10.0.0.2', userAgent: 'Firefox' });
+    const toNew = ev('IP_UA_CHANGE', 13, { fromIp: '10.0.0.1', toIp: '10.0.0.2', fromUserAgent: 'Chrome', toUserAgent: 'Firefox' });
+    expect(score([refused, moved, toNew])).toMatchObject({ score: 95, verdict: 'CLEAN' });
+    // A change to some other address or browser still counts.
+    const elsewhere = ev('IP_UA_CHANGE', 30, { fromIp: '10.0.0.1', toIp: '203.0.113.9', fromUserAgent: 'Chrome', toUserAgent: 'Firefox' });
+    expect(score([refused, moved, toNew, elsewhere]).breakdown).toContainEqual(expect.objectContaining({ rule: 'IP_UA_CHANGE', count: 1, pointsLost: 35 }));
+    // Without a takeover the change counts as before.
+    expect(score([toNew]).breakdown).toContainEqual(expect.objectContaining({ rule: 'IP_UA_CHANGE', count: 1, pointsLost: 35 }));
+  });
+
   it('scores attempts without takeovers exactly as before the rule existed', () => {
     const { EXAM_TAKEOVER: _unused, ...before } = DEFAULT_INTEGRITY_RULES.rules;
     const oldVersion = parseIntegrityRules({ ...DEFAULT_INTEGRITY_RULES, rules: before });

@@ -350,8 +350,16 @@ export function scoreIntegrity(recorded: readonly ScoredEventInput[], policy: In
   };
   // A refused browser that then moved the exam to itself (ADR-029) is one takeover, not a second tab:
   // its DUPLICATE_SESSION is replaced by the EXAM_TAKEOVER event. Both stay in the history.
-  const tookOver = new Set(recorded.filter((e) => e.type === 'EXAM_TAKEOVER').map((e) => String(e.payload?.sessionId ?? '')));
-  const events = tookOver.size === 0 ? recorded : recorded.filter((e) => !(e.type === 'DUPLICATE_SESSION' && tookOver.has(String(e.payload?.sessionId ?? ''))));
+  // The same takeover also replaces the "network address or browser changed" event for the address and browser it
+  // moved to (product owner, 2026-12-22): one honest switch costs only the takeover points. A change to any other
+  // address or browser still counts.
+  const takeovers = recorded.filter((e) => e.type === 'EXAM_TAKEOVER');
+  const tookOver = new Set(takeovers.map((e) => String(e.payload?.sessionId ?? '')));
+  const movedTo = new Set(takeovers.map((e) => `${String(e.payload?.ip ?? '')}|${String(e.payload?.userAgent ?? '')}`));
+  const replaced = (e: ScoredEventInput) =>
+    (e.type === 'DUPLICATE_SESSION' && tookOver.has(String(e.payload?.sessionId ?? ''))) ||
+    (e.type === 'IP_UA_CHANGE' && movedTo.has(`${String(e.payload?.toIp ?? '')}|${String(e.payload?.toUserAgent ?? '')}`));
+  const events = takeovers.length === 0 ? recorded : recorded.filter((e) => !replaced(e));
   const count = (type: string) => events.filter((e) => e.type === type).length;
 
   const away = awayPeriods(events);
@@ -377,8 +385,8 @@ export function scoreIntegrity(recorded: readonly ScoredEventInput[], policy: In
   add('DUPLICATE_SESSION', dup, dup > 0 ? r.DUPLICATE_SESSION.weight : 0);
   const ipua = count('IP_UA_CHANGE');
   add('IP_UA_CHANGE', ipua, ipua * r.IP_UA_CHANGE.weight);
-  const takeovers = count('EXAM_TAKEOVER');
-  add('EXAM_TAKEOVER', takeovers, capped(takeovers * r.EXAM_TAKEOVER.weight, r.EXAM_TAKEOVER.cap));
+  const moves = count('EXAM_TAKEOVER');
+  add('EXAM_TAKEOVER', moves, capped(moves * r.EXAM_TAKEOVER.weight, r.EXAM_TAKEOVER.cap));
 
   const fast = new Set(events.filter((e) => e.type === 'IMPOSSIBLE_LATENCY').map((e, i) => String(e.payload?.questionKey ?? `#${i}`))).size;
   const share = opts.questionCount ? fast / opts.questionCount : 0;
