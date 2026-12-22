@@ -76,8 +76,6 @@ and works only on the integration routes. See the [integration API guide](integr
 | `assignment:create` | Assign bundles to people | yes | yes | yes |  |  |
 | `assignment:read` | See a person’s attempts and learning record on a course | yes | yes | yes |  | yes |
 | `learning:self` | Take one’s own assigned courses in My Learning | yes | yes | yes | yes |  |
-| `attempt:review` | Reserved (the review queue uses review:decide) | yes | yes | yes |  |  |
-| `attempt:grade` | Reserved (grading written work uses review:decide) | yes | yes | yes |  |  |
 | `report:read` | Open the Reports page and preview reports | yes | yes | yes |  | yes |
 | `report:export` | Download reports and the Weekly Matrix as CSV or Excel | yes | yes | yes |  | yes |
 | `certificate:read` | See and download one’s own certificates | yes | yes | yes | yes | yes |
@@ -92,7 +90,7 @@ and works only on the integration routes. See the [integration API guide](integr
 | `review:read` | See the review queue of flagged exam attempts (read only for Auditors) | yes | yes | yes |  | yes |
 | `review:decide` | Decide on flagged exam attempts: managers for their own team; L&D after 3 working days or for people without a manager | yes | yes | yes |  |  |
 | `review:override` | Change a decision on a flagged exam attempt (L&D), with a note | yes | yes |  |  |  |
-| `integrity:configure` | Change the company’s exam integrity rules (Settings → Exam integrity) | yes | yes |  |  |  |
+| `integrity:configure` | Change the company’s exam integrity rules and the minimum time for a SCORM pass (Settings → Exam integrity) | yes | yes |  |  |  |
 
 Roles that see the whole company when granted company-wide: Super Admin, L&D Admin, Auditor.
 
@@ -244,6 +242,8 @@ Every route of the API, grouped by what it needs. Paths start with `/api/v1` exc
 - `GET /api/v1/settings/integrity-policy`
 - `PUT /api/v1/settings/integrity-policy`
 - `POST /api/v1/settings/integrity-policy/reset`
+- `GET /api/v1/settings/scorm`
+- `PUT /api/v1/settings/scorm`
 
 **`learning:self`**
 

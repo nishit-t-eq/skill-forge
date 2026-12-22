@@ -1009,6 +1009,28 @@ working through the package; every system that plays SCORM has this limit. The s
 `SELECT resource_id, created_at, JSON_EXTRACT(details, '$.serverSeconds') AS secs FROM audit_logs WHERE action = 'scorm.attempt_finish' AND JSON_EXTRACT(details, '$.passed') = true AND JSON_EXTRACT(details, '$.serverSeconds') < 120 ORDER BY created_at DESC;`
 For a course where the result matters, add a Descriptive Exam or a proctored test after the package.
 
+**Minimum time for a pass** (migration `0022_scorm_min_pass_minutes.sql`, ADR-029, TD-SC8). Company setting
+`tenants.scorm_min_pass_minutes` (default 10, 0 = off, at most 240), changed by L&D in **Exam Integrity Settings →
+SCORM courses** (`GET`/`PUT /api/v1/settings/scorm`, permission `integrity:configure`; audited as
+`scorm_settings.update` with `oldMinPassMinutes` and `newMinPassMinutes`). Nothing to set on the server.
+- When a package reports a pass and `serverSeconds` (from the start of the attempt) is below the minimum, the
+  attempt becomes `NEEDS_REVIEW` with `attempts.review_reason` ("Finished in 3 min, under the company minimum of
+  10 min"), an `attempt_events` row `scorm.held_for_review` and an `attempt.flagged` event (the manager's "Attempt
+  needs your review" email). The enrollment stays in progress; the learner sees "Your result is being checked" and
+  cannot start another attempt until someone decides. **Approve pass** completes the course as usual (certificate,
+  `enrollment.completed`); **Confirm fail** or **Void** work as for exams (review queue, runbook section 22).
+- `scorm.attempt_finish` for any reported pass also carries `minPassMinutes` (in force at that moment) and
+  `heldForReview`; a held one also has `reason`.
+- The time counts from the start of the attempt, including breaks: a learner who started, left and came back
+  later is not held. It catches passes clicked through in one sitting.
+
+| What people see | Cause | What to do |
+|---|---|---|
+| A learner says they passed but the course says "Your result is being checked" | The pass came in under the minimum | The manager (or L&D after 3 working days) decides in **Review** |
+| Many honest passes of one short course land in the queue | The course takes less than the company minimum | L&D lowers the minimum (it is company-wide); decide the waiting ones in the queue |
+
+Held attempts waiting for a decision: `SELECT id, review_reason, submitted_at FROM attempts WHERE status = 'NEEDS_REVIEW' AND review_reason IS NOT NULL;`
+
 Package links carry a 4-hour token in the address. nginx does not write the `/api/v1/scorm/play/` location to its
 access log, and the API log shows these addresses as `/api/v1/scorm/play/[token]`.
 

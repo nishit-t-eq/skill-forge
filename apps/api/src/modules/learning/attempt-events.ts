@@ -19,6 +19,8 @@ export type AttemptEventType =
   | 'scorm.started'
   | 'scorm.commit'
   | 'scorm.terminated'
+  // A reported pass faster than the company minimum time, held for review (ADR-029).
+  | 'scorm.held_for_review'
   | IntegrityEventType;
 
 export function eventHash(prevHash: string | null, e: { seq: number; type: string; at: Date; payload: Record<string, unknown> }): string {

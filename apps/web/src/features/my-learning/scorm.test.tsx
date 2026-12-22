@@ -21,6 +21,7 @@ const scormInfo = (over: object = {}) => ({
   openAttemptId: null,
   action: 'start',
   lockedReason: null,
+  underReview: false,
   last: null,
   ...over,
 });
@@ -98,6 +99,7 @@ const commitResult = (over: object = {}) => ({
   progressPct: 40,
   completed: false,
   attemptClosed: false,
+  held: false,
   dropped: 0,
   ...over,
 });
@@ -135,6 +137,41 @@ describe('SCORM player', () => {
       values: { 'cmi.completion_status': 'completed', 'cmi.success_status': 'passed' },
     });
     expect(await screen.findByText('Course complete. Well done!')).toBeInTheDocument();
+  });
+
+  it('tells the learner a pass under the company minimum time is being checked (ADR-029)', async () => {
+    const user = userEvent.setup();
+    let held = false;
+    const { fetchMock } = renderPlayer((url) => {
+      if (url.endsWith('/scorm/launch')) return json(launch());
+      if (url.endsWith('/commit')) {
+        held = true;
+        return json(commitResult({ completion: 'completed', success: 'passed', attemptClosed: true, held: true, progressPct: 99 }));
+      }
+      return json(
+        enrollment(
+          held
+            ? scormInfo({
+                action: null,
+                attemptsUsed: 1,
+                underReview: true,
+                lockedReason: 'Your result is being checked. You finished faster than usual, so your manager will confirm it.',
+                last: { completion: 'completed', success: 'passed', scorePct: 100, totalSeconds: 120 },
+              })
+            : scormInfo(),
+        ),
+      );
+    });
+    await user.click(await screen.findByRole('button', { name: /Start/ }));
+    const frame = (await screen.findByTitle('Git Fundamentals')) as HTMLIFrameElement;
+    post(frame, { kind: 'commit', values: { 'cmi.completion_status': 'completed', 'cmi.success_status': 'passed' } });
+    await waitFor(() => expect(commits(fetchMock)).toHaveLength(1));
+    expect(await screen.findByText(/Your result is being checked. You will see it on this page/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Close/ }));
+    expect(await screen.findByText('Being checked, 100%')).toBeInTheDocument();
+    expect(screen.getByText(/Your result is being checked. You finished faster than usual/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Start|Resume|Review/ })).not.toBeInTheDocument();
   });
 
   it('makes a last save, with keepalive, when the player is closed before the package finishes', async () => {

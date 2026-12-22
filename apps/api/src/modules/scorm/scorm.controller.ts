@@ -1,5 +1,5 @@
-import { Body, Controller, Get, HttpCode, Inject, Param, ParseUUIDPipe, Post, Req, Res } from '@nestjs/common';
-import { scormCommitSchema, type CourseDetail, type ScormCommitResult, type ScormLaunch } from '@skillforge/shared';
+import { Body, Controller, Get, HttpCode, Inject, Param, ParseUUIDPipe, Post, Put, Req, Res } from '@nestjs/common';
+import { scormCommitSchema, scormSettingsSchema, type CourseDetail, type ScormCommitResult, type ScormLaunch, type ScormSettingsView } from '@skillforge/shared';
 import type { Request, Response } from 'express';
 import { readFile } from 'node:fs/promises';
 import type { Actor, RequestMeta } from '../../common/actor';
@@ -15,8 +15,27 @@ import { UploadLimiter } from '../content/upload-limiter';
 import { injectRuntime, isHtml, MAX_INJECT_BYTES, mimeFor, packageHeaders } from './package-files';
 import { ScormPackageService } from './scorm-package.service';
 import { ScormPlayerService } from './scorm-player.service';
+import { ScormSettingsService } from './scorm-settings.service';
 
 const uuid = new ParseUUIDPipe();
+
+/** Settings → Exam integrity, SCORM part: the company minimum time for a SCORM pass (ADR-029). L&D Admin and Super Admin. */
+@RequirePermission('integrity:configure')
+@Controller('settings/scorm')
+export class ScormSettingsController {
+  constructor(private readonly settings: ScormSettingsService) {}
+
+  @Get()
+  view(@CurrentActor() actor: Actor): Promise<ScormSettingsView> {
+    return this.settings.view(actor);
+  }
+
+  /** Audited as scorm_settings.update with the old and new value. */
+  @Put()
+  update(@CurrentActor() actor: Actor, @ReqMeta() meta: RequestMeta, @Body() body: unknown): Promise<ScormSettingsView> {
+    return this.settings.update(actor, meta, parse(scormSettingsSchema, body));
+  }
+}
 
 /** Authors: upload a course's SCORM package and preview it (ADR-026). */
 @Controller('courses')

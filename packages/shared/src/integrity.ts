@@ -476,6 +476,8 @@ export interface ReviewQueueItem {
   status: string;
   integrityScore: number | null;
   integrityVerdict: IntegrityVerdict | null;
+  /** Why the attempt is here when it is not an integrity score, e.g. a SCORM pass under the minimum time (ADR-029). */
+  reviewReason: string | null;
   /** Test score in percent, and the pass mark. */
   score: number | null;
   passingScore: number | null;

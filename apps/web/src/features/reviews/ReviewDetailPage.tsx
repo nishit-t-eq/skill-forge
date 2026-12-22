@@ -31,6 +31,10 @@ const OTHER_EVENT_LABELS: Record<string, string> = {
   'attempt.submitted': 'Submitted',
   'attempt.auto_submitted': 'Submitted when the time ran out',
   'answer.saved': 'Answer saved',
+  'scorm.started': 'SCORM attempt started',
+  'scorm.commit': 'Progress saved by the package',
+  'scorm.terminated': 'Package closed',
+  'scorm.held_for_review': 'Held: passed under the minimum time',
 };
 
 const ACTION_TEXT: Record<ReviewAction, { label: string; help: string }> = {
@@ -65,6 +69,8 @@ function eventDetail(e: ReviewEventView): string | null {
     case 'attempt.submitted':
     case 'attempt.auto_submitted':
       return typeof p.score === 'number' ? `Score ${p.score}%` : null;
+    case 'scorm.held_for_review':
+      return typeof p.reason === 'string' ? p.reason : null;
     default:
       return null;
   }
@@ -132,8 +138,8 @@ export function ReviewDetailPage() {
                 {d.score == null ? '–' : `${d.score}%`} (pass mark {d.passingScore == null ? '–' : `${d.passingScore}%`})
                 {!d.passMarkReached && <span className="block text-xs text-fg-secondary">Below the pass mark</span>}
               </Fact>
-              <Fact term="Integrity score">
-                <IntegrityText score={d.integrityScore} verdict={d.integrityVerdict} />
+              <Fact term={d.reviewReason && d.integrityScore == null ? 'Why it is here' : 'Integrity score'}>
+                <IntegrityText score={d.integrityScore} verdict={d.integrityVerdict} reason={d.reviewReason} />
               </Fact>
               <Fact term="Rules used">{d.policy ? `Exam integrity rules, version ${d.policy.version}` : 'None'}</Fact>
               <Fact term="Certificate">{d.certificate ? (d.certificate.status === 'VALID' ? 'Issued' : d.certificate.status === 'REVOKED' ? 'Revoked' : 'Expired') : 'None'}</Fact>
@@ -143,6 +149,13 @@ export function ReviewDetailPage() {
 
           <Card className="space-y-3 p-4">
             <h2 className="text-lg font-semibold text-fg">Integrity</h2>
+            {d.reviewReason && (
+              <p className="rounded-md bg-surface-subtle p-3 text-sm text-fg">
+                {d.reviewReason}. The course reported a pass, but it was finished faster than the company minimum time
+                for SCORM courses. Approve the pass if the time looks right for this person (for example, they knew the
+                material already), or confirm a fail so they take it again.
+              </p>
+            )}
             {d.integrity && d.integrity.breakdown.length > 0 ? (
               <table className="w-full text-sm">
                 <caption className="sr-only">Points lost per rule</caption>

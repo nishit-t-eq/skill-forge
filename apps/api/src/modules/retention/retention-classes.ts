@@ -114,13 +114,14 @@ const endedAttempts = (tenantId: string, cutoff: Date) => sql`
   AND NOT EXISTS (SELECT 1 FROM attempt_events late WHERE late.attempt_id = at.id AND late.occurred_at >= ${cutoff})`;
 
 /**
- * Still waiting in the review queue (TD-48): flagged or voided by the integrity check with no decision yet
+ * Still waiting in the review queue (TD-48): flagged or voided by the integrity check, or held for another
+ * reason such as a SCORM pass under the minimum time (ADR-029), with no decision yet
  * (a note is not a decision), or written work waiting for a grade. Their events are the evidence the
  * reviewer reads, so the purge leaves them, whatever their age. Never NULL (it is negated).
  */
 const awaitingDecision = sql`(
   at.status = 'GRADING'
-  OR (COALESCE(at.integrity_verdict, 'NONE') IN ('REVIEW', 'INVALID')
+  OR ((COALESCE(at.integrity_verdict, 'NONE') IN ('REVIEW', 'INVALID') OR at.review_reason IS NOT NULL)
       AND NOT EXISTS (SELECT 1 FROM review_decisions d WHERE d.attempt_id = at.id AND d.action <> 'NOTE')))`;
 
 /** Attempts whose history may go: ended before the cutoff, no later event, and not waiting for a decision. */

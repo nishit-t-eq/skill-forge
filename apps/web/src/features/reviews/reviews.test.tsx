@@ -22,6 +22,7 @@ const item = (over: Partial<ReviewQueueItem> = {}): ReviewQueueItem => ({
   status: 'NEEDS_REVIEW',
   integrityScore: 50,
   integrityVerdict: 'REVIEW',
+  reviewReason: null,
   score: 100,
   passingScore: 80,
   workingDaysWaiting: 4,
@@ -179,6 +180,24 @@ describe('review queue and review screen', () => {
     expect(history).toHaveTextContent('MARCUS REID as manager');
   });
 
+  it('shows why a SCORM pass is held instead of an integrity score (ADR-029)', async () => {
+    useAuthStore.getState().setSession('t', makeUser('LND_ADMIN'));
+    const reason = 'Finished in 3 min, under the company minimum of 10 min';
+    const scorm = { moduleType: 'SCORM_2004', integrityScore: null, integrityVerdict: null, reviewReason: reason, score: null };
+    renderAt('/reviews', (url) =>
+      url.includes('/reviews/summary') ? json({ waiting: 1, overdue: 0 }) : json({ filter: 'waiting', items: [item(scorm)], total: 1, page: 1, pageSize: 25, pageCount: 1 }),
+    );
+    const row = (await screen.findByRole('link', { name: 'TOMAS LINDQVIST' })).closest('tr')!;
+    expect(row).toHaveTextContent(reason);
+    expect(row).not.toHaveTextContent('Not scored');
+    cleanup();
+
+    renderAt(`/reviews/${A}`, () => json(detail({ ...scorm, policy: null, integrity: null, answers: [], allowedActions: ['APPROVE_PASS', 'CONFIRM_FAIL', 'VOID', 'NOTE'] })));
+    expect(await screen.findByText('Why it is here')).toBeInTheDocument();
+    expect(screen.getByText(/The course reported a pass, but it was finished faster than the company minimum time/)).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: /Approve pass/ })).toBeInTheDocument();
+  });
+
   it('explains when the viewer cannot decide', async () => {
     useAuthStore.getState().setSession('t', makeUser('LND_ADMIN'));
     renderAt(`/reviews/${A}`, () => json(detail({ allowedActions: [], blockedReason: 'Waiting for the manager until Monday.' })));
@@ -201,11 +220,49 @@ describe('Settings → Exam integrity', () => {
     history: Array.from({ length: version }, (_, i) => ({ id: `v${version - i}`, version: version - i, createdAt: '2026-12-21T09:00:00.000Z', createdBy: null })),
   });
 
+  const scormView = (minPassMinutes = 10) => ({ minPassMinutes, defaultMinPassMinutes: 10 });
+
+  it('changes the SCORM minimum time, checking the 0 to 240 range (ADR-029)', async () => {
+    const user = userEvent.setup();
+    const fetchMock = renderAt(
+      '/settings/exam-integrity',
+      (url, init) =>
+        url.includes('/settings/scorm') ? json(init?.method === 'PUT' ? scormView(JSON.parse(String(init.body)).minPassMinutes) : scormView()) : json(view()),
+      <IntegrityPolicyPage />,
+      '/settings/exam-integrity',
+    );
+    const field = await screen.findByLabelText('Minimum time for a pass (minutes)');
+    expect(field).toHaveValue(10);
+    const save = screen.getByRole('button', { name: 'Save minimum time' });
+    expect(save).toBeDisabled();
+    expect(screen.getByText(/0 turns the check off. The default is 10./)).toBeInTheDocument();
+
+    await user.clear(field);
+    await user.type(field, '300');
+    expect(await screen.findByText('At most 240 minutes')).toBeInTheDocument();
+    expect(field).toHaveAttribute('aria-invalid', 'true');
+    expect(save).toBeDisabled();
+    await user.clear(field);
+    expect(await screen.findByText('Enter a number of minutes.')).toBeInTheDocument();
+    await user.type(field, '2.5');
+    expect(await screen.findByText('Whole minutes only')).toBeInTheDocument();
+
+    await user.clear(field);
+    await user.type(field, '0');
+    expect(save).toBeEnabled();
+    await user.click(save);
+    expect(await screen.findByText('Saved. SCORM passes are no longer checked for time.')).toBeInTheDocument();
+    const put = fetchMock.mock.calls.find(([u, i]) => String(u).includes('/settings/scorm') && i?.method === 'PUT')!;
+    expect(JSON.parse(String(put[1]!.body))).toEqual({ minPassMinutes: 0 });
+    expect(save).toBeDisabled();
+  });
+
   it('checks the limits, saves a new version and offers a reset', async () => {
     const user = userEvent.setup();
     const fetchMock = renderAt(
       '/settings/exam-integrity',
-      (_url, init) => (init?.method === 'PUT' ? json(view(2, JSON.parse(String(init.body)).rules)) : json(view())),
+      (url, init) =>
+        url.includes('/settings/scorm') ? json(scormView()) : init?.method === 'PUT' ? json(view(2, JSON.parse(String(init.body)).rules)) : json(view()),
       <IntegrityPolicyPage />,
       '/settings/exam-integrity',
     );

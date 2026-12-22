@@ -24,6 +24,8 @@ export interface TenantsTable {
   name: string;
   primary_domain: string;
   settings: Json<Record<string, unknown>>;
+  /** A SCORM pass faster than this many minutes waits for review; 0 = off (ADR-029). */
+  scorm_min_pass_minutes: ColumnType<number, number | undefined, number>;
   created_at: CreatedAt;
   updated_at: UpdatedAt;
 }
@@ -308,6 +310,8 @@ export interface AttemptsTable {
   integrity_verdict: ColumnType<'CLEAN' | 'REVIEW' | 'INVALID' | null, 'CLEAN' | 'REVIEW' | 'INVALID' | null | undefined, 'CLEAN' | 'REVIEW' | 'INVALID' | null>;
   /** The policy version the attempt started with (proctored attempts, ADR-024). */
   integrity_policy_id: ColumnType<string | null, string | null | undefined, string | null>;
+  /** Why the attempt waits for review when the reason is not an integrity score (ADR-029). */
+  review_reason: ColumnType<string | null, string | null | undefined, string | null>;
   client_device: ColumnType<string | null, string | null | undefined, string | null>;
   client_ip: ColumnType<string | null, string | null | undefined, string | null>;
   client_user_agent: ColumnType<string | null, string | null | undefined, string | null>;

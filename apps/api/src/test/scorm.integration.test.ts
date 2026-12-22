@@ -178,6 +178,8 @@ describe('SCORM courses', () => {
   });
 
   it('a passing commit completes the course through the normal completion path', async () => {
+    // Past the company minimum time for a SCORM pass (10 minutes, ADR-029); faster passes wait for review.
+    clock.pin(new Date(clock.ms() + 10 * 60_000));
     const res = await http()
       .post(`/api/v1/my/scorm-attempts/${launch.attemptId}/commit`)
       .set(as('ravi'))

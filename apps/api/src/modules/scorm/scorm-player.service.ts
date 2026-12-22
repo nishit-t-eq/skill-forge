@@ -6,9 +6,11 @@ import {
   formatTimespan12,
   scaledToPercent,
   scormOutcome,
+  scormFastPassReason,
   scormRuntime,
   sessionSeconds,
   SESSION_ONLY_ELEMENTS,
+  type LearnerAttemptSummary,
   type ScormBoot,
   type ScormCommitInput,
   type ScormCommitResult,
@@ -30,6 +32,7 @@ import { newId } from '../../db/ids';
 import type { Database, EnrollmentStatus } from '../../db/types';
 import { loadRolesAndPermissions } from '../iam/role-permissions';
 import { appendEvent } from '../learning/attempt-events';
+import { LEARNER_ATTEMPT_STATUSES, usedOf } from '../learning/attempt-count';
 import { LearningService, type EnrollmentRow } from '../learning/learning.service';
 import { scormLaunchUrl } from './scorm-package.service';
 import { scormAction } from './scorm-info';
@@ -37,7 +40,6 @@ import { SCORM_LINK_TTL_SECONDS, ScormTokenService, type ScormLinkClaims } from 
 
 /** Seconds between the last change in the package and its automatic commit. */
 export const SCORM_COMMIT_DEBOUNCE_MS = 5000;
-const COUNTED = ['IN_PROGRESS', 'PASSED', 'FAILED'] as const;
 /** How long a file-access decision is reused for one link (keeps a 300-file package launch cheap). */
 const ACCESS_CACHE_MS = 30_000;
 
@@ -216,8 +218,33 @@ export class ScormPlayerService {
       let progressPct = e.progressPct;
       let completed = false;
       let attemptClosed = false;
+      let held = false;
       if (attempt.status === 'IN_PROGRESS' && e.status !== 'PASSED' && e.status !== 'FAILED') {
-        if (outcome.passed) {
+        const minPassMinutes = outcome.passed ? await this.minPassMinutes(ctx.tx, e.tenantId) : 0;
+        const tooFast = outcome.passed && minPassMinutes > 0 && serverSeconds < minPassMinutes * 60;
+        if (tooFast) {
+          // A pass faster than the company minimum waits for a person (TD-SC8, ADR-029): the attempt goes to
+          // the review queue, where the reviewer approves the pass or confirms a fail.
+          const reason = scormFastPassReason(serverSeconds, minPassMinutes);
+          await ctx.tx
+            .updateTable('attempts')
+            .set({ status: 'NEEDS_REVIEW', submitted_at: now, score: scorePct, passed: null, review_reason: reason })
+            .where('id', '=', attemptId)
+            .execute();
+          status = 'IN_PROGRESS';
+          progressPct = Math.max(e.progressPct, 99);
+          await ctx.tx.updateTable('enrollments').set({ status, progress_pct: progressPct }).where('id', '=', e.id).execute();
+          await appendEvent(ctx.tx, attemptId, 'scorm.held_for_review', { serverSeconds, minPassMinutes, reason }, now);
+          await this.finishedAudit(ctx, e, attempt.attempt_number, attemptId, false, scorePct, outcome, serverSeconds, (state?.commit_count ?? 0) + 1, {
+            minPassMinutes,
+            heldForReview: true,
+            reason,
+          });
+          // The review queue item; the email worker tells the person's manager (as for flagged exams).
+          await ctx.emit({ aggregateType: 'attempt', aggregateId: attemptId, eventType: 'attempt.flagged', payload: { attemptId, enrollmentId: e.id, status: 'NEEDS_REVIEW' } });
+          attemptClosed = true;
+          held = true;
+        } else if (outcome.passed) {
           await ctx.tx
             .updateTable('attempts')
             .set({ status: 'PASSED', submitted_at: now, score: scorePct, passed: true })
@@ -226,7 +253,10 @@ export class ScormPlayerService {
           status = 'PASSED';
           progressPct = 100;
           await ctx.tx.updateTable('enrollments').set({ status, progress_pct: 100, completed_at: now }).where('id', '=', e.id).execute();
-          await this.finishedAudit(ctx, e, attempt.attempt_number, attemptId, true, scorePct, outcome, serverSeconds, (state?.commit_count ?? 0) + 1);
+          await this.finishedAudit(ctx, e, attempt.attempt_number, attemptId, true, scorePct, outcome, serverSeconds, (state?.commit_count ?? 0) + 1, {
+            minPassMinutes,
+            heldForReview: false,
+          });
           await this.learning.completed(ctx, e, attemptId);
           completed = true;
           attemptClosed = true;
@@ -255,7 +285,7 @@ export class ScormPlayerService {
               .execute();
         }
       }
-      return { saved: true, completion: outcome.completion, success: outcome.success, scorePct, status, progressPct, completed, attemptClosed, dropped };
+      return { saved: true, completion: outcome.completion, success: outcome.success, scorePct, status, progressPct, completed, attemptClosed, held, dropped };
     });
   }
 
@@ -269,6 +299,7 @@ export class ScormPlayerService {
     outcome: { completion: string; success: string },
     serverSeconds: number,
     commits: number,
+    timeCheck: { minPassMinutes: number; heldForReview: boolean; reason?: string } | null = null,
   ) {
     // The package scores itself in the browser (ADR-026). The server-measured time and the number of
     // commits are recorded so a pass with almost no time in the package can be spotted in the audit log.
@@ -276,8 +307,26 @@ export class ScormPlayerService {
       action: 'scorm.attempt_finish',
       resourceType: 'attempt',
       resourceId: attemptId,
-      details: { enrollmentId: e.id, courseId: e.course.id, attemptNumber, passed, scorePct, completion: outcome.completion, success: outcome.success, serverSeconds, commits },
+      details: {
+        enrollmentId: e.id,
+        courseId: e.course.id,
+        attemptNumber,
+        passed,
+        scorePct,
+        completion: outcome.completion,
+        success: outcome.success,
+        serverSeconds,
+        commits,
+        // The company minimum time in force for a reported pass, and whether it held the attempt (ADR-029).
+        ...(timeCheck ?? {}),
+      },
     });
+  }
+
+  /** The company's minimum time for a SCORM pass, in minutes (0 = off). */
+  private async minPassMinutes(db: Kysely<Database>, tenantId: string): Promise<number> {
+    const t = await db.selectFrom('tenants').select('scorm_min_pass_minutes').where('id', '=', tenantId).executeTakeFirst();
+    return Number(t?.scorm_min_pass_minutes ?? 0);
   }
 
   // ---- package files ----
@@ -401,19 +450,20 @@ export class ScormPlayerService {
     return q.executeTakeFirst();
   }
 
+  /** The learner's attempts, as the attempt rules count them (`LEARNER_ATTEMPT_STATUSES`, given back excluded by `usedOf`). */
   private attempts(db: Kysely<Database>, enrollmentId: string) {
     return db
       .selectFrom('attempts')
-      .select(['id', 'status', 'attempt_number'])
+      .select(['id', 'status', 'attempt_number', 'attempt_given_back'])
       .where('enrollment_id', '=', enrollmentId)
-      .where('status', 'in', [...COUNTED])
+      .where('status', 'in', [...LEARNER_ATTEMPT_STATUSES])
       .orderBy('attempt_number')
       .execute()
-      .then((rows) => rows.map((r) => ({ ...r, status: r.status as 'IN_PROGRESS' | 'PASSED' | 'FAILED' })));
+      .then((rows) => rows.map((r) => ({ ...r, status: r.status as LearnerAttemptSummary['status'], givenBack: !!r.attempt_given_back })));
   }
 
   private async countAttempts(db: Kysely<Database>, enrollmentId: string): Promise<number> {
-    return (await this.attempts(db, enrollmentId)).length;
+    return usedOf(await this.attempts(db, enrollmentId));
   }
 }
 

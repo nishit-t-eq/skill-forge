@@ -8,7 +8,16 @@ export interface TemplateData {
   OVERDUE_MANAGER: { managerName: string; learnerName: string; bundleTitle: string; dueDate: string; coursesLeft: string[] };
   CERTIFICATE_ISSUED: { learnerName: string; courseTitle: string; verificationUrl: string; expiresAt: string | null };
   /** To the person's manager when a proctored attempt goes to the review queue (ADR-024). */
-  REVIEW_NEEDED: { managerName: string; learnerName: string; courseTitle: string; attemptNumber: number; status: 'NEEDS_REVIEW' | 'VOIDED'; attemptId: string };
+  REVIEW_NEEDED: {
+    managerName: string;
+    learnerName: string;
+    courseTitle: string;
+    attemptNumber: number;
+    status: 'NEEDS_REVIEW' | 'VOIDED';
+    attemptId: string;
+    /** Why it is held when the reason is not the integrity checks, e.g. a SCORM pass under the minimum time (ADR-029). */
+    reason?: string | null;
+  };
   /** To the person's manager when L&D changes a review decision. */
   REVIEW_OVERRIDDEN: {
     managerName: string;
@@ -187,7 +196,9 @@ export function renderEmail<T extends EmailTemplate>(template: T, data: Template
           { kind: 'p', text: `Hello ${d.managerName},` },
           {
             kind: 'p',
-            text: voided
+            text: d.reason
+              ? `${d.learnerName}'s attempt ${d.attemptNumber} at ${d.courseTitle} was held for a check (${d.reason}). The result is on hold until you decide.`
+              : voided
               ? `${d.learnerName}'s attempt ${d.attemptNumber} at ${d.courseTitle} was voided by the exam integrity checks. It counts as used unless you give it back.`
               : `${d.learnerName}'s attempt ${d.attemptNumber} at ${d.courseTitle} was flagged by the exam integrity checks. The result is on hold until you decide.`,
           },

@@ -8,6 +8,8 @@ import type {
   ReviewQueueResponse,
   ReviewSummary,
   ReturnInput,
+  ScormSettingsInput,
+  ScormSettingsView,
   SubmissionFileView,
 } from '@skillforge/shared';
 import { api, downloadFile } from '@/lib/apiClient';
@@ -20,6 +22,7 @@ export const reviewKeys = {
   summary: ['reviews', 'summary'] as const,
   detail: (attemptId: string) => ['reviews', 'detail', attemptId] as const,
   policy: ['integrity-policy'] as const,
+  scormSettings: ['scorm-settings'] as const,
 };
 
 export const reviewApi = {
@@ -34,6 +37,8 @@ export const reviewApi = {
   policy: (signal?: AbortSignal) => api.get<IntegrityPolicyView>('/settings/integrity-policy', undefined, signal),
   savePolicy: (rules: IntegrityRules) => api.put<IntegrityPolicyView>('/settings/integrity-policy', { rules }),
   resetPolicy: () => api.post<IntegrityPolicyView>('/settings/integrity-policy/reset'),
+  scormSettings: (signal?: AbortSignal) => api.get<ScormSettingsView>('/settings/scorm', undefined, signal),
+  saveScormSettings: (input: ScormSettingsInput) => api.put<ScormSettingsView>('/settings/scorm', input),
 };
 
 /** Plain words for statuses on the review screens. */

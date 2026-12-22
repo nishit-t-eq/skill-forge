@@ -128,7 +128,7 @@ export class EmailNotifier {
       .innerJoin('users as u', 'u.id', 'a.assignee_id')
       .innerJoin('courses as c', 'c.id', 'e.course_id')
       .leftJoin('users as m', 'm.id', 'u.manager_id')
-      .select(['t.id', 't.attempt_number', 't.status', 'u.full_name', 'u.manager_id', 'm.full_name as manager_name', 'c.title'])
+      .select(['t.id', 't.attempt_number', 't.status', 't.review_reason', 'u.full_name', 'u.manager_id', 'm.full_name as manager_name', 'c.title'])
       .where('t.id', '=', attemptId)
       .where('a.tenant_id', '=', tenantId)
       .executeTakeFirst();
@@ -146,7 +146,7 @@ export class EmailNotifier {
       userId: t.manager_id,
       template: 'REVIEW_NEEDED',
       dedupeKey: `review-needed:${attemptId}`,
-      data: { managerName: t.manager_name ?? '', learnerName: t.full_name, courseTitle: t.title, attemptNumber: t.attempt_number, status: t.status, attemptId },
+      data: { managerName: t.manager_name ?? '', learnerName: t.full_name, courseTitle: t.title, attemptNumber: t.attempt_number, status: t.status, attemptId, reason: t.review_reason },
     });
   }
 

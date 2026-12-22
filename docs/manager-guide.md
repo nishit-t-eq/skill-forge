@@ -80,19 +80,27 @@ second tab, answers given too fast. Each attempt gets an integrity score from 10
 held **Under review**; below 40, or with a second tab, the attempt is **Voided**. Either way it comes to you if the
 person is in your team, with an email **Attempt needs your review** (when email is on).
 
+**SCORM courses finished too fast** come here too. A SCORM course scores itself in the browser, so when it reports a
+pass faster than the company minimum time (10 minutes unless L&D changed it), the pass is held **Under review**. The
+queue shows the reason instead of an integrity score, for example "Finished in 3 min, under the company minimum of
+10 min", and the person sees "Your result is being checked". Approve the pass if the time is believable (for
+example they knew the material already or took the course before); confirm a fail if they clicked straight
+through, so they take it again.
+
 1. Open **Review** in the menu (the number on it is how many attempts wait for you) or the link in the email.
    **Waiting for me** lists your team's attempts with no decision yet. **Waiting 3+ days** marks the ones that have
    waited 3 working days: L&D Admins see those too and can decide instead of you. A long list comes in pages of 25:
    **Previous** and **Next** under the table, with the page and the number of items.
 2. Open an attempt. Check:
    - the score against the pass mark, and the attempts used and allowed;
-   - the integrity score and the table of what cost points;
+   - the integrity score and the table of what cost points (for a SCORM course: **Why it is here**, the time taken);
    - the timeline: when each event happened, and for how long;
    - whether the recorded history is complete and unchanged (if not, treat the events with care);
    - the answers.
    Talk to the person if something is unclear.
 3. Choose an action and write a note of at least 10 characters saying what you checked and why:
-   - **Approve pass** (only when the score reached the pass mark): the course is passed and the certificate issued.
+   - **Approve pass** (only when the score reached the pass mark, or for a held SCORM pass): the course is passed and
+     the certificate issued.
    - **Confirm fail**: the attempt fails and counts as used.
    - **Void and allow retake**: the attempt is voided. Tick **Give this attempt back** if it should not count
      against the attempts allowed, for example when a network problem caused the events.

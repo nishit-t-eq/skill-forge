@@ -116,7 +116,12 @@ inside the folder 'course'". **Preview** opens the package without saving anythi
 course page; it plays in a sandboxed frame on the same site that cannot read the app or its sign-in, and what the
 package reports (progress, bookmark, answers, score, pass or fail) is saved as they go, so they can leave and
 **Resume** later. Attempts and the pass mark work as for a Quiz. The package scores itself in the browser, so
-for a result that must hold up, add a Descriptive Exam or a proctored test after it. The demo course **Git Fundamentals** plays the
+for a result that must hold up, add a Descriptive Exam or a proctored test after it. **Minimum time** (ADR-029):
+a pass the package reports faster than the company minimum (default **10 minutes**, measured on the server from
+the start of the attempt) does not count at once. The attempt waits in the **review queue** with the reason, for
+example "Finished in 3 min, under the company minimum of 10 min"; the learner sees "Your result is being checked"
+and cannot start another attempt meanwhile; the manager approves the pass or confirms a fail. L&D sets the minimum
+in **Exam Integrity Settings** (0 turns the check off). The demo course **Git Fundamentals** plays the
 starter package in [`templates/scorm2004-starter/`](templates/scorm2004-starter/README.md), a five-question quiz
 that course authors can copy. Limits and failure modes: [runbook section 23](docs/operations-runbook.md#23-scorm-packages);
 authoring steps: [content authoring guide, section 10](docs/content-authoring-guide.md#10-scorm-packages).
@@ -222,8 +227,9 @@ tab. A Practice Test is never proctored.
   **Decided** and **All**, and marks items of people who have no manager. The review screen shows the person, the
   course and version, attempts used and allowed, the score against the pass mark, the integrity score and
   verdict, a table of points lost per kind of event, the timeline of recorded events, whether the recorded
-  history is intact, the answers, and earlier decisions. The manager decides: **Approve pass** (only if the
-  test score reached the pass mark), **Confirm fail** or **Void**, with an option to give the attempt back so it
+  history is intact, the answers, and earlier decisions. A SCORM pass held for time shows **Why it is here**
+  (for example "Finished in 3 min, under the company minimum of 10 min") instead of an integrity score. The
+  manager decides: **Approve pass** (only if the test score reached the pass mark, or the SCORM package reported a pass), **Confirm fail** or **Void**, with an option to give the attempt back so it
   does not count toward the limit. Every decision needs a short note. L&D Admins can step in after 3 working
   days, decide at once for people without a manager, and change any decision; changing a pass revokes its
   certificate and emails the manager; changing it back to a pass issues a new certificate (the revoked one stays
@@ -234,7 +240,8 @@ tab. A Practice Test is never proctored.
   values per event in plain words, the clean and review scores, and which events void an attempt at once. The
   page checks the limits as you type (points 0 to 100, the clean score above the review score). Every save makes
   a new version, listed with who saved it; an attempt is always scored with the version it started with.
-  **Reset to defaults** brings back the spec values as a new version.
+  **Reset to defaults** brings back the spec values as a new version. The same page has **SCORM courses: minimum
+  time for a pass** (whole minutes, 0 to 240, default 10, 0 = off; audited as `scorm_settings.update`).
 
 Nothing new to configure on the server; it uses the existing Redis. Details:
 [runbook section 22](docs/operations-runbook.md#22-exam-integrity-and-the-review-queue).

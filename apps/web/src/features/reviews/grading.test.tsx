@@ -50,6 +50,7 @@ const detail = (g: GradingView, over: Partial<ReviewDetail> = {}): ReviewDetail 
   status: 'GRADING',
   integrityScore: g.integrityDecisionNeeded ? 60 : null,
   integrityVerdict: g.integrityDecisionNeeded ? 'REVIEW' : null,
+  reviewReason: null,
   score: null,
   passingScore: 70,
   workingDaysWaiting: 1,

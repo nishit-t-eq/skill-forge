@@ -27,7 +27,9 @@ export function StatusPill({ status }: { status: string }) {
   return <Pill tone={tone}>{ATTEMPT_STATUS_LABELS[status] ?? status}</Pill>;
 }
 
-export function IntegrityText({ score, verdict }: { score: number | null; verdict: string | null }) {
+export function IntegrityText({ score, verdict, reason = null }: { score: number | null; verdict: string | null; reason?: string | null }) {
+  // Held for another reason, e.g. a SCORM pass under the company minimum time (ADR-029).
+  if (score == null && reason) return <span className="text-fg">{reason}</span>;
   if (score == null) return <span className="text-fg-secondary">Not scored</span>;
   return (
     <span className="text-fg">
@@ -127,7 +129,7 @@ export function ReviewQueuePage() {
                   Submitted
                 </th>
                 <th scope="col" className={headCell}>
-                  Integrity score
+                  Integrity score or reason
                 </th>
                 <th scope="col" className={headCell}>
                   Score / pass mark
@@ -163,7 +165,7 @@ export function ReviewQueuePage() {
                     )}
                   </td>
                   <td className="px-3 py-2">
-                    <IntegrityText score={i.integrityScore} verdict={i.integrityVerdict} />
+                    <IntegrityText score={i.integrityScore} verdict={i.integrityVerdict} reason={i.reviewReason} />
                   </td>
                   <td className="px-3 py-2 text-fg">
                     {i.score == null ? '–' : `${i.score}%`} / {i.passingScore == null ? '–' : `${i.passingScore}%`}
