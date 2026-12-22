@@ -541,7 +541,7 @@ restored from **Content Studio → Archived / Deleted**.
 from today in UTC dates; rows older than 00:00 UTC on the cutoff date go)
 | Records (screen name) | Table | In scope | Never touched |
 |---|---|---|---|
-| Test attempt history | `attempt_events` | every event of an attempt that is PASSED, FAILED or VOIDED, ended before the cutoff (`reviewed_at`, else `submitted_at`, else `started_at`) and has no event on or after it. All events of an attempt go together, so a hash chain is never left half there (ADR-013) | the `attempts` row, its answers and score; attempts in progress, submitted, being graded or waiting for review |
+| Test attempt history | `attempt_events` | every event of an attempt that is PASSED, FAILED or VOIDED, ended before the cutoff (`reviewed_at`, else `submitted_at`, else `started_at`) and has no event on or after it. All events of an attempt go together, so a hash chain is never left half there (ADR-013) | the `attempts` row, its answers and score; attempts in progress, submitted, being graded (GRADING) or waiting for review; and, whatever their age, attempts still waiting in the review queue: integrity verdict REVIEW or INVALID (including a VOIDED one) with no decision yet (a note is not a decision). These are counted as `skippedAttempts` |
 | Audit log | `audit_logs` | entries older than the cutoff | **the last year**: the screen does not offer less than a year, the API refuses it, and the worker applies the one-year floor again on every batch. The purge's own entries are always new, so they stay |
 | System event log | `domain_events` | events already published (`published_at` set) | events the worker has not handled yet |
 | Email history | `email_notifications` | SENT, FAILED and SKIPPED | PENDING |
@@ -551,7 +551,7 @@ from today in UTC dates; rows older than 00:00 UTC on the cutoff date go)
 
 **Why the rest cannot be purged**: people are never hard-deleted (offboarded people keep their history); courses,
 versions, enrollments, results and certificates are the training record and are checked by verification links;
-files are removed only by the storage purge (section 13). Daily roll-ups, export files and voided-attempt clean-up
+files are removed only by the storage purge (section 13), which never takes a hand-in file still linked to an attempt. Daily roll-ups, export files and voided-attempt clean-up
 from the master spec are not offered: they do not exist yet.
 
 **How a purge runs**
@@ -566,7 +566,10 @@ from the master spec are not offered: they do not exist yet.
    batches so the app stays responsive. With the archive on, each batch is written to the archive and synced to disk
    **before** its rows are deleted. Progress is saved after each batch (`deleted_row_count`, `heartbeat_at`). At the
    end the job is COMPLETED or FAILED and audited `retention.purge_finish` by the system (no person), with the counts
-   and the archive checksum.
+   and the archive checksum. For attempt history the entry also has `skippedAttempts`: attempts old enough to go
+   whose history was kept because they still wait for a review decision or a grade (0 for the other kinds; `null` if
+   they could not be counted, which does not fail the purge). The worker logs the same number. Purge again once they
+   are decided.
 4. **One at a time**: a company can have only one purge waiting or running (also enforced by the database:
    `uq_purge_one_active`).
 
@@ -632,7 +635,7 @@ progress do not exist in the app yet.
 |---|---|---|---|
 | Preview | `retention.preview` | the Super Admin | records, age, cutoff, rows, oldest, newest |
 | Purge confirmed | `retention.purge_start` | the Super Admin | records, age, cutoff, rows expected, archive yes or no (never the password) |
-| Purge finished or failed | `retention.purge_finish` | the system | status, rows deleted, archive name, checksum and size, error |
+| Purge finished or failed | `retention.purge_finish` | the system | status, rows deleted, attempts kept because they wait for a decision (`skippedAttempts`), archive name, checksum and size, error |
 | Archive downloaded | `retention.archive_download` | the Super Admin | file name and checksum |
 | Wrong password at confirmation | `auth.sign_in_failed` (`wrong_password`), `auth.account_locked` on the 5th | the person | as for sign-in |
 | Course or bundle restored | `course.restore`, `bundle.restore` | the admin | title, when it was deleted |

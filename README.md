@@ -389,7 +389,7 @@ that is only deleted does not block it, and publishing then asks for it to be re
 
 | Records | What goes | What always stays |
 |---|---|---|
-| Test attempt history | the step-by-step history of finished attempts, all of an attempt at once | the attempt, its score and result |
+| Test attempt history | the step-by-step history of finished attempts, all of an attempt at once | the attempt, its score and result; the history of attempts still waiting in the review queue for a decision or a grade, however old |
 | Audit log | entries older than the age chosen | the last year, whatever is chosen, and the record of every purge |
 | System event log | internal messages already handled | messages not yet handled |
 | Email history | sent, failed and skipped emails | emails still waiting |

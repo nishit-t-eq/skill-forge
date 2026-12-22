@@ -136,7 +136,7 @@ async function main() {
       const stale = await failStalePurges(db);
       if (stale > 0) log.warn({ stale }, 'marked purges whose worker stopped as failed');
       const r = await runNextPurge(db, { filesRoot: config.FILE_STORAGE_DIR, shouldStop: () => stopping });
-      if (r) log.info({ jobId: r.jobId, status: r.status, deletedRows: r.deletedRows, archive: r.archive?.fileName ?? null, error: r.error }, 'retention purge finished');
+      if (r) log.info({ jobId: r.jobId, status: r.status, deletedRows: r.deletedRows, skippedAttempts: r.skippedAttempts, archive: r.archive?.fileName ?? null, error: r.error }, 'retention purge finished');
     } catch (err) {
       log.error({ err }, 'retention purge check failed');
     } finally {

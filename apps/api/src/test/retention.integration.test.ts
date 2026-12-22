@@ -268,6 +268,38 @@ describe('retention console (ADR-022)', () => {
     expect((await http().post('/api/v1/retention/preview').set(as('admin')).send({ dataClass: 'attempt_events', window: '5y' }).expect(200)).body.rows).toBe(0);
   });
 
+  it('keeps the history of attempts still waiting for a review decision or a grade, and reports them (TD-48)', async () => {
+    await db.updateTable('users').set({ password_hash: await hashPassword(PASSWORD) }).where('id', '=', users.admin!).execute();
+    const flagged = async (status: 'VOIDED' | 'FAILED' | 'GRADING', verdict: 'REVIEW' | 'INVALID' | null, decision?: 'NOTE' | 'VOID') => {
+      const id = await addAttempt('FAILED', 3);
+      await db.updateTable('attempts').set({ status, integrity_verdict: verdict }).where('id', '=', id).execute();
+      if (decision) {
+        await db
+          .insertInto('review_decisions')
+          .values({ id: newId(), tenant_id: tenantId, attempt_id: id, action: decision, decided_by: users.admin!, decided_as: 'LND', note: 'Checked the timeline.', status_before: status, status_after: status, previous_decision_id: null, created_at: OLD })
+          .execute();
+      }
+      return id;
+    };
+    const voidedUndecided = await flagged('VOIDED', 'INVALID');
+    const reviewNoteOnly = await flagged('FAILED', 'REVIEW', 'NOTE');
+    const grading = await flagged('GRADING', null);
+    const decided = await flagged('VOIDED', 'INVALID', 'VOID');
+
+    const preview = (await http().post('/api/v1/retention/preview').set(as('admin')).send({ dataClass: 'attempt_events', window: '5y' }).expect(200)).body as RetentionPreview;
+    expect(preview.rows).toBe(3); // only the decided attempt
+    const job = (await http().post('/api/v1/retention/purge').set(as('admin')).send(purgeBody('attempt_events', '5y')).expect(202)).body as PurgeJobItem;
+    const result = (await run())!;
+    expect(result).toMatchObject({ jobId: job.id, status: 'COMPLETED', deletedRows: 3, skippedAttempts: 3 });
+    for (const id of [voidedUndecided, reviewNoteOnly, grading]) {
+      expect(await eventsOf(id)).toBe(3);
+      expect(await verifyChain(db, id)).toBeNull();
+    }
+    expect(await eventsOf(decided)).toBe(0);
+    expect((await audits('retention.purge_finish'))[0]!.details).toMatchObject({ status: 'COMPLETED', deletedRows: 3, skippedAttempts: 3 });
+
+  });
+
   it('never deletes the last year of the audit log, nor the record of the purge', async () => {
     await db.updateTable('users').set({ password_hash: await hashPassword(PASSWORD) }).where('id', '=', users.admin!).execute();
     const at = (months: number) => new Date(`${monthsBefore(today(), months)}T12:00:00Z`);
