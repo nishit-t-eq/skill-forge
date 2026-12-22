@@ -1,6 +1,6 @@
 import { DEFAULT_INTEGRITY_RULES, type ReviewDetail, type ReviewQueueItem } from '@skillforge/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { Toaster } from '@/components/ui/Toast';
@@ -86,6 +86,8 @@ function renderAt(path: string, handler: (url: string, init?: RequestInit) => Re
 
 describe('review queue and review screen', () => {
   afterEach(() => {
+    // Unmount first: signing out re-renders a mounted page outside act() (TD-54).
+    cleanup();
     vi.unstubAllGlobals();
     useAuthStore.getState().clear();
   });

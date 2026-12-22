@@ -1,6 +1,6 @@
 import type { GradingView, ReviewDetail } from '@skillforge/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { Toaster } from '@/components/ui/Toast';
@@ -101,6 +101,8 @@ const posted = (fetchMock: ReturnType<typeof renderAt>, suffix: string) => {
 
 describe('grading written work on the review screen', () => {
   afterEach(() => {
+    // Unmount first: signing out re-renders a mounted page outside act() (TD-54).
+    cleanup();
     vi.unstubAllGlobals();
     useAuthStore.getState().clear();
   });
