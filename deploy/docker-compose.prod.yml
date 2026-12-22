@@ -41,6 +41,11 @@ x-api-env: &api-env
   MAIL_FROM: ${MAIL_FROM:-}
   MAIL_MAX_PER_MINUTE: ${MAIL_MAX_PER_MINUTE:-}
   WEBHOOK_ALLOW_PRIVATE_HOSTS: ${WEBHOOK_ALLOW_PRIVATE_HOSTS:-}
+  # Virus scan of homework hand-in files (docs/optional-integrations.md). Empty CLAMAV_HOST = off.
+  # With the clamav service below turned on, set CLAMAV_HOST=clamav in deploy/.env.prod.
+  CLAMAV_HOST: ${CLAMAV_HOST:-}
+  CLAMAV_PORT: ${CLAMAV_PORT:-}
+  CLAMAV_TIMEOUT_MS: ${CLAMAV_TIMEOUT_MS:-}
   # Google Directory sync (runbook section 24, docs/optional-integrations.md). Off unless GOOGLE_DIRECTORY_SYNC=true.
   # The key file is read from the folder mounted below, e.g. /etc/skillforge/google/directory-key.json.
   GOOGLE_DIRECTORY_SYNC: ${GOOGLE_DIRECTORY_SYNC:-false}
@@ -143,6 +148,16 @@ services:
     depends_on:
       - api
 
+  # Optional virus scanner for hand-in files (docs/optional-integrations.md). Off by default: remove the # from
+  # these lines and from clamav-data under volumes, then set CLAMAV_HOST=clamav. Needs about 1.5 GB of memory and
+  # outgoing HTTPS to database.clamav.net for its virus definitions. Port 3310 stays inside the Docker network.
+  # clamav:
+  #   image: clamav/clamav:stable
+  #   restart: unless-stopped
+  #   volumes:
+  #     - clamav-data:/var/lib/clamav
+
 volumes:
   mysql-data:
   redis-data:
+  # clamav-data:

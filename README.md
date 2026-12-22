@@ -166,6 +166,13 @@ suggests draft points.
 - **What the learner sees** after grading: the result, the points per rubric item (the item names and points only,
   never the keywords, model answer or drafts) and the feedback.
 
+- **Virus scan (optional, off by default).** With ClamAV installed on the server and `CLAMAV_HOST` set, every
+  hand-in file is scanned before it is stored. An infected file is refused ("This file looks unsafe and was not
+  uploaded.") and audited with the virus name; while the scanner cannot be reached, adding files is refused ("Files
+  can't be checked right now. Please try again in a few minutes.") and nothing is stored unscanned. Settings (all
+  optional): `CLAMAV_HOST` (empty = off), `CLAMAV_PORT` (default 3310), `CLAMAV_TIMEOUT_MS` (default 15000). Setup and
+  the EICAR test: [optional integrations](docs/optional-integrations.md#virus-scan-of-hand-in-files-clamav).
+
 Demo data: Sofia Rossi's "Consultative Selling Exam" waits for Daniela Cruz to grade, and Nina Petrova's "Data
 Handling Reflection" homework was returned for changes. Authoring steps: [content authoring guide, section
 11](docs/content-authoring-guide.md#11-written-answers-descriptive-exam-and-homework); grading: [manager

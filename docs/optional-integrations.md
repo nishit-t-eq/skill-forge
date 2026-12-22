@@ -22,6 +22,7 @@ After changing the settings file, restart: `systemctl restart skillforge-api ski
 | [Open Badges](#open-badges) | not built (design only) | — | — |
 | [SCORM player](#scorm-player) | on (built in; no package until an author uploads one) | an author uploads a package | none |
 | [Exam integrity](#exam-integrity) | on for courses marked **Proctored**; spec rules | course author (per course), L&D Admin (rules) | none |
+| [Virus scan of hand-in files](#virus-scan-of-hand-in-files-clamav) | off | settings file, after installing ClamAV | none (ClamAV runs on the server; it downloads virus definitions) |
 
 ## Google sign-in
 - **What it does**: a **Sign in with Google** button; people from the company Google Workspace sign in with their
@@ -188,3 +189,68 @@ After changing the settings file, restart: `systemctl restart skillforge-api ski
 - **Emails**: "Attempt needs your review" goes to the manager only when email is on.
 - **Limits**: it deters casual cheating and records evidence; it cannot see a second device.
 - **More**: [manager guide](manager-guide.md), [runbook section 22](operations-runbook.md#22-exam-integrity-and-the-review-queue).
+
+## Virus scan of hand-in files (ClamAV)
+- **What it does**: checks every Homework hand-in file with ClamAV, a free virus scanner that runs on the
+  SkillForge server, **before** the file is stored (TD-WR1, ADR-029). A file ClamAV reports is refused with "This
+  file looks unsafe and was not uploaded." and the refusal is recorded in the audit log with the virus name (never
+  the file). Course files uploaded by authors are not scanned.
+- **Default**: off while `CLAMAV_HOST` is empty. Then hand-in files are checked for type and size only, and are only
+  ever served as downloads, exactly as before.
+- **Who provides what**: the Linux admin installs the ClamAV daemon (`clamd`). It needs about 1.5 GB of memory for
+  its virus definitions, and outgoing HTTPS to `database.clamav.net` so `freshclam` can update them several times a
+  day. No account or key.
+- **Settings**:
+  ```
+  CLAMAV_HOST=127.0.0.1          # Docker: clamav (the service name)
+  #CLAMAV_PORT=3310              # default 3310
+  #CLAMAV_TIMEOUT_MS=15000       # for one whole scan, default 15000 (1000 to 120000)
+  ```
+  Restart the API (`systemctl restart skillforge-api`; Docker: `docker compose ... up -d`). The worker does not scan.
+
+**Install without Docker (Ubuntu)**
+1. `sudo apt-get install -y clamav-daemon clamav-freshclam`
+2. Let clamd listen on TCP on this server only: add to `/etc/clamav/clamd.conf`
+   ```
+   TCPSocket 3310
+   TCPAddr 127.0.0.1
+   StreamMaxLength 30M
+   ```
+   (`StreamMaxLength` must be above the 25 MB hand-in limit; the default is exactly 25 MB.)
+3. Wait for the first definitions (`sudo systemctl status clamav-freshclam`; `/var/lib/clamav/` holds `main.cvd` or
+   `main.cld`), then `sudo systemctl restart clamav-daemon` and `sudo systemctl enable clamav-daemon clamav-freshclam`.
+   The first start takes up to a minute while the definitions load.
+4. Check: `printf 'zPING\0' | nc -q 2 127.0.0.1 3310` prints `PONG`.
+5. Set `CLAMAV_HOST=127.0.0.1` in `/etc/skillforge/skillforge.env` and `systemctl restart skillforge-api`.
+
+**Install with Docker Compose**
+1. In `deploy/docker-compose.prod.yml`, remove the `#` from the commented-out `clamav` service and from the
+   `clamav-data` volume at the end. It uses the official `clamav/clamav:stable` image, which updates its own
+   definitions and listens on port 3310 inside the Docker network only (no port is published).
+2. Set `CLAMAV_HOST=clamav` in `deploy/.env.prod`.
+3. `docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod up -d`. The first start downloads
+   the definitions, which takes a few minutes; until clamd answers, hand-in uploads are refused (see below).
+4. Check: `docker compose -f deploy/docker-compose.prod.yml logs clamav` shows `socket found, clamd started`.
+
+**Check it works**
+- `curl -s https://<SERVER_NAME>/health` shows `"virusScanner":"up"` under `details` (`down` = set but not answering,
+  `off` = `CLAMAV_HOST` empty). It never fails the health check.
+- The **EICAR test file** is a harmless line of text that every virus scanner reports on purpose. On your own
+  computer save it as `eicar.txt`:
+  ```
+  printf '%s' 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*' > eicar.txt
+  ```
+  As a test learner, open a Homework and add `eicar.txt` as a file. It is refused with "This file looks unsafe and
+  was not uploaded." The audit log has `asset.upload_rejected` with reason `infected` and the virus name
+  (e.g. `Win.Test.EICAR_HDB-1`). A normal PDF is still accepted. (Your own computer's virus scanner may delete the
+  file first; that also shows it is recognised.)
+
+**What happens when the scanner fails**
+- Set but not reachable, too slow (over `CLAMAV_TIMEOUT_MS`) or answering with an error: the upload is refused with
+  "Files can't be checked right now. Please try again in a few minutes." (503 `SCAN_UNAVAILABLE`) and recorded as
+  `asset.upload_rejected` with reason `scan_unavailable`. A file is **never stored unscanned**. Everything else in
+  SkillForge keeps working; only adding hand-in files waits for the scanner.
+- Files already stored before the scan was turned on are not scanned afterwards.
+- **Turn it off**: empty `CLAMAV_HOST`, restart the API. Hand-in uploads then work as before without a scan.
+- **More**: [runbook section 25](operations-runbook.md#25-written-answers-and-homework),
+  [admin guide, Virus scan of hand-in files](admin-deployment-guide.md#virus-scan-of-hand-in-files-optional).

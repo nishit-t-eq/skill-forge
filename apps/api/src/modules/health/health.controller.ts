@@ -6,6 +6,7 @@ import { Public } from '../../common/decorators';
 import { REDIS } from '../../common/redis';
 import { CONFIG, type AppConfig } from '../../config/config';
 import { DB } from '../../db/database';
+import { VIRUS_SCANNER, type VirusScanner } from '../content/storage/clamav.client';
 import { FILE_STORAGE, type FileStorage } from '../content/storage/file-storage';
 import { clock } from '../../common/clock';
 
@@ -25,6 +26,7 @@ export class HealthController {
     @Inject(REDIS) private readonly redis: Redis,
     @Inject(FILE_STORAGE) private readonly storage: FileStorage,
     @Inject(CONFIG) private readonly config: AppConfig,
+    @Inject(VIRUS_SCANNER) private readonly scanner: VirusScanner | null,
   ) {}
 
   /** 'low' when free space is under STORAGE_MIN_FREE_MB, so uploads are being refused. No numbers on this public route. */
@@ -40,17 +42,21 @@ export class HealthController {
   @Public()
   @Get()
   async health(@Res({ passthrough: true }) res: Response) {
-    const [mysql, redis, files, diskSpace] = await Promise.all([
+    const [mysql, redis, files, diskSpace, virusScanner] = await Promise.all([
       check(() => sql`SELECT 1`.execute(this.db)),
       check(() => this.redis.ping()),
       check(async () => {
         if (!(await this.storage.healthy())) throw new Error('files folder not writable');
       }),
       this.diskSpace(),
+      this.scanner ? check(async () => {
+        if (!(await this.scanner!.ping())) throw new Error('virus scanner not answering');
+      }) : Promise.resolve('off' as const),
     ]);
     const ok = mysql === 'up' && redis === 'up' && files === 'up';
     res.status(ok ? 200 : 503);
-    // Low disk space refuses uploads only; everything else works, so it does not fail the check.
-    return { status: ok ? 'ok' : 'degraded', checks: { mysql, redis, files }, details: { filesDiskSpace: diskSpace }, time: clock.now().toISOString() };
+    // Low disk space and a scanner that is down (ADR-029) refuse uploads only; everything else works, so
+    // neither fails the check. virusScanner is 'off' while CLAMAV_HOST is empty.
+    return { status: ok ? 'ok' : 'degraded', checks: { mysql, redis, files }, details: { filesDiskSpace: diskSpace, virusScanner }, time: clock.now().toISOString() };
   }
 }

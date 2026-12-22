@@ -85,6 +85,15 @@ describe('loadConfig', () => {
     expect(on).toMatchObject({ emailEnabled: true, SMTP_PORT: 465, SMTP_SECURE: true });
     expect(() => loadConfig({ ...base, SMTP_HOST: 'smtp-relay.example', MAIL_FROM: 'a@b.example', SMTP_PASSWORD: 'p' })).toThrow(/SMTP_USER is empty/);
   });
+  it('keeps the virus scan off while CLAMAV_HOST is empty, and checks its settings', () => {
+    const off = loadConfig({ ...base, CLAMAV_HOST: '' });
+    expect(off).toMatchObject({ virusScanEnabled: false, CLAMAV_PORT: 3310, CLAMAV_TIMEOUT_MS: 15000 });
+    expect(loadConfig({ ...base, CLAMAV_HOST: 'clamav', CLAMAV_PORT: '3311', CLAMAV_TIMEOUT_MS: '5000' })).toMatchObject({ virusScanEnabled: true, CLAMAV_HOST: 'clamav', CLAMAV_PORT: 3311, CLAMAV_TIMEOUT_MS: 5000 });
+    expect(loadConfig({ ...base, CLAMAV_HOST: '127.0.0.1' }).virusScanEnabled).toBe(true);
+    expect(() => loadConfig({ ...base, CLAMAV_HOST: 'tcp://clamav:3310' })).toThrow(/CLAMAV_HOST/);
+    expect(() => loadConfig({ ...base, CLAMAV_HOST: 'clamav', CLAMAV_PORT: '70000' })).toThrow(/CLAMAV_PORT/);
+    expect(() => loadConfig({ ...base, CLAMAV_HOST: 'clamav', CLAMAV_TIMEOUT_MS: '10' })).toThrow(/CLAMAV_TIMEOUT_MS/);
+  });
   it('accepts host names, addresses and ranges in WEBHOOK_ALLOW_PRIVATE_HOSTS', () => {
     expect(loadConfig(base).WEBHOOK_ALLOW_PRIVATE_HOSTS).toBeUndefined();
     expect(loadConfig({ ...base, WEBHOOK_ALLOW_PRIVATE_HOSTS: 'hr.internal.example, 10.20.0.0/16,192.168.5.9,fd12::/64' }).WEBHOOK_ALLOW_PRIVATE_HOSTS).toContain('10.20.0.0/16');

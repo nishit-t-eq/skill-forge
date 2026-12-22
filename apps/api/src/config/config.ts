@@ -116,6 +116,15 @@ const schema = z.object({
     .max(2000)
     .refine((v) => v.split(',').every((e) => isAllowListEntry(e.trim())), 'WEBHOOK_ALLOW_PRIVATE_HOSTS must list IP addresses or ranges such as 10.20.0.0/16, host names, or host names with a range such as hr.internal.example=10.20.0.0/16, separated by commas')
     .optional(),
+  // Virus scan of homework hand-in files (TD-WR1, ADR-029). Off while CLAMAV_HOST is empty: files are stored as before.
+  // When set, every hand-in file is sent to this ClamAV daemon (clamd, TCP) before it is stored.
+  CLAMAV_HOST: z
+    .string()
+    .refine((v) => HOST_NAME.test(v) || isIP(v) !== 0, 'CLAMAV_HOST must be a host name or IP address such as 127.0.0.1 or clamav')
+    .optional(),
+  CLAMAV_PORT: z.coerce.number().int().min(1).max(65535).default(3310),
+  // For one whole scan. A 25 MB file usually takes well under a second.
+  CLAMAV_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000).default(15000),
   // Tests and local development only: pins the server clock to this moment (ISO 8601 with a time zone,
   // e.g. 2026-12-16T10:00:00Z), so date rules such as "overdue" give the same results every day.
   // Refused when NODE_ENV is production.
@@ -139,6 +148,8 @@ export type AppConfig = Omit<z.infer<typeof schema>, 'APP_BASE_URL' | 'CERT_SIGN
   cookieSecure: boolean;
   /** SMTP_HOST is set (ADR-021). */
   emailEnabled: boolean;
+  /** CLAMAV_HOST is set (ADR-029): hand-in files are scanned before they are stored. */
+  virusScanEnabled: boolean;
 };
 
 export const CONFIG = Symbol('CONFIG');
@@ -178,7 +189,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   // Secure cookies unless the app itself is served over plain http (local development).
   const cookieSecure = cleaned.COOKIE_SECURE === undefined ? !appBaseUrl.startsWith('http://') : c.COOKIE_SECURE;
   const certSecret = c.CERT_SIGNING_SECRET ?? DEV_CERT_SIGNING_SECRET;
-  return { ...c, CERT_SIGNING_SECRET: certSecret, APP_BASE_URL: appBaseUrl, GOOGLE_REDIRECT_URI: googleRedirectUri, googleEnabled, cookieSecure, emailEnabled };
+  return { ...c, CERT_SIGNING_SECRET: certSecret, APP_BASE_URL: appBaseUrl, GOOGLE_REDIRECT_URI: googleRedirectUri, googleEnabled, cookieSecure, emailEnabled, virusScanEnabled: Boolean(c.CLAMAV_HOST) };
 }
 
 /**

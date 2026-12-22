@@ -99,7 +99,7 @@ describe('storage limits and purge of deleted files', () => {
     expect(await tempFiles()).toBe(0);
 
     const health = await request(full.getHttpServer()).get('/health').expect(200);
-    expect(health.body.details).toEqual({ filesDiskSpace: 'low' });
+    expect(health.body.details).toEqual({ filesDiskSpace: 'low', virusScanner: 'off' });
   });
 
   it('limits uploads in flight per person and always gives the slot back', async () => {

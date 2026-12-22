@@ -26,6 +26,7 @@ import type { AssetRole } from '../../db/types';
 import { loadRolesAndPermissions } from '../iam/role-permissions';
 import type { IncomingFile } from './multipart';
 import { isDocx, isUtf8Prefix, mp4DurationSeconds, pdfPageCount, sniffKind, sniffSubmission } from './storage/file-sniff';
+import { VIRUS_SCANNER, type VirusScanner } from './storage/clamav.client';
 import { FILE_STORAGE, type FileStorage, FileTooLargeError, type TempFile } from './storage/file-storage';
 import { clock } from '../../common/clock';
 
@@ -35,6 +36,8 @@ const GB = 1024 * MB;
 
 export const STORAGE_FULL_MESSAGE = 'The server is short of disk space. Ask an administrator.';
 export const TOO_MANY_UPLOADS_MESSAGE = 'Wait for your other uploads to finish.';
+export const UNSAFE_FILE_MESSAGE = 'This file looks unsafe and was not uploaded.';
+export const SCAN_UNAVAILABLE_MESSAGE = "Files can't be checked right now. Please try again in a few minutes.";
 
 const ROLE_FOR_KIND: Record<AssetKind, AssetRole> = {
   PDF: 'PDF',
@@ -73,7 +76,28 @@ export class AssetService {
     @Inject(FILE_STORAGE) private readonly storage: FileStorage,
     private readonly uow: UnitOfWork,
     @Inject(CONFIG) private readonly config: AppConfig,
+    @Inject(VIRUS_SCANNER) private readonly scanner: VirusScanner | null,
   ) {}
+
+  /**
+   * Virus scan of a hand-in file before it is stored (TD-WR1, ADR-029). Does nothing while CLAMAV_HOST is
+   * empty. Infected: refused and audited with the signature name. No clear answer: refused, never stored unscanned.
+   */
+  private async scanSubmission(actor: Actor, meta: RequestMeta, name: string, temp: TempFile): Promise<void> {
+    if (!this.scanner) return;
+    let result;
+    try {
+      result = await this.scanner.scanFile(this.storage.localPath(temp));
+    } catch (err) {
+      this.logger.warn(`Hand-in file not stored, virus scan failed: ${err instanceof Error ? err.message : String(err)}`);
+      await this.rejectAudit(actor, meta, name, 'scan_unavailable');
+      throw new AppError(503, 'SCAN_UNAVAILABLE', SCAN_UNAVAILABLE_MESSAGE);
+    }
+    if (!result.clean) {
+      await this.rejectAudit(actor, meta, name, 'infected', { signature: result.signature, sha256: temp.sha256, sizeBytes: temp.size });
+      throw AppError.unprocessable('FILE_UNSAFE', UNSAFE_FILE_MESSAGE);
+    }
+  }
 
   private get quotaBytes(): number | null {
     return this.config.STORAGE_QUOTA_GB > 0 ? Math.round(this.config.STORAGE_QUOTA_GB * GB) : null;
@@ -279,6 +303,7 @@ export class AssetService {
         await this.rejectAudit(actor, meta, name, 'unsupported_type');
         throw AppError.unprocessable('UNSUPPORTED_FILE', `“${name}” is not a file you can hand in. Use a ${SUBMISSION_TYPES_TEXT} file.`);
       }
+      await this.scanSubmission(actor, meta, name, temp);
       committedKey = await this.storage.commit(temp, actor.tenantId);
       const id = newId();
       const now = clock.now();
@@ -333,9 +358,9 @@ export class AssetService {
     return sniffed;
   }
 
-  private async rejectAudit(actor: Actor, meta: RequestMeta, name: string | null, reason: string) {
+  private async rejectAudit(actor: Actor, meta: RequestMeta, name: string | null, reason: string, extra: Record<string, unknown> = {}) {
     await this.uow.run(toUowActor(actor), meta, (ctx) =>
-      ctx.audit({ action: 'asset.upload_rejected', resourceType: 'asset', details: { name, reason } }),
+      ctx.audit({ action: 'asset.upload_rejected', resourceType: 'asset', details: { name, reason, ...extra } }),
     );
   }
 

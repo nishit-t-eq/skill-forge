@@ -15,7 +15,7 @@ API and worker containers). A server can move from the setup without Docker to D
 | Service | With Docker | Without Docker | Purpose | Health |
 |---|---|---|---|---|
 | web | `skillforge-web` image | `nginx` package, `/etc/nginx/conf.d/skillforge.conf` | TLS, static app, proxies `/api` | `https://<host>/health` |
-| api | `skillforge-api` image | `skillforge-api` systemd service | REST API, file uploads and downloads | `GET /health` → `{status, checks:{mysql,redis,files}, details:{filesDiskSpace}}` (503 when degraded) |
+| api | `skillforge-api` image | `skillforge-api` systemd service | REST API, file uploads and downloads | `GET /health` → `{status, checks:{mysql,redis,files}, details:{filesDiskSpace,virusScanner}}` (503 when degraded) |
 | worker | `skillforge-api` image (`node dist/worker.js`) | `skillforge-worker` systemd service | Outbox relay; removes unfinished uploads older than 24 hours; every 6 hours removes files deleted more than 30 days ago (section 13); email notifications (section 17); every 30 seconds runs a data purge a Super Admin confirmed (section 18); every 5 seconds sends webhooks (section 19); later exports | logs `worker started` |
 | mysql | `mysql:8.4` image | `mysql` service | Primary database, binary logs on (14 days) | `mysqladmin ping` |
 | redis | `redis:7-alpine` image | `redis-server` service | Sessions (refresh tokens), rate limits, sign-in state | `redis-cli ping` |
@@ -43,6 +43,9 @@ Where to look, by deployment:
   (`/var/lib/skillforge/files`, up to 250 MB per file); binary logs grow daily.
   `/health` also reports `details.filesDiskSpace`: `low` means free space on the files disk is under
   `STORAGE_MIN_FREE_MB` and uploads are being refused (section 13). It does not fail the health check.
+  `details.virusScanner` is `off` (no `CLAMAV_HOST`), `up`, or `down`: the scanner is set but not answering, so
+  hand-in file uploads are refused (section 25). It does not fail the health check either; alert on `down` if the
+  monitor can read the body.
 - **Logs**: API and worker write JSON logs to stdout (see the table in section 1 for each deployment). Each request has `x-request-id`; error responses include `requestId` so a user report can be matched to a log line. Tokens and cookies are redacted.
 - **Outbox lag**: `SELECT COUNT(*) FROM domain_events WHERE published_at IS NULL;` should stay near 0. Alert if over 500 for 10 minutes (worker stuck).
 
@@ -1097,8 +1100,9 @@ changed stay as they are; nothing is undone. Delete the key in Google Cloud and 
 
 ## 25. Written answers and homework
 Descriptive Exams and Homework are graded by a person with a rubric (ADR-025, migration 0019). Nothing is graded
-by a machine; the server only suggests draft points. There are no new settings: hand-in files use the existing file
-storage (section 13) and quota, emails use section 17, and grading uses the review queue (section 22).
+by a machine; the server only suggests draft points. Hand-in files use the existing file storage (section 13) and
+quota, emails use section 17, and grading uses the review queue (section 22). The only settings are the optional
+virus scan below.
 
 **What is stored**
 | Where | What |
@@ -1160,7 +1164,7 @@ decision was changed" goes to the manager when L&D changes a grade.
 |---|---|---|
 | Hand-in | `attempt.submit` / `attempt.auto_submitted` | attempt status, draft points, file IDs, attempts used and allowed, integrity facts when proctored |
 | File added or removed | `homework.file_add` / `homework.file_remove` | file ID, name, type, size, course, attempt number |
-| File refused | `asset.upload_rejected` | file name and reason (`too_large`, `unsupported_type`, `quota_exceeded`, `interrupted`, `error`) |
+| File refused | `asset.upload_rejected` | file name and reason (`too_large`, `unsupported_type`, `quota_exceeded`, `interrupted`, `error`, and with the virus scan `infected` with `signature`, `sha256` and `sizeBytes`, or `scan_unavailable`) |
 | Graded | `review.grade` | decided as, feedback, points per item, total, score, pass mark, statuses, integrity decision, give back, attempts used and allowed |
 | L&D changed a grade | `review.grade_override` | as above, plus the previous decision and any certificate revoked |
 | Returned for changes | `review.return` | feedback, attempts used before and after, allowed, attempts left |
@@ -1172,12 +1176,39 @@ decision was changed" goes to the manager when L&D changes a grade.
 | "Files can be up to 25 MB" (413) | The file is too large | Compress it or split it into a ZIP of up to 25 MB |
 | 409 `TOO_MANY_FILES` | 5 files already linked | Remove one first |
 | Upload refused for storage | Company quota or low disk (section 13) | As section 13 |
+| "This file looks unsafe and was not uploaded." (422 `FILE_UNSAFE`) | ClamAV reported the file; the audit has the virus name | Tell the person to check their computer and hand in a clean copy. If it is a false alarm, check the name on the ClamAV site; there is no per-file override |
+| "Files can't be checked right now…" (503 `SCAN_UNAVAILABLE`) | `CLAMAV_HOST` is set but clamd is stopped, still loading definitions, out of memory, slower than `CLAMAV_TIMEOUT_MS`, or `StreamMaxLength` is under 25 MB | See "Virus scan" below |
 | A learner cannot start again: "Your last attempt is waiting to be graded" | Status `GRADING` | The manager or L&D grades it (`/reviews?filter=grade`) |
 | A grader gets 409 `WAITING_FOR_MANAGER` | L&D tried before 3 working days on someone who has a manager | Wait, or ask the manager |
 | 422 `INTEGRITY_DECISION_REQUIRED` | The exam was also flagged for integrity | Choose Accept, Fail for integrity or Void with the grade |
 | Publishing a Descriptive Exam lists "uses written answer questions only" | A choice question is in its test | Remove it; use written answer questions |
 
+**Virus scan of hand-in files (optional, TD-WR1, ADR-029)**
+Off while `CLAMAV_HOST` is empty. When set, the API sends each hand-in file to the ClamAV daemon (clamd INSTREAM over
+TCP) after the type check and before it is stored. Install and test steps (Ubuntu and Docker, EICAR test):
+[optional integrations](optional-integrations.md#virus-scan-of-hand-in-files-clamav).
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `CLAMAV_HOST` | empty = off | Host name or IP address of clamd: `127.0.0.1` without Docker, `clamav` with the compose service. Anything else (e.g. `tcp://...`) stops the API from starting with a clear message |
+| `CLAMAV_PORT` | 3310 | clamd's TCP port |
+| `CLAMAV_TIMEOUT_MS` | 15000 | Most time for one scan: connecting, sending the file (up to 25 MB) and the answer. 1000 to 120000 |
+
+| Scanner answer | Upload | Audit |
+|---|---|---|
+| Clean | Stored as usual | `homework.file_add` |
+| Virus found | Refused, 422 `FILE_UNSAFE` | `asset.upload_rejected`, reason `infected`, `signature` (the virus name), `sha256`, `sizeBytes`; never the content |
+| Not reachable, timeout, or an error answer | Refused, 503 `SCAN_UNAVAILABLE`; never stored unscanned | `asset.upload_rejected`, reason `scan_unavailable`; the API log has a warning with the cause |
+
+When the scanner is down only adding hand-in files stops; everything else works and `/health` stays 200 with
+`details.virusScanner: down`. Checks: `systemctl status clamav-daemon clamav-freshclam` (Docker: `docker compose ...
+logs clamav`); `printf 'zPING\0' | nc -q 2 127.0.0.1 3310` prints `PONG`; `journalctl -u clamav-daemon` for
+`StreamMaxLength` or memory errors. clamd needs about 1.5 GB of memory; if the kernel stopped it for lack of memory,
+add memory or swap. To stop scanning at once, empty `CLAMAV_HOST` and restart the API (uploads then work without a
+scan, as before). Files stored before the scan was turned on are not scanned afterwards.
+
 **Useful queries**
+`SELECT created_at, JSON_EXTRACT(details, '$.name') AS name, JSON_EXTRACT(details, '$.signature') AS virus FROM audit_logs WHERE action = 'asset.upload_rejected' AND JSON_EXTRACT(details, '$.reason') = 'infected' ORDER BY created_at DESC LIMIT 20;`
 `SELECT t.id, t.submitted_at, c.title FROM attempts t JOIN course_versions v ON v.id = t.course_version_id JOIN courses c ON c.id = v.course_id WHERE t.status = 'GRADING' ORDER BY t.submitted_at;`
 `SELECT question_key, item_key, draft_points, final_points FROM attempt_rubric_scores WHERE attempt_id = '<attempt>';`
 

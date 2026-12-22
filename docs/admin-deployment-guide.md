@@ -292,6 +292,15 @@ certificate from a company certificate authority (setup without Docker), also ad
 `NODE_EXTRA_CA_CERTS=/etc/skillforge/company-ca.pem` (the CA file, readable by the `skillforge` user) and restart; with
 Docker, ask the developers. More: [runbook section 19](operations-runbook.md#19-integration-api-and-webhooks).
 
+### Virus scan of hand-in files (optional)
+Off until you turn it on. When the company wants it, install the free ClamAV daemon on the server (`sudo apt-get
+install -y clamav-daemon clamav-freshclam`, let it listen on `127.0.0.1:3310`), set `CLAMAV_HOST=127.0.0.1` in
+`/etc/skillforge/skillforge.env` and `systemctl restart skillforge-api`. With Docker, turn on the commented-out
+`clamav` service in `deploy/docker-compose.prod.yml` and set `CLAMAV_HOST=clamav`. It needs about 1.5 GB of memory and
+outgoing HTTPS to `database.clamav.net`. Then every homework file is scanned before it is stored; if ClamAV stops,
+people cannot add homework files until it is back (`/health` shows `"virusScanner":"down"`). Steps and the EICAR test:
+[Optional integrations](optional-integrations.md#virus-scan-of-hand-in-files-clamav).
+
 ## Later: move to Docker
 Plan it once the setup without Docker has run well for a while. Uploaded files stay in the same folder.
 

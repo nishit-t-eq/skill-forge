@@ -117,11 +117,11 @@ export const ROUTE_DOCS: Record<string, RouteDoc> = {
   'GET /health': {
     summary: 'Check the server',
     description:
-      'Answers 200 with `status: ok` when MySQL, Redis and the files folder work, otherwise 503 with `status: degraded`.',
+      'Answers 200 with `status: ok` when MySQL, Redis and the files folder work, otherwise 503 with `status: degraded`. `details` never fails the check: `filesDiskSpace` is `ok`, `low` or `unknown`; `virusScanner` is `up`, `down` or `off` (no `CLAMAV_HOST`).',
     response: {
       contentType: 'application/json',
       description:
-        '`{ status, checks: { mysql, redis, files }, details: { filesDiskSpace }, time }`',
+        '`{ status, checks: { mysql, redis, files }, details: { filesDiskSpace, virusScanner }, time }`',
     },
   },
 
@@ -367,7 +367,7 @@ export const ROUTE_DOCS: Record<string, RouteDoc> = {
     summary: 'Add a hand-in file to my open Homework attempt',
     multipart: { fields: {} },
     description:
-      'Up to 5 files of 25 MB: PDF, Word, Excel, PowerPoint, PNG, JPEG, text, CSV or ZIP, checked by content. Counts toward the company storage quota. 409 `TOO_MANY_FILES` or `ATTEMPT_CLOSED`; 413 `FILE_TOO_LARGE`; 422 `UNSUPPORTED_FILE`; 409 `QUOTA_EXCEEDED`.',
+      'Up to 5 files of 25 MB: PDF, Word, Excel, PowerPoint, PNG, JPEG, text, CSV or ZIP, checked by content. Counts toward the company storage quota. 409 `TOO_MANY_FILES` or `ATTEMPT_CLOSED`; 413 `FILE_TOO_LARGE`; 422 `UNSUPPORTED_FILE`; 409 `QUOTA_EXCEEDED`. When the optional virus scan is on (`CLAMAV_HOST`): 422 `FILE_UNSAFE` for an infected file, 503 `SCAN_UNAVAILABLE` when the scanner cannot be reached (the file is never stored unscanned).',
   },
   'DELETE /api/v1/my/attempts/{id}/files/{fileId}': { summary: 'Remove a hand-in file before handing in', response: { status: 204, description: 'Removed.' } },
   'GET /api/v1/my/attempts/{id}/files/{fileId}': {
