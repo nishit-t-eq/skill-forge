@@ -220,13 +220,16 @@ describe('test attempts', () => {
     const id = await enroll(db, { tenantId, userId: users.kiran!, byUserId: users.lnd!, courseId: practice.courseId });
     const a = (await start('kiran', id).expect(201)).body as LearnerAttempt;
     const key = a.questions[0]!.key;
+    // The limit counts per calendar minute: start early in a minute so the 121 saves stay in one.
+    const left = 60_000 - (Date.now() % 60_000);
+    if (left < 20_000) await new Promise((r) => setTimeout(r, left + 50));
     let limited = 0;
     for (let i = 0; i < 121; i++) {
       const res = await save('kiran', a.id, key, ['a']);
       if (res.status === 429) limited++;
     }
     expect(limited).toBe(1);
-  });
+  }, 60_000);
 
   it('never sent an answer key, explanation or quiz hint before the reveal rule allowed it', () => {
     expect(leaks.length).toBeGreaterThan(20);

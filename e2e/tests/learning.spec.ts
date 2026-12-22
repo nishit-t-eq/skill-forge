@@ -91,7 +91,8 @@ test.describe('My Learning (spec 17.4 #4, #5 and #6)', () => {
         // The next card, or the end of the session.
         await expect(async () => {
           const done = await page.getByRole('heading', { name: 'Session done' }).isVisible();
-          const next = (await card.isVisible()) ? await card.getAttribute('aria-label') : null;
+          // The card can disappear between the two calls when the session ends: read with a short limit.
+          const next = (await card.isVisible()) ? await card.getAttribute('aria-label', { timeout: 500 }).catch(() => null) : null;
           expect(done || next !== label).toBe(true);
         }).toPass({ timeout: 15_000 });
       }
