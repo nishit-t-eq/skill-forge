@@ -394,7 +394,8 @@ CSV and Excel limit is unchanged.
   queue's attempts, without the written work that is only waiting for a grade). Main reasons are recomputed from the
   attempt's events with the policy version it started with (`scoreIntegrity`), the three rules that took the most
   points. Outcome = the latest `review_decisions` row that is not a NOTE; working days to decision run from the day
-  after the hand-in to the first decision, skipping weekends and the company's public holidays.
+  after the hand-in to the first decision, skipping weekends and the company's public holidays. Read-only viewers
+  (Auditors, without `review:decide`) see decided items only, as in the review queue.
 - *Activity over time*: per period (UTC days; weeks from Monday; calendar months; the first and last period cut to
   the range). Active learners = distinct people with an attempt started, or an `answer.saved` or `scorm.commit`
   event, in the period. Completions = `enrollments.completed_at`; passes = PASSED attempts by hand-in time;

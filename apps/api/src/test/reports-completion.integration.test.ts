@@ -126,11 +126,19 @@ describe('integrity review, activity and PDF reports (ADR-028)', () => {
       await db.updateTable('assignments').set({ assignee_id: users.mgrEng! }).where('id', '=', assignment_id).execute();
       try {
         expect((await preview('manager.eng', 'integrity-review', RANGE)).rows.map((r) => r.person)).not.toContain('MARCUS REID');
-        expect((await preview('auditor', 'integrity-review', RANGE)).rows.map((r) => r.person)).toContain('MARCUS REID');
+        expect((await preview('lnd', 'integrity-review', RANGE)).rows.map((r) => r.person)).toContain('MARCUS REID');
       } finally {
         await db.updateTable('assignments').set({ assignee_id: users.kiran! }).where('id', '=', assignment_id).execute();
       }
       await http().get('/api/v1/reports/integrity-review').query(RANGE).set(as('omar')).expect(403);
+    });
+
+    it('shows read-only viewers (Auditors) decided items only, as the review queue does', async () => {
+      const p = await preview('auditor', 'integrity-review', RANGE);
+      expect(p.rows.map((r) => r.person)).not.toContain('PRIYA MEHRA DESAI');
+      expect(p.rows.every((r) => r.outcome !== 'Waiting for a decision')).toBe(true);
+      expect(p.help.join(' ')).toContain('not shown to read-only viewers');
+      expect((await preview('lnd', 'integrity-review', RANGE)).rows.map((r) => r.person)).toContain('PRIYA MEHRA DESAI');
     });
   });
 

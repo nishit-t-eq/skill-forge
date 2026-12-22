@@ -1,5 +1,5 @@
 import { Controller, Get, Logger, Param, Query, Res } from '@nestjs/common';
-import { EXPORT_KEYS, exportFormatSchema, PREVIEW_ROW_LIMIT, type ExportKey, type ReportPreview } from '@skillforge/shared';
+import { EXPORT_KEYS, EXPORT_ROW_LIMIT, exportFormatSchema, PDF_ROW_LIMIT, PREVIEW_ROW_LIMIT, type ExportKey, type ReportPreview } from '@skillforge/shared';
 import type { Response } from 'express';
 import type { Actor, RequestMeta } from '../../common/actor';
 import { CurrentActor, ReqMeta, RequirePermission } from '../../common/decorators';
@@ -56,15 +56,15 @@ export class ReportsController {
     res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     try {
-      if (format === 'csv') await writeCsv(res, run.columns, run.rows());
+      if (format === 'csv') await writeCsv(res, run.columns, run.rows(EXPORT_ROW_LIMIT));
       else if (format === 'pdf')
-        await writePdf(res, { title: run.title, generatedAt: clock.now(), generatedBy: runBy, rowCount: run.total, filters: run.filterLabels, help: run.help }, run.columns, run.rows());
+        await writePdf(res, { title: run.title, generatedAt: clock.now(), generatedBy: runBy, rowCount: run.total, filters: run.filterLabels, help: run.help }, run.columns, run.rows(PDF_ROW_LIMIT));
       else
         await writeXlsx(
           res,
           { title: run.title, generatedAt: clock.now(), generatedBy: actor.email, rowCount: run.total, filters: run.filterLabels, help: run.help },
           run.columns,
-          run.rows(),
+          run.rows(EXPORT_ROW_LIMIT),
         );
       res.end();
     } catch (err) {

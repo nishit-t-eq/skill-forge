@@ -771,7 +771,9 @@ export class ReportsService {
       };
       return { row, verdict: t.integrity_verdict ?? '', outcome };
     });
-    const shown = all.filter((x) => !q.outcome || x.outcome === q.outcome);
+    // Read-only viewers (Auditors) see decided items only, as in the review queue (ADR-024).
+    const readOnly = !actor.permissions.includes('review:decide');
+    const shown = all.filter((x) => (!readOnly || x.outcome !== 'WAITING') && (!q.outcome || x.outcome === q.outcome));
     const rows = shown.map((x) => x.row);
 
     const labels = [{ label: 'Handed in', value: `${q.from} to ${q.to}` }, ...people.labels];
@@ -809,6 +811,7 @@ export class ReportsService {
           REVIEW_OUTCOME_LABELS,
         )}.`,
         'Proctored attempts handed in during the range that the integrity check flagged for review (verdict Review) or voided (verdict Invalid).',
+        ...(readOnly ? ['Attempts still waiting for a decision are not shown to read-only viewers.'] : []),
         'Main reasons = the rules that took the most points from the integrity score, worked out from the attempt’s recorded events with the policy version it started with.',
         'Outcome = the review decision in force: the latest one, as an L&D Admin may have changed the first. Notes are not decisions.',
         'Working days to decision = weekdays that are not company holidays, from the day after the hand-in to the first decision. Blank while waiting.',

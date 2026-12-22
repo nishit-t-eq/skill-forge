@@ -121,6 +121,8 @@ export async function writePdf(out: Writable, summary: WorkbookSummary, allColum
     doc.on('end', resolve);
     doc.on('error', reject);
   });
+  // Handled below with await; this keeps an early error from becoming an unhandled rejection.
+  ended.catch(() => undefined);
   doc.pipe(out, { end: false });
 
   const tableW = w - 2 * MARGIN;
@@ -236,6 +238,11 @@ export async function writePdf(out: Writable, summary: WorkbookSummary, allColum
     doc.font(PDF_FONTS.regular).fontSize(9).fillColor(MUTED).text('No rows match these filters.', MARGIN, y + 8, { width: tableW });
   }
   footer();
+  if (out.destroyed) {
+    // The client went away: nothing reads the document any more, so let it drain to nowhere and finish.
+    doc.unpipe(out);
+    doc.resume();
+  }
   doc.end();
   await ended;
   return { rows: count, pages: page };
