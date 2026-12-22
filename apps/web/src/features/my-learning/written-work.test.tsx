@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { Toaster } from '@/components/ui/Toast';
@@ -10,6 +10,39 @@ const E = '01900000-0000-7000-8000-0000000000e1';
 const T = '01900000-0000-7000-8000-0000000000a1';
 const Q1 = '01900000-0000-7000-8000-000000000001';
 const FILE = '01900000-0000-7000-8000-0000000000f1';
+
+/** Hand-in files go up with XMLHttpRequest (for progress): a stand-in the test drives. */
+class FakeXhr {
+  static sent: FakeXhr[] = [];
+  upload: { onprogress: ((e: { lengthComputable: boolean; loaded: number; total: number }) => void) | null } = { onprogress: null };
+  status = 0;
+  responseText = '';
+  withCredentials = false;
+  url = '';
+  body: FormData | null = null;
+  onload: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  onabort: (() => void) | null = null;
+  open(_method: string, url: string) {
+    this.url = url;
+  }
+  setRequestHeader() {}
+  send(body: FormData) {
+    this.body = body;
+    FakeXhr.sent.push(this);
+  }
+  abort() {
+    this.onabort?.();
+  }
+  progress(loaded: number, total: number) {
+    this.upload.onprogress?.({ lengthComputable: true, loaded, total });
+  }
+  respond(status: number, body: unknown) {
+    this.status = status;
+    this.responseText = JSON.stringify(body);
+    this.onload?.();
+  }
+}
 
 const attempt = (over: object = {}) => ({
   id: T,
@@ -131,14 +164,12 @@ describe('written work for the learner', () => {
 
   it('hands in Homework with text and a file, and shows a returned hand-in', async () => {
     const user = userEvent.setup();
-    let files: object[] = [];
+    const files = [{ id: FILE, name: 'notes.pdf', kind: 'PDF', sizeBytes: 2048, uploadedAt: new Date().toISOString() }];
+    FakeXhr.sent = [];
+    vi.stubGlobal('XMLHttpRequest', FakeXhr);
     const fetchMock = renderAt(`/my-learning/${E}/attempts/${T}`, (url, init) => {
       if (url.includes('/enrollments/')) return json(enrollment);
       if (init?.method === 'PUT') return json({ savedAt: new Date().toISOString() });
-      if (url.endsWith('/files') && init?.method === 'POST') {
-        files = [{ id: FILE, name: 'notes.pdf', kind: 'PDF', sizeBytes: 2048, uploadedAt: new Date().toISOString() }];
-        return json(files[0], 201);
-      }
       if (url.endsWith('/submit')) return json(homeworkAttempt({ status: 'GRADING', files }));
       return json(homeworkAttempt());
     });
@@ -149,8 +180,28 @@ describe('written work for the learner', () => {
 
     await user.type(screen.getByLabelText('Your answer'), 'I used the CRM only.');
     const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    // A first try is cancelled part way (TD-WR5): no file, no error.
+    await user.upload(input, new File(['%PDF-1.4'], 'draft.pdf', { type: 'application/pdf' }));
+    await waitFor(() => expect(FakeXhr.sent).toHaveLength(1));
+    act(() => FakeXhr.sent[0]!.progress(256, 1024));
+    expect(screen.getByRole('progressbar', { name: 'Uploading draft.pdf' })).toHaveAttribute('aria-valuenow', '25');
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('progressbar')).not.toBeInTheDocument());
+    expect(screen.queryByRole('list', { name: 'Your files' })).not.toBeInTheDocument();
+
     await user.upload(input, new File(['%PDF-1.4'], 'notes.pdf', { type: 'application/pdf' }));
+    await waitFor(() => expect(FakeXhr.sent).toHaveLength(2));
+    const xhr = FakeXhr.sent[1]!;
+    expect(xhr.url).toMatch(new RegExp(`/my/attempts/${T}/files$`));
+    expect((xhr.body!.get('file') as File).name).toBe('notes.pdf');
+    act(() => xhr.progress(512, 1024));
+    const bar = screen.getByRole('progressbar', { name: 'Uploading notes.pdf' });
+    expect(bar).toHaveAttribute('aria-valuenow', '50');
+    expect(bar).toHaveAttribute('aria-valuetext', '50%');
+    expect(screen.getByRole('button', { name: /Adding/ })).toBeDisabled();
+    act(() => xhr.respond(201, files[0]));
     expect(await screen.findByRole('list', { name: 'Your files' })).toHaveTextContent('notes.pdf');
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Hand in' }));
     expect(await screen.findByRole('heading', { name: 'Handed in' })).toBeInTheDocument();
     const save = calls(fetchMock, 'PUT', '/answers/homework');

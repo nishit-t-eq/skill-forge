@@ -18,6 +18,7 @@ import type {
   SubmissionFileView,
 } from '@skillforge/shared';
 import { api, apiRequest, downloadFile } from '@/lib/apiClient';
+import { uploadTo, type UploadHandle } from '@/lib/upload';
 
 /** Header that carries a proctored exam tab's session id on answer saves and submit (ADR-024). */
 export const EXAM_SESSION_HEADER = 'X-Exam-Session';
@@ -41,12 +42,9 @@ export const learningApi = {
   /** A written answer (Descriptive Exam, Homework): the whole text, saved as the person types. */
   saveText: (attemptId: string, questionKey: string, text: string, sessionId?: string) =>
     apiRequest<{ savedAt: string }>(`/my/attempts/${attemptId}/answers/${questionKey}`, { method: 'PUT', body: { text }, headers: sessionHeaders(sessionId) }),
-  /** Homework hand-in files (ADR-025). */
-  addFile: (attemptId: string, file: File) => {
-    const form = new FormData();
-    form.append('file', file);
-    return api.post<SubmissionFileView>(`/my/attempts/${attemptId}/files`, form);
-  },
+  /** A Homework hand-in file (ADR-025), sent with upload progress (0 to 1) and a way to cancel it. */
+  addFile: (attemptId: string, file: File, onProgress: (fraction: number) => void): UploadHandle<SubmissionFileView> =>
+    uploadTo<SubmissionFileView>(`/my/attempts/${attemptId}/files`, file, onProgress),
   removeFile: (attemptId: string, fileId: string) => api.delete(`/my/attempts/${attemptId}/files/${fileId}`),
   downloadFile: (attemptId: string, file: SubmissionFileView) => downloadFile(`/my/attempts/${attemptId}/files/${file.id}`, file.name),
   /** A Homework starter file: a course file, downloaded with the session. */

@@ -551,8 +551,9 @@ from today in UTC dates; rows older than 00:00 UTC on the cutoff date go)
 
 **Why the rest cannot be purged**: people are never hard-deleted (offboarded people keep their history); courses,
 versions, enrollments, results and certificates are the training record and are checked by verification links;
-files are removed only by the storage purge (section 13), which never takes a hand-in file still linked to an attempt. Daily roll-ups, export files and voided-attempt clean-up
-from the master spec are not offered: they do not exist yet.
+files are removed only by the storage purge (section 13), which never takes a hand-in file still linked to an
+attempt. Daily roll-ups, export files and voided-attempt clean-up from the master spec are not offered: they do not
+exist yet.
 
 **How a purge runs**
 1. **Preview** (nothing deleted, audited `retention.preview`): exact rows, oldest and newest, people and courses, a rough

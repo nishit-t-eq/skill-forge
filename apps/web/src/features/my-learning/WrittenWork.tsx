@@ -18,6 +18,7 @@ import { Card } from '@/components/ui/Card';
 import { toast } from '@/components/ui/Toast';
 import { ApiError } from '@/lib/apiClient';
 import { formatBytes } from '@/lib/formatters';
+import type { UploadHandle } from '@/lib/upload';
 import { SubmissionFiles } from '@/features/reviews/GradingPanel';
 import { learningApi, learningKeys } from './learningApi';
 
@@ -173,16 +174,33 @@ function HandInFiles({ a }: { a: LearnerAttempt }) {
     queryClient.setQueryData<LearnerAttempt>(learningKeys.attempt(a.id), (old) =>
       old ? { ...old, files } : old,
     );
+  // The file being sent and how much of it has gone (TD-WR5).
+  const [sending, setSending] = useState<{ name: string; percent: number } | null>(null);
+  const upload = useRef<UploadHandle<SubmissionFileView> | null>(null);
+  useEffect(() => () => upload.current?.cancel(), []);
   const add = useMutation({
-    mutationFn: (file: File) => learningApi.addFile(a.id, file),
+    mutationFn: (file: File) => {
+      setSending({ name: file.name, percent: 0 });
+      upload.current = learningApi.addFile(a.id, file, (fraction) =>
+        setSending({ name: file.name, percent: Math.min(100, Math.round(fraction * 100)) }),
+      );
+      return upload.current.promise;
+    },
     onSuccess: (f) => {
       setFiles([...a.files, f]);
       toast.success(`${f.name} added.`);
     },
-    onError: (err) =>
+    onError: (err) => {
+      // Cancelled by the person: nothing to report.
+      if (err instanceof ApiError && err.code === 'CANCELLED') return;
       toast.error(
         err instanceof ApiError ? err.message : 'Could not add the file. Please try again.',
-      ),
+      );
+    },
+    onSettled: () => {
+      upload.current = null;
+      setSending(null);
+    },
   });
   const remove = useMutation({
     mutationFn: (f: SubmissionFileView) => learningApi.removeFile(a.id, f.id),
@@ -258,6 +276,28 @@ function HandInFiles({ a }: { a: LearnerAttempt }) {
           e.target.value = '';
         }}
       />
+      {sending && (
+        <div className="flex items-center gap-3 rounded-md border border-border-subtle px-3 py-2 text-sm">
+          <span className="min-w-0 max-w-[40%] truncate text-fg">{sending.name}</span>
+          <div
+            role="progressbar"
+            aria-label={`Uploading ${sending.name}`}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={sending.percent}
+            aria-valuetext={`${sending.percent}%`}
+            className="h-2 flex-1 overflow-hidden rounded-pill bg-surface-subtle"
+          >
+            <div className="h-full bg-brand transition-[width]" style={{ width: `${sending.percent}%` }} />
+          </div>
+          <span className="w-10 text-right tabular-nums text-fg-secondary" aria-hidden="true">
+            {sending.percent}%
+          </span>
+          <Button size="sm" variant="ghost" onClick={() => upload.current?.cancel()}>
+            Cancel
+          </Button>
+        </div>
+      )}
       <Button
         aria-describedby={ids.help}
         disabled={full || add.isPending}

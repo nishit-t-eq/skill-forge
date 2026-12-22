@@ -147,7 +147,8 @@ suggests draft points.
   and is never proctored. The learner writes an answer (saved as a draft while they type) and can add up to **5
   files of up to 25 MB**: PDF, Word, Excel, PowerPoint, PNG or JPEG image, text, CSV or ZIP. The server checks each
   file by its content, counts it toward the company's storage, and serves it as a download only, to the person,
-  their graders, L&D and Auditors. Hand-in files never appear in the asset library.
+  their graders, L&D and Auditors. Hand-in files never appear in the asset library. A file being added shows a
+  progress bar (read out as a percentage) with **Cancel**.
 - **Draft points.** On hand-in each rubric item gets draft points: every keyword found and the minimum length count
   as one check each, and the item gets its share of the checks passed, rounded down to half points. An empty
   answer gets 0. The grader sees the drafts and always sets the final points.
