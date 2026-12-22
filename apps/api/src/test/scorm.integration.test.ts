@@ -1,3 +1,4 @@
+import { clock } from '../common/clock';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import type { CourseDetail, LearnerEnrollment, ScormCommitResult, ScormLaunch } from '@skillforge/shared';
 import { randomUUID } from 'node:crypto';
@@ -135,6 +136,8 @@ describe('SCORM courses', () => {
   });
 
   it('saves progress, refuses read-only values, and resumes where the learner left off', async () => {
+    // Reported time is capped at the time the server measured since the attempt started.
+    clock.pin(new Date(clock.ms() + 3 * 60_000));
     const res = await http()
       .post(`/api/v1/my/scorm-attempts/${launch.attemptId}/commit`)
       .set(as('ravi'))

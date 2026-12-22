@@ -83,7 +83,8 @@ export class GoogleDirectoryClient implements DirectorySource {
     } catch {
       throw new DirectoryError('The private key in the key file cannot be read. Download a new JSON key for the service account.');
     }
-    const aud = key.token_uri ?? TOKEN_URI;
+    // Always Google's token address: a changed key file must not send the signed assertion elsewhere.
+    const aud = TOKEN_URI;
     const assertion = await new SignJWT({ scope: DIRECTORY_SCOPE })
       .setProtectedHeader({ alg: 'RS256', typ: 'JWT' })
       .setIssuer(key.client_email)

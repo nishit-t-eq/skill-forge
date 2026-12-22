@@ -108,6 +108,8 @@ interface Assessed {
   blockedReason: string | null;
   /** Written work graded through `grade`/`return` rather than the integrity decisions (ADR-025). */
   gradeFlow: boolean;
+  /** The viewer is still taking this course: answers are hidden and they cannot decide. */
+  viewerTaking: boolean;
 }
 
 const iso = (d: Date | string | null) => (d ? new Date(d).toISOString() : null);
@@ -207,7 +209,7 @@ export class ReviewService {
       clientDevice: r.client_device,
       policy: policy ? { id: policy.id, version: policy.version } : null,
       integrity,
-      events: events.map((e) => {
+      events: (a.viewerTaking ? [] : events).map((e) => {
         const payload = (e.payload ?? {}) as Record<string, unknown>;
         return {
           seq: e.sequence_no,
@@ -219,7 +221,8 @@ export class ReviewService {
         };
       }),
       chain: { intact: brokenAt === null, brokenAt },
-      answers: (draw?.questionKeys ?? []).flatMap((key) => {
+      // Someone still taking this course sees no answers, correct options or model answers (security review 2026-12-22).
+      answers: (a.viewerTaking ? [] : (draw?.questionKeys ?? [])).flatMap((key) => {
         const q = byKey.get(key);
         if (!q || q.written) return [];
         const chosen = new Set(answers[key] ?? []);
@@ -241,7 +244,7 @@ export class ReviewService {
       certificate: certificate
         ? { id: certificate.id, status: certificate.revoked_at ? 'REVOKED' : certificate.expires_at && new Date(certificate.expires_at) <= now ? 'EXPIRED' : 'VALID' }
         : null,
-      grading: isWrittenModule(r.module_type) && test && draw ? await this.gradingView(a, test, draw, answers) : null,
+      grading: isWrittenModule(r.module_type) && !a.viewerTaking && test && draw ? await this.gradingView(a, test, draw, answers) : null,
     };
   }
 
@@ -285,16 +288,11 @@ export class ReviewService {
 
   async decide(actor: Actor, meta: RequestMeta, attemptId: string, input: ReviewDecisionInput): Promise<ReviewDetail> {
     await this.uow.run(toUowActor(actor), meta, async (ctx) => {
-      // Lock order as in submit: enrollment, then attempt.
-      const head = await ctx.tx.selectFrom('attempts').select('enrollment_id').where('id', '=', attemptId).executeTakeFirst();
-      if (!head) throw AppError.notFound('Attempt');
-      await ctx.tx.selectFrom('enrollments').select('id').where('id', '=', head.enrollment_id).forUpdate().executeTakeFirst();
-      await ctx.tx.selectFrom('attempts').select('id').where('id', '=', attemptId).forUpdate().executeTakeFirst();
-      const a = await this.assessOne(actor, ctx.tx, attemptId);
+      const a = await this.lockAndAssess(ctx, actor, attemptId);
       if (input.action === 'NOTE') return this.addNote(ctx, actor, a, input.note);
       if (a.gradeFlow) throw AppError.conflict('USE_GRADING', 'Written work is decided by grading it. Use Grade or Return for changes.');
       await this.applyDecision(ctx, actor, a, input);
-    });
+    }, { readCommitted: true });
     return this.detail(actor, attemptId);
   }
 
@@ -441,7 +439,10 @@ export class ReviewService {
 
   // ---- Grading written work (Part 4b, ADR-025) ----
 
-  /** Locks the enrollment, then the attempt (as in submit), and assesses it for this viewer. */
+  /**
+   * Locks the enrollment, then the attempt (as in submit), and assesses it for this viewer. Callers run at
+   * read committed, so a request that waited on these locks sees the decision committed ahead of it.
+   */
   private async lockAndAssess(ctx: UowContext, actor: Actor, attemptId: string): Promise<Assessed> {
     const head = await ctx.tx.selectFrom('attempts').select('enrollment_id').where('id', '=', attemptId).executeTakeFirst();
     if (!head) throw AppError.notFound('Attempt');
@@ -572,7 +573,7 @@ export class ReviewService {
       if (override) {
         await ctx.emit({ aggregateType: 'attempt', aggregateId: r.attempt_id, eventType: 'review.overridden', payload: { attemptId: r.attempt_id, decisionId } });
       }
-    });
+    }, { readCommitted: true });
     return this.detail(actor, attemptId);
   }
 
@@ -638,7 +639,7 @@ export class ReviewService {
           enrollmentStatusAfter: settled.enrollmentAfter,
         },
       });
-    });
+    }, { readCommitted: true });
     return this.detail(actor, attemptId);
   }
 
@@ -790,19 +791,25 @@ export class ReviewService {
     const canDecidePerm = actor.permissions.includes('review:decide');
     const canOverridePerm = actor.permissions.includes('review:override');
     const tenantWide = this.scope.hasTenantScope(actor);
+    const taking = await this.peopleStillTaking(db, actor, rows);
     return rows.map((row) => {
       const history = decisions.filter((d) => d.attempt_id === row.attempt_id);
       const current = [...history].reverse().find((d) => d.action !== 'NOTE') ?? null;
       const waited = current ? 0 : workingDaysWaited(dateOnly(row.submitted_at!), today, holidays);
       const overdue = !current && waited >= REVIEW_ESCALATION_WORKING_DAYS;
-      const noManager = !row.manager_id || !row.manager_active;
+      // A manager who is still taking the same course must not see its answers, so L&D decides at once.
+      const managerTaking = !!row.manager_id && taking.has(`${row.manager_id}|${row.course_id}`);
+      const viewerTaking = taking.has(`${actor.userId}|${row.course_id}`);
+      const noManager = !row.manager_id || !row.manager_active || managerTaking;
       // The person's manager: their direct manager, or a reviewer whose scope is their team or department.
       const isManager = row.manager_id === actor.userId || (!tenantWide && (v.all || v.userIds.includes(row.person_id)));
       const role: ReviewerRole | null = !canDecidePerm ? null : isManager ? 'MANAGER' : canOverridePerm ? 'LND' : null;
-      const canDecide = !current && (role === 'MANAGER' || (role === 'LND' && (overdue || noManager)));
-      const canOverride = !!current && canOverridePerm;
+      const canDecide = !viewerTaking && !current && (role === 'MANAGER' || (role === 'LND' && (overdue || noManager)));
+      const canOverride = !viewerTaking && !!current && canOverridePerm;
       let blockedReason: string | null = null;
-      if (canDecidePerm && !canDecide && !canOverride) {
+      if (viewerTaking) {
+        blockedReason = 'You are also taking this course, so someone else decides on it and its answers are hidden from you.';
+      } else if (canDecidePerm && !canDecide && !canOverride) {
         blockedReason = current
           ? 'A decision has already been made. An L&D Admin can change it.'
           : role === 'LND'
@@ -811,8 +818,29 @@ export class ReviewService {
       }
       // A voided Descriptive Exam (invalid integrity) is decided like any voided attempt, not graded.
       const gradeFlow = isWrittenModule(row.module_type) && row.integrity_verdict !== 'INVALID';
-      return { row, history, current, waited, overdue, noManager, role, canDecide, canOverride, blockedReason, gradeFlow };
+      return { row, history, current, waited, overdue, noManager, role, canDecide, canOverride, blockedReason, gradeFlow, viewerTaking };
     });
+  }
+
+  /**
+   * `userId|courseId` pairs for the viewer and the people's managers who are still taking the course
+   * (not started, in progress, or failed with attempts possibly left). They must not see model answers,
+   * keywords or correct options for it.
+   */
+  private async peopleStillTaking(db: Kysely<Database>, actor: Actor, rows: Row[]): Promise<Set<string>> {
+    const userIds = [...new Set([actor.userId, ...rows.map((r) => r.manager_id).filter((m): m is string => !!m)])];
+    const courseIds = [...new Set(rows.map((r) => r.course_id))];
+    const open = await db
+      .selectFrom('enrollments as e')
+      .innerJoin('assignments as a', 'a.id', 'e.assignment_id')
+      .select(['a.assignee_id', 'e.course_id'])
+      .where('a.tenant_id', '=', actor.tenantId)
+      .where('a.deleted_at', 'is', null)
+      .where('a.assignee_id', 'in', userIds)
+      .where('e.course_id', 'in', courseIds)
+      .where('e.status', 'in', ['NOT_STARTED', 'IN_PROGRESS', 'FAILED'])
+      .execute();
+    return new Set(open.map((o) => `${o.assignee_id}|${o.course_id}`));
   }
 
   private toItem(a: Assessed): ReviewQueueItem {

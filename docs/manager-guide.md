@@ -104,6 +104,9 @@ Every decision stays in the history on the review screen and in the audit log.
 
 People who have no manager go to L&D at once. Auditors can read decided reviews but not decide.
 
+If you are still taking the same course yourself (not started, in progress, or failed with attempts left), the
+review screen hides the answers, correct options and model answers from you, and an L&D Admin decides at once.
+
 **Keep in mind:** these checks discourage casual cheating in a normal web browser. They cannot see a second device,
 another person in the room or notes on paper, and a recorded event can have an innocent cause, such as a slow network
 or a laptop going to sleep. Treat the events as one piece of evidence, together with the answers and what the person
@@ -132,7 +135,8 @@ counts as used and shows as "Returned for changes"; the next attempt starts from
 While work waits to be graded the person cannot start another attempt. L&D Admins grade work that has waited 3
 working days and work of people without a manager, and can change a grade with their own feedback; you get an email
 when they do, and a changed pass revokes the certificate. Use **Add a note** on the review screen for a note that
-changes nothing. Auditors can read graded work but not grade.
+changes nothing. Auditors can read graded work but not grade. As with reviews, if you are still taking the same
+course, the answers and model answers are hidden from you and an L&D Admin grades the work.
 
 ## 7. Reports and exports
 

@@ -968,6 +968,16 @@ what the package reports through the normal API with the learner's sign-in.
 
 To see a person's SCORM data: `SELECT s.* FROM scorm_runtime_state s JOIN attempts a ON a.id = s.attempt_id WHERE s.enrollment_id = '<enrollment id>';`
 
+**SCORM results are reported by the package in the browser.** A person who knows how can send "passed" without
+working through the package; every system that plays SCORM has this limit. The server keeps its own measure:
+`scorm.attempt_finish` audit entries carry `serverSeconds` (time since the attempt started) and `commits`, and the
+"time spent" shown never exceeds the time the server measured. To list quick passes:
+`SELECT resource_id, created_at, JSON_EXTRACT(details, '$.serverSeconds') AS secs FROM audit_logs WHERE action = 'scorm.attempt_finish' AND JSON_EXTRACT(details, '$.passed') = true AND JSON_EXTRACT(details, '$.serverSeconds') < 120 ORDER BY created_at DESC;`
+For a course where the result matters, add a Descriptive Exam or a proctored test after the package.
+
+Package links carry a 4-hour token in the address. nginx does not write the `/api/v1/scorm/play/` location to its
+access log, and the API log shows these addresses as `/api/v1/scorm/play/[token]`.
+
 ## 24. Google Directory sync (optional)
 Reads people from the company Google Workspace directory (ADR-027, spec 9.2). **Built, off by default**: with the
 settings below missing, the panel says "Off", the worker logs `Google Directory sync off` once at start, and nothing

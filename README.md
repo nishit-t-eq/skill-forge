@@ -2,7 +2,7 @@
 
 Internal skill-up, training and assessment platform: managers see their team's week in the **Weekly Matrix Grid**, spot bench hours, and assign learning bundles; employees follow their assignments in **My Learning**.
 
-This repository contains the **foundations** (sign-in, roles, audit log, event outbox), the **Weekly Matrix Grid**, **Content Studio** (quizzes, practice tests, flashcards, guided learning), **My Learning**, **certificates**, **reports and exports**, the **people import**, **email notifications**, **data retention** and the **integration API**. Later phases (SCORM, exam integrity engine) follow the roadmap in the master spec.
+This repository contains the **foundations** (sign-in, roles, audit log, event outbox), the **Weekly Matrix Grid**, **Content Studio** (quizzes, practice tests, flashcards, guided learning), **My Learning**, **certificates**, **reports and exports**, the **people import**, **email notifications**, **data retention**, the **integration API**, **SCORM packages**, **exam integrity checks with a review queue**, **Descriptive Exams and Homework with grading**, and an optional **Google Directory sync** (off by default). What is left follows the roadmap in the master spec.
 
 ## Stack
 pnpm monorepo · Node 22 · TypeScript · NestJS + Kysely (API) · React 18 + Vite + Tailwind (web) · MySQL 8 · Redis 7.
@@ -115,7 +115,8 @@ server checks the ZIP before it accepts it and says in plain words what is wrong
 inside the folder 'course'". **Preview** opens the package without saving anything. Learners open it from their
 course page; it plays in a sandboxed frame on the same site that cannot read the app or its sign-in, and what the
 package reports (progress, bookmark, answers, score, pass or fail) is saved as they go, so they can leave and
-**Resume** later. Attempts and the pass mark work as for a Quiz. The demo course **Git Fundamentals** plays the
+**Resume** later. Attempts and the pass mark work as for a Quiz. The package scores itself in the browser, so
+for a result that must hold up, add a Descriptive Exam or a proctored test after it. The demo course **Git Fundamentals** plays the
 starter package in [`templates/scorm2004-starter/`](templates/scorm2004-starter/README.md), a five-question quiz
 that course authors can copy. Limits and failure modes: [runbook section 23](docs/operations-runbook.md#23-scorm-packages);
 authoring steps: [content authoring guide, section 10](docs/content-authoring-guide.md#10-scorm-packages).

@@ -153,6 +153,26 @@ describe('written answers, Descriptive Exam and Homework (ADR-025)', () => {
       expect(res.body.error.code).toBe('USE_GRADING');
     });
 
+    it('hides answers from a manager who is still taking the same course, and lets L&D grade at once', async () => {
+      const mine = await enroll(db, { tenantId, userId: users.mgrEng!, byUserId: users.lnd!, courseId: exam.courseId });
+      try {
+        const d = await detail('manager.eng', attemptId);
+        expect(d.grading).toBeNull();
+        expect(d.answers).toEqual([]);
+        expect(d.blockedReason).toContain('also taking this course');
+        const leak = JSON.stringify(d).match(RUBRIC_LEAK);
+        expect(leak?.[0] ?? null).toBeNull();
+        const k = key();
+        const body = { items: [{ questionKey: k, itemKey: 'a', points: 2 }, { questionKey: k, itemKey: 'b', points: 2 }], feedback: 'Good start, more detail.' };
+        expect((await grade('manager.eng', attemptId, body).expect(409)).body.error.code).toBe('WAITING_FOR_MANAGER');
+        expect((await detail('lnd', attemptId)).grading).toMatchObject({ canGrade: true });
+      } finally {
+        const row = await db.selectFrom('enrollments').select('assignment_id').where('id', '=', mine).executeTakeFirstOrThrow();
+        await db.deleteFrom('enrollments').where('id', '=', mine).execute();
+        await db.deleteFrom('assignments').where('id', '=', row.assignment_id).execute();
+      }
+    });
+
     it('refuses incomplete or too high points', async () => {
       const k = key();
       expect((await grade('manager.eng', attemptId, { items: [{ questionKey: k, itemKey: 'a', points: 2 }], feedback: 'Good start, more detail.' }).expect(422)).body.error.code).toBe('GRADE_INCOMPLETE');

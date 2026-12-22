@@ -96,6 +96,8 @@ server {
   # would block the frame, so this location sets its own headers and does not inherit those.
   # A package page loads many small files at once, hence the larger burst.
   location /api/v1/scorm/play/ {
+    # The path carries a 4-hour package link token: keep it out of the access log.
+    access_log off;
     limit_req zone=api burst=200 nodelay;
     add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
     proxy_pass http://${API_UPSTREAM};

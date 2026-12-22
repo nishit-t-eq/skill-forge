@@ -43,8 +43,14 @@ export function toUowActor(actor: Actor): UowActor {
 export class UnitOfWork {
   constructor(@Inject(DB) private readonly db: DB) {}
 
-  run<T>(actor: UowActor, meta: RequestMeta | null, fn: (ctx: UowContext) => Promise<T>): Promise<T> {
-    return this.db.transaction().execute(async (tx) => {
+  /**
+   * `readCommitted`: for decisions that wait on row locks and must then see what the request ahead of them
+   * committed. Under MySQL's default (repeatable read) the first plain read fixes the snapshot, so a request
+   * that waited would still see the data from before the lock was released.
+   */
+  run<T>(actor: UowActor, meta: RequestMeta | null, fn: (ctx: UowContext) => Promise<T>, options?: { readCommitted?: boolean }): Promise<T> {
+    const builder = options?.readCommitted ? this.db.transaction().setIsolationLevel('read committed') : this.db.transaction();
+    return builder.execute(async (tx) => {
       const ctx: UowContext = {
         tx,
         emit: async (e) => {

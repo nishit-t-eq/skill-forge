@@ -4,6 +4,7 @@ import { redactLoggedUrl } from './app';
 describe('access log addresses', () => {
   it('keep the employee email of the training-status route out of the log (finding 5)', () => {
     expect(redactLoggedUrl('/api/v1/integrations/users/omar@skillforge.test/training-status')).toBe('/api/v1/integrations/users/[email]/training-status');
+    expect(redactLoggedUrl('/api/v1/scorm/play/eyJhbGciOi.x.y/index.html')).toBe('/api/v1/scorm/play/[token]');
     expect(redactLoggedUrl('/api/v1/integrations/users/omar%40skillforge.test/training-status?x=1')).toBe('/api/v1/integrations/users/[email]/training-status');
     expect(redactLoggedUrl('/API/V1/Integrations/Users/omar@skillforge.test/Training-Status/')).toBe('/API/V1/Integrations/Users/[email]/Training-Status');
   });

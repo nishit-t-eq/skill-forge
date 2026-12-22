@@ -185,6 +185,9 @@ The update that brings SCORM courses (ADR-026) changes the nginx site: package f
   instead of the rendered one, copy the two new `location` blocks (`scorm-package` and `/api/v1/scorm/play/`) from
   `deploy/nginx/default.conf.template`.
 
+The 2026-12-22 update turns the access log off in the `/api/v1/scorm/play/` location (the address carries a
+package link token). Without Docker, render the site again as above once more after that update.
+
 Optional limits `SCORM_MAX_FILES` and `SCORM_MAX_UNPACKED_MB` are described in
 [runbook section 23](operations-runbook.md#23-scorm-packages); the defaults suit most packages.
 

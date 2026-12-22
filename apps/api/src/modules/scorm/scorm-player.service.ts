@@ -142,7 +142,7 @@ export class ScormPlayerService {
     return this.uow.run(toUowActor(actor), meta, async (ctx) => {
       const attempt = await ctx.tx
         .selectFrom('attempts')
-        .select(['id', 'enrollment_id', 'course_version_id', 'status', 'attempt_number'])
+        .select(['id', 'enrollment_id', 'course_version_id', 'status', 'attempt_number', 'started_at'])
         .where('id', '=', attemptId)
         .forUpdate()
         .executeTakeFirst();
@@ -162,8 +162,11 @@ export class ScormPlayerService {
       const counted = state?.counted_sessions ?? [];
       let total = state?.total_seconds ?? 0;
       let countedNow = counted;
+      // Time the server has measured since the attempt started: reported time never goes past it, so
+      // a loop of commits with new session ids cannot inflate "time spent" (security review 2026-12-22).
+      const serverSeconds = Math.max(0, Math.floor((now.getTime() - new Date(attempt.started_at).getTime()) / 1000));
       if (ending && !counted.includes(input.sessionId)) {
-        total += sessionSeconds(pkg.version, values);
+        total = Math.min(total + sessionSeconds(pkg.version, values), serverSeconds);
         countedNow = [...counted, input.sessionId].slice(-20);
       }
       const stored = { ...values };
@@ -223,7 +226,7 @@ export class ScormPlayerService {
           status = 'PASSED';
           progressPct = 100;
           await ctx.tx.updateTable('enrollments').set({ status, progress_pct: 100, completed_at: now }).where('id', '=', e.id).execute();
-          await this.finishedAudit(ctx, e, attempt.attempt_number, attemptId, true, scorePct, outcome);
+          await this.finishedAudit(ctx, e, attempt.attempt_number, attemptId, true, scorePct, outcome, serverSeconds, (state?.commit_count ?? 0) + 1);
           await this.learning.completed(ctx, e, attemptId);
           completed = true;
           attemptClosed = true;
@@ -239,7 +242,7 @@ export class ScormPlayerService {
           status = e.allowedAttempts != null && used >= e.allowedAttempts ? 'FAILED' : 'IN_PROGRESS';
           progressPct = Math.max(e.progressPct, 99);
           await ctx.tx.updateTable('enrollments').set({ status, progress_pct: progressPct }).where('id', '=', e.id).execute();
-          await this.finishedAudit(ctx, e, attempt.attempt_number, attemptId, false, scorePct, outcome);
+          await this.finishedAudit(ctx, e, attempt.attempt_number, attemptId, false, scorePct, outcome, serverSeconds, (state?.commit_count ?? 0) + 1);
         } else {
           const reported = outcome.progress != null ? Math.floor(outcome.progress * 100) : outcome.completion === 'completed' ? 99 : 1;
           progressPct = Math.max(e.progressPct, Math.min(99, reported));
@@ -264,12 +267,16 @@ export class ScormPlayerService {
     passed: boolean,
     scorePct: number | null,
     outcome: { completion: string; success: string },
+    serverSeconds: number,
+    commits: number,
   ) {
+    // The package scores itself in the browser (ADR-026). The server-measured time and the number of
+    // commits are recorded so a pass with almost no time in the package can be spotted in the audit log.
     await ctx.audit({
       action: 'scorm.attempt_finish',
       resourceType: 'attempt',
       resourceId: attemptId,
-      details: { enrollmentId: e.id, courseId: e.course.id, attemptNumber, passed, scorePct, completion: outcome.completion, success: outcome.success },
+      details: { enrollmentId: e.id, courseId: e.course.id, attemptNumber, passed, scorePct, completion: outcome.completion, success: outcome.success, serverSeconds, commits },
     });
   }
 

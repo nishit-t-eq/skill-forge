@@ -26,6 +26,8 @@ export function redactLoggedUrl(url: string | undefined): string | undefined {
   if (url.startsWith('/api/v1/auth/google/callback')) return '/api/v1/auth/google/callback';
   const status = TRAINING_STATUS_PATH.exec(url);
   if (status) return `${status[1]}[email]${status[2]}`;
+  // SCORM package links carry a 4-hour token in the path (security review 2026-12-22).
+  if (url.startsWith('/api/v1/scorm/play/')) return '/api/v1/scorm/play/[token]';
   return url;
 }
 
