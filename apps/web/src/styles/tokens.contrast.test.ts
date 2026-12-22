@@ -46,7 +46,7 @@ const NON_TEXT = 3;
 
 /**
  * [foreground, backgrounds, minimum, foreground opacity]. Tokens or literal colours (the matrix cells use
- * literal text colours, and their hours line is drawn at 90% opacity).
+ * white text or the completed-cell token, and their hours line is drawn at 90% opacity).
  */
 const PAIRS: Array<[string, string[], number, number?]> = [
   ['text-primary', [...SURFACES, 'brand-primary-soft'], TEXT],
@@ -61,7 +61,7 @@ const PAIRS: Array<[string, string[], number, number?]> = [
   ['pill-dedicated-fg', ['pill-dedicated-bg'], TEXT],
   ['pill-review-fg', ['pill-review-bg', 'bg-surface', 'bg-surface-subtle'], TEXT],
   ['#FFFFFF', ['cell-bg-active', 'cell-bg-active-alt', 'cell-bg-exam', 'cell-bg-warn'], TEXT, 0.9],
-  ['#052E16', ['cell-bg-completed'], TEXT, 0.9],
+  ['cell-fg-completed', ['cell-bg-completed'], TEXT, 0.9],
   ['border-strong', ['bg-app', 'bg-surface', 'bg-surface-subtle', 'bg-surface-hover'], NON_TEXT],
   ['brand-primary', ['bg-app', 'bg-surface', 'bg-surface-subtle'], NON_TEXT],
 ];
