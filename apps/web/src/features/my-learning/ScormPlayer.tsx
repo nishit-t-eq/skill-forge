@@ -93,6 +93,11 @@ function useScormSaver(e: LearnerEnrollment, launch: ScormLaunch | null) {
 
   const pump = async () => {
     if (!saving || busy.current || !next.current) return;
+    // Nothing more to send once the attempt is closed (passed, failed or held for review).
+    if (finished.current) {
+      next.current = null;
+      return;
+    }
     const input = next.current;
     next.current = null;
     busy.current = true;
@@ -100,7 +105,8 @@ function useScormSaver(e: LearnerEnrollment, launch: ScormLaunch | null) {
     try {
       const r = await learningApi.scormCommit(saving.attemptId!, input);
       // A pass faster than the company minimum time waits for a reviewer (ADR-029).
-      setState(r.held ? 'held' : r.attemptClosed ? 'closed' : 'saved');
+      // Once held, later messages (the package's own finish) must not replace the "being checked" message.
+      setState((prev) => (r.held || prev === 'held' ? 'held' : r.attemptClosed ? 'closed' : 'saved'));
       if (r.attemptClosed) finished.current = true;
       if (r.completed) toast.success('Course complete. Well done!');
       if (input.kind !== 'commit' || r.completed || r.attemptClosed)
@@ -108,7 +114,7 @@ function useScormSaver(e: LearnerEnrollment, launch: ScormLaunch | null) {
     } catch (err) {
       if (err instanceof ApiError && err.code === 'ATTEMPT_CLOSED') {
         finished.current = true;
-        setState('closed');
+        setState((prev) => (prev === 'held' ? 'held' : 'closed'));
       } else setState('error');
     } finally {
       busy.current = false;

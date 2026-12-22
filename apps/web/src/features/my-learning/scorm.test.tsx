@@ -165,8 +165,10 @@ describe('SCORM player', () => {
     await user.click(await screen.findByRole('button', { name: /Start/ }));
     const frame = (await screen.findByTitle('Git Fundamentals')) as HTMLIFrameElement;
     post(frame, { kind: 'commit', values: { 'cmi.completion_status': 'completed', 'cmi.success_status': 'passed' } });
-    await waitFor(() => expect(commits(fetchMock)).toHaveLength(1));
+    // The package's own finish message arrives while the held reply is on its way: it must not replace it.
+    post(frame, { kind: 'terminate', values: { 'cmi.completion_status': 'completed', 'cmi.success_status': 'passed' } });
     expect(await screen.findByText(/Your result is being checked. You will see it on this page/)).toBeInTheDocument();
+    expect(commits(fetchMock)).toHaveLength(1);
 
     await user.click(screen.getByRole('button', { name: /Close/ }));
     expect(await screen.findByText('Being checked, 100%')).toBeInTheDocument();
