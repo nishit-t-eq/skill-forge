@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { Toaster } from '@/components/ui/Toast';
 import { ApiError } from '@/lib/apiClient';
 import { MyLearningRoutes } from '../MyLearningRoutes';
@@ -62,8 +62,12 @@ function renderAt(path: string, handler: Handler) {
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[path]}>
+        <nav aria-label="Menu">
+          <Link to="/home">Home</Link>
+        </nav>
         <Routes>
           <Route path="/my-learning/*" element={<MyLearningRoutes />} />
+          <Route path="/home" element={<h1>Home page</h1>} />
         </Routes>
       </MemoryRouter>
       <Toaster />
@@ -238,6 +242,32 @@ describe('proctored exam screens', () => {
     const [, submitInit] = callsTo(fetchMock, 'POST', '/submit')[0]!;
     expect((submitInit!.headers as Record<string, string>)['X-Exam-Session']).toBe('11111111-2222-4333-8444-555555555555');
     expect(localStorage.getItem(`sf-exam-session:${T}`)).toBeNull();
+  });
+
+  it('runner: a menu link asks in the app dialog before leaving the exam (TD-52)', async () => {
+    const user = userEvent.setup();
+    const confirmSpy = vi.spyOn(window, 'confirm');
+    rememberSessionId(T, '11111111-2222-4333-8444-555555555555');
+    renderAt(`/my-learning/${E}/attempts/${T}`, (url) => {
+      if (url.endsWith('/heartbeat')) return json({ lockSeconds: 45, serverNow: new Date().toISOString() });
+      if (url.endsWith('/events')) return new Response(null, { status: 204 });
+      return json(attempt());
+    });
+    expect(await screen.findByRole('form', { name: 'Proctored exam' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('link', { name: 'Home' }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'Leave the exam?' });
+    expect(dialog).toHaveTextContent('Leaving the exam page is recorded.');
+    expect(screen.getByRole('form', { name: 'Proctored exam' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('form', { name: 'Proctored exam' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('link', { name: 'Home' }));
+    await user.click(await screen.findByRole('button', { name: 'Leave the exam' }));
+    expect(await screen.findByRole('heading', { name: 'Home page' })).toBeInTheDocument();
+    expect(confirmSpy).not.toHaveBeenCalled();
+    confirmSpy.mockRestore();
   });
 
   it('runner: a second tab is blocked when the server says the exam is open elsewhere', async () => {

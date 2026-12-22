@@ -46,6 +46,12 @@ export interface Proctoring {
   flush: () => Promise<void>;
   /** Stops recording, e.g. while the page itself leaves full screen at the end. */
   stop: () => void;
+  /** A link outside the exam was clicked: the page asks in a dialog before leaving. */
+  leaveAsked: boolean;
+  /** Follows the link that was clicked. */
+  confirmLeave: () => void;
+  /** Stays on the exam. */
+  cancelLeave: () => void;
 }
 
 /**
@@ -70,6 +76,11 @@ export function useProctoring({
   const [fullscreenNeeded, setFullscreenNeeded] = useState(false);
   const [fullscreenUnavailable, setFullscreenUnavailable] = useState(() => fullscreenWasUnavailable(attemptId) || !fullscreenSupported());
   const [notice, setNotice] = useState('');
+  const [leaveAsked, setLeaveAsked] = useState(false);
+  /** The link the learner clicked, held while the leave dialog is open. */
+  const leaveLink = useRef<HTMLElement | null>(null);
+  /** Set for the one click that follows a confirmed link, so it goes through. */
+  const leaving = useRef(false);
   const queueRef = useRef<EventQueue | null>(null);
   const stopped = useRef(false);
   const onClosedRef = useRef(onClosed);
@@ -264,11 +275,11 @@ export function useProctoring({
     // Links elsewhere in the app (the menu) ask before leaving the exam.
     const onClick = (e: MouseEvent) => {
       const link = e.target instanceof Element ? e.target.closest('a[href]') : null;
-      if (!link || link.closest('[data-exam-root]')) return;
-      if (!window.confirm('Leave the exam? The time keeps running, and leaving the exam page is recorded.')) {
-        e.preventDefault();
-        e.stopPropagation();
-      }
+      if (!link || link.closest('[data-exam-root]') || leaving.current) return;
+      e.preventDefault();
+      e.stopPropagation();
+      leaveLink.current = link as HTMLElement;
+      setLeaveAsked(true);
     };
 
     const doc: [string, EventListener][] = [
@@ -301,5 +312,23 @@ export function useProctoring({
     };
   }, [running, record]);
 
-  return { blocked, block, fullscreenLost, fullscreenNeeded, fullscreenUnavailable, returnToFullscreen, notice, record, flush, stop };
+  const cancelLeave = useCallback(() => {
+    leaveLink.current = null;
+    setLeaveAsked(false);
+  }, []);
+  const confirmLeave = useCallback(() => {
+    const link = leaveLink.current;
+    leaveLink.current = null;
+    setLeaveAsked(false);
+    if (!link) return;
+    // Click the same link again and let it through, so it navigates the way it normally does.
+    leaving.current = true;
+    try {
+      link.click();
+    } finally {
+      leaving.current = false;
+    }
+  }, []);
+
+  return { blocked, block, fullscreenLost, fullscreenNeeded, fullscreenUnavailable, returnToFullscreen, notice, record, flush, stop, leaveAsked, confirmLeave, cancelLeave };
 }

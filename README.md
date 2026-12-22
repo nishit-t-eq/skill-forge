@@ -211,7 +211,8 @@ tab. A Practice Test is never proctored.
   agree to the assessment rules**; **Start the exam** enters full screen and starts the attempt. If the browser
   cannot use full screen, the exam still runs and the learner is asked to stay on the page.
 - **If full screen is left** the page shows "Return to full screen to continue. This event has been recorded."
-  with a button; the exam stays usable. Leaving the page asks for confirmation. A second tab of the same exam
+  with a button; the exam stays usable. Leaving the page asks for confirmation: closing or reloading the tab uses
+  the browser's own question, a menu link opens the app's "Leave the exam?" dialog (Cancel stays). A second tab of the same exam
   shows "This exam is open in another tab" and stops; the first tab carries on.
 - **Review** (menu item with a count of attempts waiting for you; `/reviews`). The manager gets an email "Attempt
   needs your review" with a link to the attempt. The queue has the filters **Waiting for me**, **Waiting 3+ days**,
