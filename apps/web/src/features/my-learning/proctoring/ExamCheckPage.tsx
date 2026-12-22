@@ -9,6 +9,7 @@ import { StateMessage } from '@/components/ui/StateMessage';
 import { ApiError } from '@/lib/apiClient';
 import { attemptsText } from '../CoursePlayerPage';
 import { learningApi, learningKeys } from '../learningApi';
+import { ContinueHere } from './ContinueHere';
 import { enterFullscreen, fullscreenSupported, isMobileDevice, leaveFullscreen, markFullscreenUnavailable, newSessionId, rememberSessionId, sessionIdFor } from './examSession';
 
 type CheckState = 'ok' | 'warn' | 'fail';
@@ -63,6 +64,8 @@ function CheckView({ e }: { e: LearnerEnrollment }) {
   const agreeId = useId();
   const [agreed, setAgreed] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** The open attempt is held by another tab or browser: this tab may take it over (ADR-029). */
+  const [heldElsewhere, setHeldElsewhere] = useState<{ attemptId: string; sessionId: string } | null>(null);
   const mobile = useMemo(() => isMobileDevice(), []);
   const canFullscreen = useMemo(() => fullscreenSupported(), []);
   const online = typeof navigator === 'undefined' || navigator.onLine !== false;
@@ -70,6 +73,7 @@ function CheckView({ e }: { e: LearnerEnrollment }) {
 
   const start = useMutation({
     mutationFn: async () => {
+      setHeldElsewhere(null);
       // Full screen first: the browser only allows it straight after the click.
       const full = await enterFullscreen();
       const sessionId = test?.openAttemptId ? await sessionIdFor(test.openAttemptId) : newSessionId();
@@ -80,6 +84,7 @@ function CheckView({ e }: { e: LearnerEnrollment }) {
         return attempt;
       } catch (err) {
         await leaveFullscreen();
+        if (err instanceof ApiError && err.code === 'DUPLICATE_SESSION' && test?.openAttemptId) setHeldElsewhere({ attemptId: test.openAttemptId, sessionId });
         throw err;
       }
     },
@@ -179,6 +184,7 @@ function CheckView({ e }: { e: LearnerEnrollment }) {
               {error}
             </p>
           )}
+          {heldElsewhere && !start.isPending && <ContinueHere attemptId={heldElsewhere.attemptId} sessionId={heldElsewhere.sessionId} onMoved={() => start.mutate()} />}
           <Button variant="primary" disabled={!agreed || !online || start.isPending} onClick={() => start.mutate()}>
             <Play size={14} aria-hidden="true" /> {continuing ? 'Continue the exam' : 'Start the exam'}
           </Button>

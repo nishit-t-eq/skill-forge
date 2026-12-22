@@ -223,7 +223,15 @@ tab. A Practice Test is never proctored.
 - **If full screen is left** the page shows "Return to full screen to continue. This event has been recorded."
   with a button; the exam stays usable. Leaving the page asks for confirmation: closing or reloading the tab uses
   the browser's own question, a menu link opens the app's "Leave the exam?" dialog (Cancel stays). A second tab of the same exam
-  shows "This exam is open in another tab" and stops; the first tab carries on.
+  shows "This exam is open in another tab or browser" and stops; the first tab carries on.
+- **Continue here** (ADR-029). A learner who closed the exam in one browser and opened it in another no longer
+  waits for the old hold to run out: the refused page explains why and offers **Continue here**. After "Continue
+  the exam in this browser? The other window will close. This is recorded." the exam moves to this browser at
+  once and loads normally. The old window shows "This exam is now open in another browser. You can close this
+  window." and stops sending. A takeover costs a few points (5 each by default, at most 50) and replaces the
+  second-tab event for that browser, so an honest switch is not voided. A browser that is refused and never takes
+  over still counts as a second tab. A change of browser is also noted as "Network address or browser changed",
+  as before. The exam can be moved 5 times in 10 minutes.
 - **Review** (menu item with a count of attempts waiting for you; `/reviews`). The manager gets an email "Attempt
   needs your review" with a link to the attempt. The queue has the filters **Waiting for me**, **Waiting 3+ days**,
   **Decided** and **All**, and marks items of people who have no manager. The review screen shows the person, the
@@ -241,7 +249,9 @@ tab. A Practice Test is never proctored.
   values per event in plain words, the clean and review scores, and which events void an attempt at once. The
   page checks the limits as you type (points 0 to 100, the clean score above the review score). Every save makes
   a new version, listed with who saved it; an attempt is always scored with the version it started with.
-  **Reset to defaults** brings back the spec values as a new version.
+  **Reset to defaults** brings back the spec values as a new version. **Moved the exam to another browser**
+  (points each, most points in total) was added later: versions saved before it use its defaults (5, at most 50);
+  attempts without a takeover score exactly as before.
 
 Nothing new to configure on the server; it uses the existing Redis. Details:
 [runbook section 22](docs/operations-runbook.md#22-exam-integrity-and-the-review-queue).

@@ -80,6 +80,12 @@ second tab, answers given too fast. Each attempt gets an integrity score from 10
 held **Under review**; below 40, or with a second tab, the attempt is **Voided**. Either way it comes to you if the
 person is in your team, with an email **Attempt needs your review** (when email is on).
 
+**Moved the exam to another browser** means the person chose **Continue here** to move a running exam from one
+tab or browser to another, for example after closing the first browser. It costs a few points (5 each by default)
+and replaces the second-tab event for that browser, so a single switch does not void the attempt. Many moves in
+one attempt, or moves between different networks, are worth a conversation: a takeover could hide a second
+person. The timeline shows when each move happened and from which browser.
+
 1. Open **Review** in the menu (the number on it is how many attempts wait for you) or the link in the email.
    **Waiting for me** lists your team's attempts with no decision yet. **Waiting 3+ days** marks the ones that have
    waited 3 working days: L&D Admins see those too and can decide instead of you. A long list comes in pages of 25:

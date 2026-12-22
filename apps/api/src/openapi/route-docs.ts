@@ -377,7 +377,13 @@ export const ROUTE_DOCS: Record<string, RouteDoc> = {
   'POST /api/v1/my/attempts/{id}/heartbeat': {
     summary: 'Keep this tab’s hold on a proctored exam',
     description:
-      'Every 15 seconds. The hold lasts 45 seconds. Another tab holding the exam gets 409 `DUPLICATE_SESSION` and the attempt records it; 409 `ATTEMPT_CLOSED` once the attempt has ended; 503 `EXAM_LOCK_UNAVAILABLE` when Redis is down (keep going and try again).',
+      'Every 15 seconds. The hold lasts 45 seconds. Another tab holding the exam gets 409 `DUPLICATE_SESSION` and the attempt records it (it can then take the exam over with `take-over`); a tab whose exam was moved to another browser gets 409 `EXAM_MOVED` and should stop; 409 `ATTEMPT_CLOSED` once the attempt has ended; 503 `EXAM_LOCK_UNAVAILABLE` when Redis is down (keep going and try again).',
+  },
+  'POST /api/v1/my/attempts/{id}/take-over': {
+    summary: 'Continue a proctored exam in this tab (“Continue here”)',
+    body: 'examTakeoverSchema',
+    description:
+      'Body `{ sessionId }`: this tab’s exam session. Moves the exam lock to this tab at once (compare and set), instead of waiting up to 45 seconds for the other browser’s hold to lapse. When another browser had the exam, the attempt records `EXAM_TAKEOVER` (a small, counted deduction that replaces this tab’s `DUPLICATE_SESSION`) and the move is audited; the other browser gets 409 `EXAM_MOVED` on its next heartbeat or save. `movedFromAnother` is false when the lock was free or already this tab’s. Own open attempt only: 404 otherwise; 409 `ATTEMPT_CLOSED`; 409 `TAKEOVER_CONFLICT` when another takeover won at the same moment; 409 `EXAM_MOVED` when this tab’s session was itself moved away (reload the page); 429 `RATE_LIMITED` after 5 takeovers in 10 minutes; 503 `EXAM_LOCK_UNAVAILABLE` without Redis.',
   },
   'POST /api/v1/my/attempts/{id}/events': {
     summary: 'Send recorded exam events',

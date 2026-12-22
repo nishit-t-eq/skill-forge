@@ -3,19 +3,26 @@ import {
   CLIENT_INTEGRITY_EVENTS,
   DEADLINE_GRACE_SECONDS,
   EXAM_LOCK_TTL_SECONDS,
+  EXAM_MOVED_MESSAGE,
+  TAKEOVER_WINDOW_MINUTES,
+  TAKEOVERS_PER_WINDOW,
   type ExamHeartbeatInput,
   type ExamHeartbeatResult,
+  type ExamTakeoverInput,
+  type ExamTakeoverResult,
   type IntegrityEventBatch,
 } from '@skillforge/shared';
 import type Redis from 'ioredis';
 import type { Kysely } from 'kysely';
 import type { Actor, RequestMeta } from '../../common/actor';
+import { markNothingToAudit } from '../../common/audit-context';
 import { clock } from '../../common/clock';
 import { AppError } from '../../common/errors';
 import { REDIS } from '../../common/redis';
+import { toUowActor, UnitOfWork } from '../../common/unit-of-work';
 import { DB } from '../../db/database';
 import type { Database } from '../../db/types';
-import { ExamLock, ExamLockUnavailableError } from '../integrity/exam-lock';
+import { ExamLock, ExamLockUnavailableError, type ClaimResult, type TakeOverResult } from '../integrity/exam-lock';
 import { appendEvent, appendEvents } from './attempt-events';
 
 /** Event batches accepted per attempt per minute (the page sends one about every 10 seconds). */
@@ -37,6 +44,9 @@ interface ProctoredAttempt {
 const lockUnavailable = () =>
   new AppError(HttpStatus.SERVICE_UNAVAILABLE, 'EXAM_LOCK_UNAVAILABLE', 'Proctored exams cannot start right now. Please try again in a few minutes.');
 
+/** The tab's session was moved to another browser with "Continue here" (ADR-029): it must stop. */
+export const examMoved = () => AppError.conflict('EXAM_MOVED', EXAM_MOVED_MESSAGE);
+
 export const duplicateSession = () =>
   AppError.conflict('DUPLICATE_SESSION', 'This exam is open in another tab or window. Close this one and continue there. This has been recorded.');
 
@@ -54,6 +64,7 @@ export class ProctoringService {
 
   constructor(
     @Inject(DB) private readonly db: DB,
+    private readonly uow: UnitOfWork,
     @Optional() @Inject(REDIS) private readonly redis: Redis | null = null,
   ) {
     this.lock = new ExamLock(redis);
@@ -61,10 +72,11 @@ export class ProctoringService {
 
   /**
    * Takes the lock for a tab. Another live session records DUPLICATE_SESSION (once per session id) and
-   * answers 409; Redis down answers 503. Call outside any transaction that holds the attempt row.
+   * answers 409; a session moved away by "Continue here" answers 409 EXAM_MOVED and records nothing;
+   * Redis down answers 503. Call outside any transaction that holds the attempt row.
    */
   async claim(attemptId: string, sessionId: string, meta: RequestMeta | null): Promise<void> {
-    let held: 'HELD' | 'TAKEN';
+    let held: ClaimResult;
     try {
       held = await this.lock.claim(attemptId, sessionId);
     } catch (err) {
@@ -72,6 +84,7 @@ export class ProctoringService {
       throw err;
     }
     if (held === 'HELD') return;
+    if (held === 'MOVED') throw examMoved();
     await this.recordDuplicate(attemptId, sessionId, meta);
     throw duplicateSession();
   }
@@ -106,6 +119,65 @@ export class ProctoringService {
     await this.claim(attemptId, input.sessionId, meta);
     await this.checkAddress(actor, attemptId, meta);
     return { lockSeconds: EXAM_LOCK_TTL_SECONDS, serverNow: clock.now().toISOString() };
+  }
+
+  /**
+   * "Continue here" (ADR-029, TD-53): moves the lock of the caller's own open proctored attempt to this
+   * tab at once, instead of waiting for the other browser's lock to lapse. Compare and set in Redis, so
+   * of two browsers taking over from the same holder only one wins (the other gets 409 TAKEOVER_CONFLICT).
+   * A real move records EXAM_TAKEOVER (a small, counted deduction that replaces this tab's
+   * DUPLICATE_SESSION) and is audited; the old tab gets EXAM_MOVED on its next heartbeat or save.
+   */
+  async takeOver(actor: Actor, meta: RequestMeta, attemptId: string, input: ExamTakeoverInput): Promise<ExamTakeoverResult> {
+    const a = await this.ownAttempt(this.db, actor, attemptId, false);
+    if (!a) throw AppError.notFound('Attempt');
+    if (!a.integrity_policy_id) throw AppError.unprocessable('NOT_PROCTORED', 'This attempt is not proctored.');
+    if (a.status !== 'IN_PROGRESS' || pastDeadline(a, clock.now())) throw AppError.conflict('ATTEMPT_CLOSED', 'This attempt has been submitted.');
+    await this.takeoverLimit(attemptId);
+    let previous: string | null;
+    let result: TakeOverResult;
+    try {
+      previous = await this.lock.holder(attemptId);
+      result = await this.lock.takeOver(attemptId, input.sessionId, previous);
+    } catch (err) {
+      if (err instanceof ExamLockUnavailableError) throw lockUnavailable();
+      throw err;
+    }
+    if (result === 'CONFLICT') throw AppError.conflict('TAKEOVER_CONFLICT', 'The exam was just moved to another browser. Please try again.');
+    if (result === 'SELF_MOVED') throw examMoved();
+    const done = (movedFromAnother: boolean): ExamTakeoverResult => ({ movedFromAnother, lockSeconds: EXAM_LOCK_TTL_SECONDS, serverNow: clock.now().toISOString() });
+    if (result !== 'MOVED_FROM_ANOTHER') {
+      // The lock was free or already this tab's: nothing moved, so nothing is recorded.
+      markNothingToAudit();
+      return done(false);
+    }
+    const open = await this.uow.run(toUowActor(actor), meta, async (ctx) => {
+      const locked = await this.ownAttempt(ctx.tx, actor, attemptId, true);
+      const stillOpen = !!locked && locked.status === 'IN_PROGRESS';
+      if (stillOpen) {
+        await appendEvent(
+          ctx.tx,
+          attemptId,
+          'EXAM_TAKEOVER',
+          { sessionId: input.sessionId, previousSessionId: previous, ip: meta.ip ?? null, userAgent: meta.userAgent ?? null, source: 'server' },
+          clock.now(),
+        );
+      }
+      await ctx.audit({
+        action: 'attempt.exam_takeover',
+        resourceType: 'attempt',
+        resourceId: attemptId,
+        details: { sessionId: input.sessionId, previousSessionId: previous, recorded: stillOpen },
+      });
+      return stillOpen;
+    });
+    if (!open) {
+      // Submitted while the lock moved: the lock of a finished attempt is not kept.
+      await this.lock.release(attemptId);
+      throw AppError.conflict('ATTEMPT_CLOSED', 'This attempt has been submitted.');
+    }
+    await this.checkAddress(actor, attemptId, meta);
+    return done(true);
   }
 
   /**
@@ -187,6 +259,26 @@ export class ProctoringService {
       .where('a.deleted_at', 'is', null);
     if (lock) qb = qb.forUpdate('t');
     return (await qb.executeTakeFirst()) as ProctoredAttempt | undefined;
+  }
+
+  /**
+   * TAKEOVERS_PER_WINDOW per attempt in TAKEOVER_WINDOW_MINUTES, counted from the first takeover of the
+   * window (not per calendar slot, so the limit cannot be doubled across a boundary). Without Redis the
+   * takeover itself answers 503.
+   */
+  private async takeoverLimit(attemptId: string): Promise<void> {
+    if (!this.redis) return;
+    let count: number;
+    try {
+      const key = `rl:takeover:${attemptId}`;
+      count = await this.redis.incr(key);
+      if (count === 1) await this.redis.expire(key, TAKEOVER_WINDOW_MINUTES * 60);
+    } catch {
+      return;
+    }
+    if (count > TAKEOVERS_PER_WINDOW) {
+      throw new AppError(429, 'RATE_LIMITED', `The exam can be moved ${TAKEOVERS_PER_WINDOW} times in ${TAKEOVER_WINDOW_MINUTES} minutes. Please wait a few minutes and try again.`);
+    }
   }
 
   /** Per attempt and minute. Without Redis there is no limit (the event cap per attempt still applies). */

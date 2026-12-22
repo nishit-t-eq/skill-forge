@@ -22,8 +22,11 @@ export const CLIENT_INTEGRITY_EVENTS = [
 ] as const;
 export type ClientIntegrityEvent = (typeof CLIENT_INTEGRITY_EVENTS)[number];
 
-/** Events only the server records (spec 6.3). */
-export const SERVER_INTEGRITY_EVENTS = ['DUPLICATE_SESSION', 'IP_UA_CHANGE', 'IMPOSSIBLE_LATENCY'] as const;
+/**
+ * Events only the server records (spec 6.3). EXAM_TAKEOVER (ADR-029): the learner moved the exam to this
+ * browser with "Continue here"; it replaces the DUPLICATE_SESSION recorded when that browser was refused.
+ */
+export const SERVER_INTEGRITY_EVENTS = ['DUPLICATE_SESSION', 'IP_UA_CHANGE', 'IMPOSSIBLE_LATENCY', 'EXAM_TAKEOVER'] as const;
 export type ServerIntegrityEvent = (typeof SERVER_INTEGRITY_EVENTS)[number];
 
 export const INTEGRITY_EVENTS = [...CLIENT_INTEGRITY_EVENTS, ...SERVER_INTEGRITY_EVENTS] as const;
@@ -43,6 +46,7 @@ export const INTEGRITY_EVENT_LABELS: Record<IntegrityEventType | 'TAB_AWAY_TOTAL
   DUPLICATE_SESSION: 'Opened in a second tab or window',
   IP_UA_CHANGE: 'Network address or browser changed',
   IMPOSSIBLE_LATENCY: 'Answered too fast',
+  EXAM_TAKEOVER: 'Moved the exam to another browser',
   TAB_AWAY_TOTAL_SECONDS: 'Time away from the exam',
 };
 
@@ -95,6 +99,27 @@ export const EXAM_LOCK_TTL_SECONDS = 45;
 
 export const examHeartbeatSchema = z.object({ sessionId: z.string().uuid(), visible: z.boolean().optional() }).strict();
 export type ExamHeartbeatInput = z.infer<typeof examHeartbeatSchema>;
+
+/**
+ * "Continue here" (ADR-029, TD-53): moves the exam lock to this tab's session at once. The tab that had
+ * it is refused with EXAM_MOVED on its next heartbeat or save.
+ */
+export const examTakeoverSchema = z.object({ sessionId: z.string().uuid() }).strict();
+export type ExamTakeoverInput = z.infer<typeof examTakeoverSchema>;
+
+export interface ExamTakeoverResult {
+  /** True when another browser had the exam and lost it; false when the lock was free or already this tab's. */
+  movedFromAnother: boolean;
+  lockSeconds: number;
+  serverNow: string;
+}
+
+/** Takeovers allowed per attempt in each window of TAKEOVER_WINDOW_MINUTES. */
+export const TAKEOVERS_PER_WINDOW = 5;
+export const TAKEOVER_WINDOW_MINUTES = 10;
+
+/** What the browser that lost the exam shows. */
+export const EXAM_MOVED_MESSAGE = 'This exam is now open in another browser. You can close this window.';
 
 /** Optional body of "start attempt": the tab's session id and what the page found out about the device. */
 export const startAttemptSchema = z
@@ -160,6 +185,7 @@ export const integrityRulesSchema = z
           })
           .strict(),
         IP_UA_CHANGE: z.object({ weight }).strict(),
+        EXAM_TAKEOVER: z.object({ weight, cap }).strict(),
         TAB_AWAY_TOTAL_SECONDS: z.object({ weight_per_30s: weight, cap }).strict(),
       })
       .strict(),
@@ -190,7 +216,8 @@ export type IntegrityRules = z.infer<typeof integrityRulesSchema>;
  * Version 1 of every company's policy: the spec 6.3 rules. COPY_DETECTED and BLOCKED_ACTION are not in
  * spec 6.3; Q7.4 asks for every blocked try to be scored, so they carry small weights (ADR-024 deviations).
  * IMPOSSIBLE_LATENCY's floor, median minimum and heavy share are the spec 6.3 text and the approved
- * 3-second rule written out as numbers.
+ * 3-second rule written out as numbers. EXAM_TAKEOVER was added later (ADR-029): a stored version without it
+ * reads with this default (see parseIntegrityRules).
  */
 export const DEFAULT_INTEGRITY_RULES: IntegrityRules = {
   starting_score: 100,
@@ -204,6 +231,7 @@ export const DEFAULT_INTEGRITY_RULES: IntegrityRules = {
     DUPLICATE_SESSION: { weight: 60, fatal: true },
     IMPOSSIBLE_LATENCY: { weight: 30, ratio_threshold: 0.15, floor_seconds: 3, min_attempts_for_median: 20, heavy_share: 0.3 },
     IP_UA_CHANGE: { weight: 35 },
+    EXAM_TAKEOVER: { weight: 5, cap: 50 },
     TAB_AWAY_TOTAL_SECONDS: { weight_per_30s: 10, cap: 50 },
   },
   verdicts: { CLEAN_MIN_SCORE: 80, REVIEW_MIN_SCORE: 40, INVALID_BELOW: 40 },
@@ -216,7 +244,9 @@ export type UpdateIntegrityPolicyInput = z.infer<typeof updateIntegrityPolicySch
 
 /**
  * Reads stored rules. A stored row is always written through the schema, so this only fails on a
- * hand-edited row; the defaults fill anything missing rather than scoring with nothing.
+ * hand-edited row or a version saved before a rule existed (EXAM_TAKEOVER, ADR-029); the defaults fill
+ * anything missing rather than scoring with nothing. Old attempts have no events for a newer rule, so
+ * they score the same.
  */
 export function parseIntegrityRules(stored: unknown): IntegrityRules {
   const parsed = integrityRulesSchema.safeParse(stored);
@@ -312,12 +342,16 @@ export function focusLostPoints(n: number, r: IntegrityRules['rules']['FOCUS_LOS
  * below 0. A fatal event or a score below the review minimum is INVALID; below the clean minimum is REVIEW.
  * `questionCount` is the number of questions asked, for the "answered too fast" share.
  */
-export function scoreIntegrity(events: readonly ScoredEventInput[], policy: IntegrityRules, opts: { questionCount?: number } = {}): IntegrityResult {
+export function scoreIntegrity(recorded: readonly ScoredEventInput[], policy: IntegrityRules, opts: { questionCount?: number } = {}): IntegrityResult {
   const r = policy.rules;
   const rows: IntegrityBreakdownRow[] = [];
   const add = (rule: IntegrityRuleKey, count: number, pointsLost: number) => {
     if (count > 0) rows.push({ rule, label: INTEGRITY_EVENT_LABELS[rule as keyof typeof INTEGRITY_EVENT_LABELS] ?? rule, count, pointsLost });
   };
+  // A refused browser that then moved the exam to itself (ADR-029) is one takeover, not a second tab:
+  // its DUPLICATE_SESSION is replaced by the EXAM_TAKEOVER event. Both stay in the history.
+  const tookOver = new Set(recorded.filter((e) => e.type === 'EXAM_TAKEOVER').map((e) => String(e.payload?.sessionId ?? '')));
+  const events = tookOver.size === 0 ? recorded : recorded.filter((e) => !(e.type === 'DUPLICATE_SESSION' && tookOver.has(String(e.payload?.sessionId ?? ''))));
   const count = (type: string) => events.filter((e) => e.type === type).length;
 
   const away = awayPeriods(events);
@@ -343,6 +377,8 @@ export function scoreIntegrity(events: readonly ScoredEventInput[], policy: Inte
   add('DUPLICATE_SESSION', dup, dup > 0 ? r.DUPLICATE_SESSION.weight : 0);
   const ipua = count('IP_UA_CHANGE');
   add('IP_UA_CHANGE', ipua, ipua * r.IP_UA_CHANGE.weight);
+  const takeovers = count('EXAM_TAKEOVER');
+  add('EXAM_TAKEOVER', takeovers, capped(takeovers * r.EXAM_TAKEOVER.weight, r.EXAM_TAKEOVER.cap));
 
   const fast = new Set(events.filter((e) => e.type === 'IMPOSSIBLE_LATENCY').map((e, i) => String(e.payload?.questionKey ?? `#${i}`))).size;
   const share = opts.questionCount ? fast / opts.questionCount : 0;

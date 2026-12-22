@@ -257,6 +257,7 @@ Every route of the API, grouped by what it needs. Paths start with `/api/v1` exc
 - `DELETE /api/v1/my/attempts/{id}/files/{fileId}`
 - `POST /api/v1/my/attempts/{id}/heartbeat`
 - `POST /api/v1/my/attempts/{id}/submit`
+- `POST /api/v1/my/attempts/{id}/take-over`
 - `GET /api/v1/my/enrollments/{id}`
 - `POST /api/v1/my/enrollments/{id}/attempts`
 - `POST /api/v1/my/enrollments/{id}/flashcards/answers`

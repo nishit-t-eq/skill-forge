@@ -90,6 +90,12 @@ const GROUPS: Group[] = [
   },
   { key: 'IP_UA_CHANGE', title: INTEGRITY_EVENT_LABELS.IP_UA_CHANGE, help: 'The network address or the browser changed during the exam.', fields: [points('rules.IP_UA_CHANGE.weight')] },
   {
+    key: 'EXAM_TAKEOVER',
+    title: INTEGRITY_EVENT_LABELS.EXAM_TAKEOVER,
+    help: 'The learner chose “Continue here” to move the exam from another tab or browser. It replaces the second-tab event for that browser.',
+    fields: [points('rules.EXAM_TAKEOVER.weight'), cap('rules.EXAM_TAKEOVER.cap')],
+  },
+  {
     key: 'IMPOSSIBLE_LATENCY',
     title: INTEGRITY_EVENT_LABELS.IMPOSSIBLE_LATENCY,
     help: 'Questions answered much faster than people usually take.',

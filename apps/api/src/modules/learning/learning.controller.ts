@@ -2,6 +2,8 @@ import { Body, Controller, Get, Headers, HttpCode, Param, ParseUUIDPipe, Post, P
 import {
   checkpointTrySchema,
   examHeartbeatSchema,
+  examTakeoverSchema,
+  type ExamTakeoverResult,
   integrityEventBatchSchema,
   startAttemptSchema,
   type ExamHeartbeatResult,
@@ -119,6 +121,16 @@ export class LearningController {
   @HttpCode(200)
   heartbeat(@CurrentActor() actor: Actor, @ReqMeta() meta: RequestMeta, @Param('id', uuid) id: string, @Body() body: unknown): Promise<ExamHeartbeatResult> {
     return this.proctoring.heartbeat(actor, meta, id, parse(examHeartbeatSchema, body));
+  }
+
+  /**
+   * "Continue here" (ADR-029): moves the caller's own proctored exam to this tab at once. The tab that had
+   * it gets 409 EXAM_MOVED on its next heartbeat or save. Audited when the exam really moved.
+   */
+  @Post('attempts/:id/take-over')
+  @HttpCode(200)
+  takeOver(@CurrentActor() actor: Actor, @ReqMeta() meta: RequestMeta, @Param('id', uuid) id: string, @Body() body: unknown): Promise<ExamTakeoverResult> {
+    return this.proctoring.takeOver(actor, meta, id, parse(examTakeoverSchema, body));
   }
 
   /** Recorded exam events, in batches. Always 204: nothing is said about attempts that are closed or not the caller's. */
