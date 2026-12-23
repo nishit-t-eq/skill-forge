@@ -3,8 +3,11 @@
 For managers who plan their team's training. L&D Admins and Super Admins see the same screens for the whole
 company; Auditors see them without the buttons that change anything.
 
-**Your team** is the people whose manager is set to you on Users & Roles. You see them and yourself. People who
+**Your team** is the people whose manager is set to you on the People screen. You see them and yourself. People who
 report to one of your reports are not included. If someone is missing, ask an L&D Admin to set you as their manager.
+When someone on your team leaves, ask an L&D Admin to deactivate them on the People screen: their open assignments
+are cancelled ("Person left") and anyone who reported to them now reports to you. Their
+certificates and results stay in your reports. The Manager role itself is given by an L&D Admin or a Super Admin.
 
 ## 1. The Weekly Matrix
 

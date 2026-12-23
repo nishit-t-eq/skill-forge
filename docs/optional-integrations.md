@@ -1,6 +1,6 @@
 # Optional integrations: built, off by default
 
-SkillForge runs on its own: people sign in with a password, admins add people on **Users & Roles** (one by one or
+SkillForge runs on its own: people sign in with a password, admins add people on the **People** screen (one by one or
 with **Import from CSV**), and nothing talks to an outside service. Every part below is already in the product but
 stays **off** until an admin turns it on, in the settings file (`/etc/skillforge/skillforge.env`; with Docker
 `deploy/.env.prod`) or on an admin screen. Turn one on only when it is wanted; each can be turned off again.
@@ -28,7 +28,7 @@ After changing the settings file, restart: `systemctl restart skillforge-api ski
 - **What it does**: a **Sign in with Google** button; people from the company Google Workspace sign in with their
   work account. Password sign-in stays available as the fallback.
 - **Default**: off. **Password sign-in is the default** (`AUTH_PASSWORD_LOGIN=true`, on unless set to `false`): a
-  Super Admin or L&D Admin gives each person a temporary password on **Users & Roles**.
+  Super Admin or L&D Admin gives each person a temporary password on the **People** screen.
 - **Who provides what**: the Google Workspace admin creates an OAuth client of type "Web application" in Google
   Cloud Console with the redirect address `https://<SERVER_NAME>/api/v1/auth/google/callback`, and hands over the
   client ID and secret. The Linux admin puts them in the settings file.
@@ -81,7 +81,7 @@ After changing the settings file, restart: `systemctl restart skillforge-api ski
   (Docker: the folder `GOOGLE_KEY_HOST_DIR`, default `/etc/skillforge/google`, is mounted read-only into the API and
   worker at the same path; use the group of `SKILLFORGE_GID`.) SkillForge refuses a key file every user can read.
   Restart the API and the worker.
-- **Check it works**: the worker log shows `Google Directory sync on`. In the app, **Users & Roles → Directory sync**
+- **Check it works**: the worker log shows `Google Directory sync on`. In the app, **People → Directory sync**
   shows **On**; press **Sync now**: a preview lists new people, updates and anyone no longer in the directory. If it
   says **Not set up** or a run failed, the reason is on screen ([runbook section 24](operations-runbook.md#24-google-directory-sync-optional)
   lists each one). Link each org unit to a department, run **Sync now** again, check, then **Apply**.

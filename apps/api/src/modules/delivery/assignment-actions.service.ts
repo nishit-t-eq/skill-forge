@@ -30,7 +30,7 @@ const LND_ROLES = ['SUPER_ADMIN', 'LND_ADMIN'];
 /** Enrollments that are not finished; cancelling closes them (EXPIRED). */
 const UNFINISHED = ['NOT_STARTED', 'IN_PROGRESS'] as const;
 
-interface LockedAssignment {
+export interface LockedAssignment {
   id: string;
   tenant_id: string;
   assignee_id: string;
@@ -284,47 +284,7 @@ export class AssignmentActionsService {
    * offboarding (ADR-030 item 2) can call it with reason "Person left".
    */
   async cancelInTx(ctx: UowContext, actorUserId: string | null, a: LockedAssignment, reason: string, replacedById: string | null): Promise<void> {
-    const today = clock.todayUtc();
-    const removed = await ctx.tx
-      .deleteFrom('learning_schedule_blocks')
-      .where('assignment_id', '=', a.id)
-      .where('status', '=', 'PLANNED')
-      .where('schedule_date', '>=', today)
-      .executeTakeFirst();
-    const closed = await ctx.tx
-      .updateTable('enrollments')
-      .set({ status: 'EXPIRED' })
-      .where('assignment_id', '=', a.id)
-      .where('status', 'in', [...UNFINISHED])
-      .executeTakeFirst();
-    const now = clock.now();
-    await ctx.tx
-      .updateTable('assignments')
-      .set({ status: 'CANCELLED', cancel_reason: reason, cancelled_by: actorUserId, cancelled_at: now, replaced_by_id: replacedById })
-      .where('id', '=', a.id)
-      .execute();
-    const blocksRemoved = Number(removed.numDeletedRows);
-    const coursesClosed = Number(closed.numUpdatedRows);
-    await ctx.audit({
-      action: 'assignment.cancel',
-      resourceType: 'assignment',
-      resourceId: a.id,
-      details: {
-        assigneeId: a.assignee_id,
-        reason,
-        replacedBy: replacedById,
-        before: { status: a.status },
-        after: { status: 'CANCELLED' },
-        blocksRemoved,
-        coursesClosed,
-      },
-    });
-    await ctx.emit({
-      aggregateType: 'assignment',
-      aggregateId: a.id,
-      eventType: 'assignment.cancelled',
-      payload: { assignmentId: a.id, userId: a.assignee_id, reason, replacedBy: replacedById },
-    });
+    await cancelAssignmentInTx(ctx, actorUserId, a, reason, replacedById);
   }
 
   /** Change the due date and/or hours per day (and the start, before it starts); re-plans the remaining hours. */
@@ -600,4 +560,52 @@ export class AssignmentActionsService {
   private async lockPerson(ctx: UowContext, tenantId: string, userId: string) {
     return ctx.tx.selectFrom('users').select(['id', 'full_name']).where('id', '=', userId).where('tenant_id', '=', tenantId).forUpdate().executeTakeFirstOrThrow();
   }
+}
+
+/**
+ * The cancel step of cancelInTx as a plain function, so code outside the Nest container (the worker's
+ * directory sync, through offboarding) cancels an assignment exactly the same way.
+ */
+export async function cancelAssignmentInTx(ctx: UowContext, actorUserId: string | null, a: LockedAssignment, reason: string, replacedById: string | null): Promise<void> {
+  const today = clock.todayUtc();
+  const removed = await ctx.tx
+    .deleteFrom('learning_schedule_blocks')
+    .where('assignment_id', '=', a.id)
+    .where('status', '=', 'PLANNED')
+    .where('schedule_date', '>=', today)
+    .executeTakeFirst();
+  const closed = await ctx.tx
+    .updateTable('enrollments')
+    .set({ status: 'EXPIRED' })
+    .where('assignment_id', '=', a.id)
+    .where('status', 'in', [...UNFINISHED])
+    .executeTakeFirst();
+  const now = clock.now();
+  await ctx.tx
+    .updateTable('assignments')
+    .set({ status: 'CANCELLED', cancel_reason: reason, cancelled_by: actorUserId, cancelled_at: now, replaced_by_id: replacedById })
+    .where('id', '=', a.id)
+    .execute();
+  const blocksRemoved = Number(removed.numDeletedRows);
+  const coursesClosed = Number(closed.numUpdatedRows);
+  await ctx.audit({
+    action: 'assignment.cancel',
+    resourceType: 'assignment',
+    resourceId: a.id,
+    details: {
+      assigneeId: a.assignee_id,
+      reason,
+      replacedBy: replacedById,
+      before: { status: a.status },
+      after: { status: 'CANCELLED' },
+      blocksRemoved,
+      coursesClosed,
+    },
+  });
+  await ctx.emit({
+    aggregateType: 'assignment',
+    aggregateId: a.id,
+    eventType: 'assignment.cancelled',
+    payload: { assignmentId: a.id, userId: a.assignee_id, reason, replacedBy: replacedById },
+  });
 }

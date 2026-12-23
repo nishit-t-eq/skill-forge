@@ -25,6 +25,8 @@ import { ScormModule } from './modules/scorm/scorm.module';
 import { OrgController } from './modules/org/org.controller';
 import { PeopleImportController } from './modules/org/people-import.controller';
 import { PeopleImportService } from './modules/org/people-import.service';
+import { PeopleController } from './modules/org/people.controller';
+import { PeopleService } from './modules/org/people.service';
 import { OpenApiController } from './openapi/openapi.controller';
 
 @Module({})
@@ -33,9 +35,10 @@ export class AppModule {
     return {
       module: AppModule,
       imports: [CoreModule.forConfig(config), IamModule, CalendarModule, MatrixModule, DeliveryModule, ContentModule, LearningModule, CertificatesModule, ReportsModule, NotificationsModule, RetentionModule, IntegrationsModule, IntegrityModule, ReviewModule, DirectoryModule, HomeworkModule, ScormModule],
-      controllers: [HealthController, OrgController, PeopleImportController, AuditController, OpenApiController],
+      controllers: [HealthController, OrgController, PeopleImportController, PeopleController, AuditController, OpenApiController],
       providers: [
         PeopleImportService,
+        PeopleService,
         { provide: APP_FILTER, useClass: AllExceptionsFilter },
         // Order matters: rate limit, then authenticate, then authorise.
         { provide: APP_GUARD, useExisting: RateLimitGuard },

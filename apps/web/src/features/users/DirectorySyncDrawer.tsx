@@ -74,7 +74,7 @@ export function DirectorySyncDrawer({ onClose }: { onClose: () => void }) {
     mutationFn: (p: DirectorySyncPreview) => api.post<DirectorySyncApplyResult>('/directory-sync/apply', { runId: p.runId, previewToken: p.previewToken }),
     onSuccess: async (res) => {
       setResult(res);
-      await Promise.all(['directory-sync', 'users', 'matrix'].map((k) => queryClient.invalidateQueries({ queryKey: [k] })));
+      await Promise.all(['directory-sync', 'users', 'people', 'matrix'].map((k) => queryClient.invalidateQueries({ queryKey: [k] })));
       toast.success(`Directory sync done: ${res.created} added, ${res.updated} updated, ${res.offboarded} offboarded.`);
     },
     onError: async (err) => {

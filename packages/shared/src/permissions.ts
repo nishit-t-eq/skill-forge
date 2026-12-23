@@ -50,9 +50,9 @@ export type Permission = (typeof PERMISSIONS)[number];
 /** What each permission allows, in plain words (docs/permission-matrix.md is generated from this). */
 export const PERMISSION_DESCRIPTIONS: Record<Permission, string> = {
   'user:read': 'See people and their working hours',
-  'user:manage': 'Add and change people, import them from a CSV file or the Google directory, set working hours and temporary passwords, read the API description',
+  'user:manage': 'Use the People screen: add, change, deactivate and reactivate people, give the Manager role, import people from a CSV file or the Google directory, set working hours and temporary passwords, read the API description',
   'department:read': 'See departments',
-  'role:manage': 'Change role grants (reserved; no screen uses it yet)',
+  'role:manage': 'Give and take away any role on the People screen and in the people CSV import, including Super Admin, L&D Admin and Auditor (without it, user:manage allows only Manager)',
   'audit:read': 'Read the audit log',
   'matrix:read': 'See the Weekly Matrix',
   'allocation:manage': 'Change project allocations (reserved; allocations come from the resource system)',

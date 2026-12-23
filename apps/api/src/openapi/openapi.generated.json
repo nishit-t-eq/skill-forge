@@ -353,6 +353,11 @@
         ],
         "additionalProperties": false
       },
+      "OffboardResult": {
+        "type": "object",
+        "description": "TypeScript type `OffboardResult` in `packages/shared/src/people.ts`. Its fields are listed there.",
+        "x-typescript-type": "OffboardResult"
+      },
       "PeopleImportApplyResult": {
         "type": "object",
         "description": "TypeScript type `PeopleImportApplyResult` in `packages/shared/src/people-import.ts`. Its fields are listed there.",
@@ -362,6 +367,21 @@
         "type": "object",
         "description": "TypeScript type `PeopleImportPreview` in `packages/shared/src/people-import.ts`. Its fields are listed there.",
         "x-typescript-type": "PeopleImportPreview"
+      },
+      "PeoplePage": {
+        "type": "object",
+        "description": "TypeScript type `PeoplePage` in `packages/shared/src/people.ts`. Its fields are listed there.",
+        "x-typescript-type": "PeoplePage"
+      },
+      "PersonDetail": {
+        "type": "object",
+        "description": "TypeScript type `PersonDetail` in `packages/shared/src/people.ts`. Its fields are listed there.",
+        "x-typescript-type": "PersonDetail"
+      },
+      "PersonWithPassword": {
+        "type": "object",
+        "description": "TypeScript type `PersonWithPassword` in `packages/shared/src/people.ts`. Its fields are listed there.",
+        "x-typescript-type": "PersonWithPassword"
       },
       "ProgressResult": {
         "type": "object",
@@ -2742,6 +2762,119 @@
           "sessionId",
           "kind",
           "values"
+        ]
+      },
+      "CreatePerson": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 190,
+            "format": "email"
+          },
+          "fullName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 150
+          },
+          "jobTitle": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 120
+          },
+          "departmentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "managerId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "SUPER_ADMIN",
+                "LND_ADMIN",
+                "MANAGER",
+                "EMPLOYEE",
+                "AUDITOR"
+              ]
+            },
+            "maxItems": 5,
+            "default": []
+          }
+        },
+        "required": [
+          "email",
+          "fullName"
+        ]
+      },
+      "UpdatePerson": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 190,
+            "format": "email"
+          },
+          "fullName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 150
+          },
+          "jobTitle": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 120
+          },
+          "departmentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "managerId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "SetPersonRoles": {
+        "type": "object",
+        "properties": {
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "SUPER_ADMIN",
+                "LND_ADMIN",
+                "MANAGER",
+                "EMPLOYEE",
+                "AUDITOR"
+              ]
+            },
+            "maxItems": 5
+          }
+        },
+        "required": [
+          "roles"
         ]
       },
       "SaveQuestion": {
@@ -8789,6 +8922,449 @@
               "application/json": {
                 "schema": {
                   "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/people": {
+      "get": {
+        "operationId": "People_list",
+        "summary": "People screen: list people with filters, one page at a time",
+        "description": "Search name, email or employee code; filter by department, manager, role and status (ACTIVE by default). Within the viewer’s scope.\n\n**Access:** permission `user:manage` (by default: Super Admin, L&D Admin).",
+        "tags": [
+          "People and departments"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "user:manage"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "user:manage",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "required": false,
+            "name": "q",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": false,
+            "name": "departmentId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": false,
+            "name": "managerId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "SUPER_ADMIN",
+                "LND_ADMIN",
+                "MANAGER",
+                "EMPLOYEE",
+                "AUDITOR"
+              ]
+            },
+            "required": false,
+            "name": "role",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ACTIVE",
+                "OFFBOARDED",
+                "ALL"
+              ],
+              "default": "ACTIVE"
+            },
+            "required": false,
+            "name": "status",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 1
+            },
+            "required": false,
+            "name": "page",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 25
+            },
+            "required": false,
+            "name": "pageSize",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PeoplePage"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "post": {
+        "operationId": "People_create",
+        "summary": "Add a person with a temporary password",
+        "description": "Employee is always granted. Super Admins may add any role; L&D Admins only Manager. The temporary password is in the answer only once. Answers 409 `EMAIL_TAKEN` when the email is in use.\n\n**Access:** permission `user:manage` (by default: Super Admin, L&D Admin). Limited per network address and minute (`auth`).",
+        "tags": [
+          "People and departments"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "user:manage"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "user:manage",
+        "x-rate-limit": "auth",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePerson"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonWithPassword"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/people/{id}": {
+      "get": {
+        "operationId": "People_get",
+        "summary": "One person: details, roles, direct reports and what the viewer may change",
+        "description": "**Access:** permission `user:manage` (by default: Super Admin, L&D Admin).",
+        "tags": [
+          "People and departments"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "user:manage"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "user:manage",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "People_update",
+        "summary": "Change a person’s name, email, job title, department or manager",
+        "description": "Only the fields sent change. Answers 422 `MANAGER_LOOP` when the new manager reports to this person.\n\n**Access:** permission `user:manage` (by default: Super Admin, L&D Admin).",
+        "tags": [
+          "People and departments"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "user:manage"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "user:manage",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePerson"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/people/{id}/offboard": {
+      "post": {
+        "operationId": "People_offboard",
+        "summary": "Deactivate a leaver",
+        "description": "Status OFFBOARDED, signed out everywhere, open assignments cancelled (\"Person left\"), direct reports moved to the leaver’s manager. Certificates, results and audit history are kept.\n\n**Access:** permission `user:manage` (by default: Super Admin, L&D Admin).",
+        "tags": [
+          "People and departments"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "user:manage"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "user:manage",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OffboardResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/people/{id}/reactivate": {
+      "post": {
+        "operationId": "People_reactivate",
+        "summary": "Reactivate a person with a temporary password",
+        "description": "Cancelled assignments stay cancelled. The temporary password is in the answer only once.\n\n**Access:** permission `user:manage` (by default: Super Admin, L&D Admin). Limited per network address and minute (`auth`).",
+        "tags": [
+          "People and departments"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "user:manage"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "user:manage",
+        "x-rate-limit": "auth",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonWithPassword"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/people/{id}/roles": {
+      "put": {
+        "operationId": "People_setRoles",
+        "summary": "Set a person’s roles",
+        "description": "The complete set; Employee is always kept. Nobody changes their own roles; L&D Admins change only Manager. Answers 409 `LAST_SUPER_ADMIN` for the last active Super Admin.\n\n**Access:** permission `user:manage` (by default: Super Admin, L&D Admin).",
+        "tags": [
+          "People and departments"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "user:manage"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "user:manage",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetPersonRoles"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonDetail"
                 }
               }
             }

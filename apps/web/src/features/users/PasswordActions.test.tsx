@@ -6,7 +6,8 @@ import { useState } from 'react';
 import { Toaster } from '@/components/ui/Toast';
 import { useAuthStore } from '@/lib/authStore';
 import { makeUser } from '@/test/session';
-import { UsersPage } from './UsersPage';
+import { PeoplePage } from './PeoplePage';
+import { asPeoplePage } from './testPeople';
 
 const base = { jobTitle: null, techStack: null, resourceModel: 'BENCH', status: 'ACTIVE', managerName: null, department: null, workHours: [8, 8, 8, 8, 8] };
 const people: UserListItem[] = [
@@ -21,7 +22,7 @@ function Harness() {
   const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }));
   return (
     <QueryClientProvider client={client}>
-      <UsersPage />
+      <PeoplePage />
       <Toaster />
     </QueryClientProvider>
   );
@@ -37,6 +38,7 @@ function setup(list: UserListItem[] = people) {
         if (url.endsWith('/temporary-password')) return json({ temporaryPassword: 'Abcd-efgh-jkmn-pqrs', expiresAt: '2026-12-20T10:00:00Z' });
         return json({ ok: true });
       }
+      if (url.includes('/people')) return json(asPeoplePage(list));
       return json(list);
     }),
   );
@@ -44,16 +46,16 @@ function setup(list: UserListItem[] = people) {
   return posts;
 }
 
-describe('UsersPage password actions', () => {
+describe('People page password actions', () => {
   beforeEach(() => useAuthStore.getState().setSession('t', makeUser('LND_ADMIN', { id: 'me' })));
   afterEach(() => vi.unstubAllGlobals());
 
   it('shows each person’s password sign-in state, without actions on one’s own row', async () => {
     setup();
-    const tomas = (await screen.findByText('TOMAS LINDQVIST')).closest('tr')!;
+    const tomas = (await screen.findByRole('rowheader', { name: /TOMAS LINDQVIST/ })).closest('tr')!;
     expect(within(tomas).getByText('Locked')).toBeInTheDocument();
-    expect(within(screen.getByText('NINA PETROVA').closest('tr')!).getByText('Google only')).toBeInTheDocument();
-    const me = screen.getByText('HELENA BROOKS').closest('tr')!;
+    expect(within(screen.getByRole('rowheader', { name: /NINA PETROVA/ }).closest('tr')!).getByText('Google only')).toBeInTheDocument();
+    const me = screen.getByRole('rowheader', { name: /HELENA BROOKS/ }).closest('tr')!;
     expect(within(me).getByText('Password set')).toBeInTheDocument();
     expect(within(me).queryByRole('button', { name: /temporary password/i })).not.toBeInTheDocument();
   });
@@ -80,7 +82,7 @@ describe('UsersPage password actions', () => {
 
   it('shows no password actions when the list has no password details', async () => {
     setup(people.map(({ passwordStatus: _drop, ...u }) => u));
-    await screen.findByText('TOMAS LINDQVIST');
+    await screen.findByRole('rowheader', { name: /TOMAS LINDQVIST/ });
     expect(screen.queryByRole('button', { name: /temporary password/i })).not.toBeInTheDocument();
   });
 });

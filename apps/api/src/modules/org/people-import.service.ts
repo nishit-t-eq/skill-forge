@@ -3,9 +3,12 @@ import { Inject, Injectable } from '@nestjs/common';
 import {
   countPeopleImport,
   DEFAULT_WORK_WEEK,
+  grantableRoles,
   planPeopleImport,
   PeopleImportFileError,
   readPeopleImportFile,
+  ROLE_CODES,
+  roleScope,
   roundHours,
   type PeopleImportApplyResult,
   type PeopleImportContext,
@@ -13,6 +16,7 @@ import {
   type PeopleImportFile,
   type PeopleImportPlan,
   type PeopleImportPreview,
+  type RoleCode,
 } from '@skillforge/shared';
 import type { Kysely } from 'kysely';
 import type { Actor, RequestMeta } from '../../common/actor';
@@ -51,7 +55,7 @@ export class PeopleImportService {
     this.assertMayImport(actor);
     const file = readFile(upload.text);
     const today = todayUtc();
-    const context = await this.loadContext(this.db, actor.tenantId, upload.createMissing, today, false);
+    const context = await this.loadContext(this.db, actor, upload.createMissing, today, false);
     const plan = planPeopleImport(file, context);
     return {
       fileName: upload.fileName,
@@ -71,7 +75,7 @@ export class PeopleImportService {
     const today = todayUtc();
     return this.uow.run(toUowActor(actor), meta, async (ctx) => {
       // Locks the company's people until the import commits, so nothing changes under it.
-      const context = await this.loadContext(ctx.tx, actor.tenantId, upload.createMissing, today, true);
+      const context = await this.loadContext(ctx.tx, actor, upload.createMissing, today, true);
       const plan = planPeopleImport(file, context);
       if (previewToken(upload, plan, today) !== token) {
         throw AppError.conflict('IMPORT_CHANGED', 'Something changed since the preview. Preview the file again, check it, then apply.');
@@ -154,7 +158,18 @@ export class PeopleImportService {
         if (w.week) await this.patterns.setInTransaction(ctx, actor, w.userId!, { hours: w.week, effectiveFrom: today });
       }
 
-      // 6. One audit entry per person, in this transaction (every change is audited).
+      // 6. Roles from the optional role column (ADR-030): added, never removed; the plan checked the rights.
+      const granted = [...created, ...updated].filter((w) => w.role);
+      if (granted.length > 0) {
+        const roleRows = await ctx.tx.selectFrom('roles').select(['id', 'code']).where('tenant_id', '=', actor.tenantId).execute();
+        const roleId = new Map(roleRows.map((r) => [r.code, r.id]));
+        await ctx.tx
+          .insertInto('user_roles')
+          .values(granted.map((w) => ({ id: newId(), user_id: w.userId!, role_id: roleId.get(w.role!)!, scope_type: roleScope(w.role!), assigned_by: actor.userId })))
+          .execute();
+      }
+
+      // 7. One audit entry per person, in this transaction (every change is audited).
       for (const w of created) {
         await ctx.audit({
           action: 'user.create',
@@ -172,6 +187,7 @@ export class PeopleImportService {
               department: w.department ?? null,
               manager: w.managerEmail ?? null,
               weeklyHours: w.week ? total(w.week) : total([...DEFAULT_WORK_WEEK]),
+              roles: w.role ? ['EMPLOYEE', w.role] : ['EMPLOYEE'],
             },
           },
         });
@@ -190,7 +206,19 @@ export class PeopleImportService {
         track('department', old.department, w.department);
         track('manager', old.managerEmail, w.managerEmail);
         track('workHours', old.week, w.week);
-        await ctx.audit({ action: 'user.update', resourceType: 'user', resourceId: w.userId!, details: { importId, source: 'csv_import', changes } });
+        const otherChanges = Object.keys(changes).length > 0;
+        if (otherChanges) await ctx.audit({ action: 'user.update', resourceType: 'user', resourceId: w.userId!, details: { importId, source: 'csv_import', changes } });
+      }
+      const rolesBefore = new Map(context.users.map((u) => [u.id, u.roles ?? []]));
+      for (const w of granted) {
+        const before = rolesBefore.get(w.userId!) ?? [];
+        const after = ROLE_CODES.filter((r) => r === w.role || before.includes(r) || r === 'EMPLOYEE');
+        await ctx.audit({
+          action: 'user.role_grant',
+          resourceType: 'user',
+          resourceId: w.userId!,
+          details: { importId, source: 'csv_import', role: w.role, scope: roleScope(w.role!), before, after },
+        });
       }
 
       const result: PeopleImportApplyResult = {
@@ -227,7 +255,8 @@ export class PeopleImportService {
     }
   }
 
-  private async loadContext(db: Kysely<Database>, tenantId: string, createMissing: boolean, today: string, lock: boolean): Promise<PeopleImportContext> {
+  private async loadContext(db: Kysely<Database>, actor: Actor, createMissing: boolean, today: string, lock: boolean): Promise<PeopleImportContext> {
+    const tenantId = actor.tenantId;
     const tenant = await db.selectFrom('tenants').select('primary_domain').where('id', '=', tenantId).executeTakeFirstOrThrow();
     let usersQuery = db
       .selectFrom('users as u')
@@ -255,6 +284,21 @@ export class PeopleImportService {
     ]);
     const live = users.filter((u) => u.deleted_at === null).map((u) => u.id);
     const weeks = await this.patterns.weeksOn(tenantId, live, today, db);
+    const roleRows = live.length
+      ? await db
+          .selectFrom('user_roles as ur')
+          .innerJoin('roles as r', 'r.id', 'ur.role_id')
+          .select(['ur.user_id', 'r.code'])
+          .where('r.tenant_id', '=', tenantId)
+          .execute()
+      : [];
+    const rolesByUser = new Map<string, RoleCode[]>();
+    for (const r of roleRows) {
+      if (!(ROLE_CODES as readonly string[]).includes(r.code)) continue;
+      const list = rolesByUser.get(r.user_id) ?? [];
+      if (!list.includes(r.code as RoleCode)) list.push(r.code as RoleCode);
+      rolesByUser.set(r.user_id, list);
+    }
     return {
       primaryDomain: tenant.primary_domain,
       createMissing,
@@ -271,10 +315,13 @@ export class PeopleImportService {
           status: u.status,
           week: weeks.get(u.id) ?? [...DEFAULT_WORK_WEEK],
           deleted: u.deleted_at !== null,
+          roles: ROLE_CODES.filter((c) => (rolesByUser.get(u.id) ?? []).includes(c)),
         }),
       ),
       departments,
       stacks: [...userStacks.map((s) => s.tech_stack!), ...bundleStacks.map((s) => s.target_stack!)],
+      grantableRoles: grantableRoles(actor.permissions),
+      actorEmail: actor.email,
     };
   }
 }

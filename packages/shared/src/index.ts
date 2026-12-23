@@ -21,3 +21,4 @@ export * from './directory-sync';
 export * from './scorm';
 export * from './scorm-runtime';
 export * from './assignments';
+export * from './people';

@@ -1,4 +1,6 @@
 import { DEFAULT_WORK_WEEK, describeWeek, MAX_DAY_HOURS, roundHours, WORKING_DAYS } from './matrix';
+import { readRoleName } from './people';
+import { ROLE_CODES, ROLE_NAMES, type RoleCode } from './permissions';
 
 /**
  * People import from a CSV file (ADR-020, spec 9.2 fallback and 20.4). Pure rules shared by the
@@ -14,6 +16,8 @@ export const PEOPLE_IMPORT_COLUMNS = [
   'department',
   'manager_email',
   'weekly_capacity_hours',
+  /** Optional (ADR-030): EMPLOYEE when blank; MANAGER, LND_ADMIN, AUDITOR or SUPER_ADMIN is added to the person's roles. */
+  'role',
 ] as const;
 export type PeopleImportColumn = (typeof PEOPLE_IMPORT_COLUMNS)[number];
 
@@ -21,7 +25,7 @@ export const PEOPLE_IMPORT_MAX_ROWS = 2000;
 export const PEOPLE_IMPORT_MAX_BYTES = 1024 * 1024;
 
 /** Longest value each column may hold (the database column sizes). */
-const MAX_LENGTH: Record<Exclude<PeopleImportColumn, 'weekly_capacity_hours'>, number> = {
+const MAX_LENGTH: Record<Exclude<PeopleImportColumn, 'weekly_capacity_hours' | 'role'>, number> = {
   email: 190,
   full_name: 150,
   employee_code: 50,
@@ -31,7 +35,7 @@ const MAX_LENGTH: Record<Exclude<PeopleImportColumn, 'weekly_capacity_hours'>, n
   manager_email: 190,
 };
 
-export type PeopleImportField = 'fullName' | 'employeeCode' | 'jobTitle' | 'techStack' | 'department' | 'manager' | 'workHours';
+export type PeopleImportField = 'fullName' | 'employeeCode' | 'jobTitle' | 'techStack' | 'department' | 'manager' | 'workHours' | 'role';
 
 export const PEOPLE_IMPORT_FIELD_LABELS: Record<PeopleImportField, string> = {
   fullName: 'Name',
@@ -41,6 +45,7 @@ export const PEOPLE_IMPORT_FIELD_LABELS: Record<PeopleImportField, string> = {
   department: 'Department',
   manager: 'Manager',
   workHours: 'Working hours',
+  role: 'Roles',
 };
 
 const COLUMN_LABELS: Record<PeopleImportColumn, string> = {
@@ -52,6 +57,7 @@ const COLUMN_LABELS: Record<PeopleImportColumn, string> = {
   department: 'Department',
   manager_email: 'Manager email',
   weekly_capacity_hours: 'Weekly hours',
+  role: 'Role',
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -215,6 +221,7 @@ export function peopleImportTemplateCsv(domain = 'yourcompany.com'): string {
     'Engineering',
     `team.lead@${domain}`,
     '40',
+    'EMPLOYEE',
   ];
   return `${PEOPLE_IMPORT_COLUMNS.join(',')}\r\n${example.map(csvCell).join(',')}\r\n`;
 }
@@ -264,6 +271,8 @@ export interface PeopleImportExistingUser {
   /** Hours in force today, Monday to Friday. */
   week: number[];
   deleted: boolean;
+  /** Roles held now (for the optional role column). */
+  roles?: RoleCode[];
 }
 
 export interface PeopleImportContext {
@@ -273,6 +282,10 @@ export interface PeopleImportContext {
   departments: { id: string; name: string }[];
   /** Tech stacks already in use. */
   stacks: string[];
+  /** Roles the importer may grant (ADR-030); without it the role column may only say EMPLOYEE. */
+  grantableRoles?: readonly RoleCode[];
+  /** The importer's own email: nobody changes their own roles. */
+  actorEmail?: string;
 }
 
 export type PeopleImportAction = 'NEW' | 'UPDATE' | 'UNCHANGED' | 'ERROR';
@@ -305,6 +318,8 @@ export interface PeopleImportWrite {
   department?: string;
   managerEmail?: string;
   week?: number[];
+  /** A role to add (never Employee, which everyone has; never a removal). */
+  role?: RoleCode;
 }
 
 export interface PeopleImportRowPlan extends PeopleImportRowResult {
@@ -551,6 +566,29 @@ export function planPeopleImport(file: PeopleImportFile, ctx: PeopleImportContex
         change('workHours', existing ? describeWeek(currentWeek) : null, describeWeek(reading.week));
       }
       // Same weekly total: keep the current pattern, even an uneven one such as Friday off.
+    }
+
+    // Role: added to the person's roles, within the importer's rights (ADR-030). Never removes a role.
+    if (v.role) {
+      const role = readRoleName(v.role);
+      const held = existing?.roles ?? [];
+      if (!role) {
+        errors.push(`Role "${v.role}" is not known. Use ${ROLE_CODES.join(', ')}, or leave it blank for EMPLOYEE.`);
+      } else if (role !== 'EMPLOYEE' && !held.includes(role)) {
+        if (!(ctx.grantableRoles ?? ['EMPLOYEE']).includes(role)) {
+          errors.push(`Only a Super Admin can give the ${ROLE_NAMES[role]} role.`);
+        } else if (existing && ctx.actorEmail && lower(existing.email) === lower(ctx.actorEmail)) {
+          errors.push('You cannot change your own roles.');
+        } else if (existing && existing.status !== 'ACTIVE') {
+          errors.push('This person is not active. Reactivate them on the People screen before giving them a role.');
+        } else {
+          write.role = role;
+          // Listed in the usual order; Employee stands for "no other role".
+          const names = (list: RoleCode[]) => ROLE_CODES.filter((r) => list.includes(r)).map((r) => ROLE_NAMES[r]).join(', ') || ROLE_NAMES.EMPLOYEE;
+          const base: RoleCode[] = held.length ? held : ['EMPLOYEE'];
+          change('role', existing ? names(base) : null, names([...base, role]));
+        }
+      }
     }
 
     if (existing && existing.status !== 'ACTIVE' && changes.length > 0) {

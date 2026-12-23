@@ -14,7 +14,7 @@ import { MyLearningRoutes } from '@/features/my-learning/MyLearningRoutes';
 import { ReportsPage } from '@/features/reports/ReportsPage';
 import { IntegrityPolicyPage } from '@/features/reviews/IntegrityPolicyPage';
 import { ReviewRoutes } from '@/features/reviews/ReviewRoutes';
-import { UsersPage } from '@/features/users/UsersPage';
+import { PeoplePage } from '@/features/users/PeoplePage';
 import { ComingSoonPage } from '@/features/placeholder/ComingSoonPage';
 import { WeeklyMatrixPage } from '@/features/weekly-matrix/WeeklyMatrixPage';
 import { NAV_ITEMS } from './navItems';
@@ -25,7 +25,7 @@ const BUILT: Record<string, JSX.Element> = {
   'my-learning': <MyLearningRoutes />,
   assignments: <AssignmentsPage />,
   holidays: <HolidaysPage />,
-  users: <UsersPage />,
+  users: <PeoplePage />,
   audit: <AuditLogPage />,
   certificates: <CertificatesPage />,
   content: <ContentStudioPage />,
@@ -64,6 +64,8 @@ export const routes: RouteObject[] = [
               })),
               // The menu item used to live at /bundles (ADR-030).
               { path: '/bundles', element: <Navigate to="/assignments" replace /> },
+              // The People screen was called Users & Roles; old bookmarks still work.
+              { path: '/users', element: <Navigate to="/people" replace /> },
               { path: '/no-access', element: <NoAccess /> },
               { path: '*', element: <Navigate to="/" replace /> },
             ],

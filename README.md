@@ -330,14 +330,37 @@ The **Weekly Matrix** toolbar has an **Export** button: the week and filters on 
   preview under a second, so there are no summary tables); see
   [runbook section 15](docs/operations-runbook.md#15-reports-and-exports).
 
+## Features: People and roles
+The **People** screen (`/people`, ADR-030) is for Super Admins and L&D Admins (permission `user:manage`). It lists
+everyone in the viewer's scope, a page at a time, with search (name, email or employee code) and filters for
+department, manager, role and status (Active, Deactivated, Everyone).
+
+- **Add person**: name, work email (on the company's domain, unique), job title, department, manager and roles.
+  A temporary password is shown **once** with a Copy button; it works for 72 hours and the person chooses their own
+  at the first sign-in (or signs in with Google).
+- **Open** a person to change their name, email, job title, department or manager (a manager chain cannot loop),
+  and their roles. Working hours and temporary passwords stay on the row (**Edit hours**, **Temporary password**).
+- **Roles**: everyone keeps **Employee**. A Super Admin (`role:manage`) gives and takes away any role. An L&D Admin
+  gives and takes away only **Manager**, and cannot change a Super Admin, another L&D Admin or an Auditor.
+  Nobody changes their own roles, and the last active Super Admin cannot lose that role. A role change reaches the
+  person at their next sign-in or within 15 minutes. Super Admin, L&D Admin, Auditor and Manager are given for the
+  whole company (a Manager still sees only their direct reports).
+- **Deactivate** (leavers), after a confirmation that lists what happens: the person is signed out everywhere at
+  once and cannot sign in; their open assignments are cancelled with the reason "Person left" (planned training is
+  taken off the calendar); their direct reports move to their own manager (or to no manager); certificates, results
+  and the audit history are kept. Nobody deactivates themselves or the last active Super Admin.
+- **Reactivate**: active again with a new temporary password, shown once. Cancelled assignments stay cancelled.
+- Audited: `user.create`, `user.update`, `user.role_grant`, `user.role_revoke`, `user.offboard`, `user.reactivate`,
+  with before and after values; never passwords. Details: [runbook section 28](docs/operations-runbook.md#28-people-roles-and-leavers).
+
 ## Features: People import from a CSV file
-On **Users & Roles**, **Import from CSV** adds new people and updates people already in SkillForge from a CSV
+On the **People** screen, **Import from CSV** adds new people and updates people already in SkillForge from a CSV
 file (ADR-020). It is for Super Admins and L&D Admins with company-wide access. It works on its own and is the
 default way to load people; the optional [Google Directory sync](#features-google-directory-sync-optional-off-by-default)
 uses the same rules when an admin turns it on.
 
 - **The file.** Download the template from the import screen. The first row names the columns, in any order and
-  any letter case: `email,full_name,employee_code,job_title,tech_stack,department,manager_email,weekly_capacity_hours`.
+  any letter case: `email,full_name,employee_code,job_title,tech_stack,department,manager_email,weekly_capacity_hours,role`.
   `email` is always needed and `full_name` for new people; the rest are optional. A blank cell keeps what is there
   now, so the import never clears a value. Unknown columns are ignored with a note. Save from Excel as
   **CSV UTF-8**. Up to 2,000 people and 1 MB per file. A sample is in
@@ -356,12 +379,16 @@ uses the same rules when an admin turns it on.
   off while any row has an error: fix the file and upload it again.
 - **Apply** saves every row in one go, or nothing. If someone changed a person, a department or a manager since the
   preview, the screen shows a fresh preview to check before applying again.
-- **What it never does**: delete or offboard anyone, change roles, passwords or Google accounts. New people get the
-  Employee role and can sign in with Google using their work email; for password sign-in, set a temporary password
+- **Role** (optional column): blank or `EMPLOYEE` gives only the Employee role. `MANAGER`, `LND_ADMIN`, `AUDITOR` or
+  `SUPER_ADMIN` (or the names, such as `L&D Admin`) adds that role, under the same rules as the People screen: an
+  L&D Admin may only add Manager, nobody changes their own roles, and people who are deactivated get no role. A
+  refused row shows the reason in the preview. The column only adds a role; it never takes one away.
+- **What it never does**: delete or offboard anyone, take roles away, change passwords or Google accounts. New people
+  get the Employee role (plus the role in the `role` column) and can sign in with Google using their work email; for password sign-in, set a temporary password
   on their row.
 - The audit log gets one `user.import` summary entry (file name and counts), a `user.create` entry for each new
   person and a `user.update` entry (old and new value of each changed field) for each changed person, all linked by
-  the same import ID, plus the usual `work_pattern.set` entry for each person whose hours changed. Details: [runbook section 16](docs/operations-runbook.md#16-people-import-from-a-csv-file).
+  the same import ID, a `user.role_grant` entry for each role added by the `role` column, plus the usual `work_pattern.set` entry for each person whose hours changed. Details: [runbook section 16](docs/operations-runbook.md#16-people-import-from-a-csv-file).
 
 ## Features: Google Directory sync (optional, off by default)
 SkillForge can read people from the company's Google Workspace directory (ADR-027, master spec 9.2). It is **off**
@@ -369,7 +396,7 @@ unless a server admin sets `GOOGLE_DIRECTORY_SYNC=true` and the other settings i
 [optional integrations guide](docs/optional-integrations.md#google-directory-sync). Without them, nothing runs and
 people come from the CSV import.
 
-- **Where**: Users & Roles → **Directory sync**, for Super Admins and L&D Admins with company-wide access (the same
+- **Where**: People → **Directory sync**, for Super Admins and L&D Admins with company-wide access (the same
   people as the CSV import). The panel shows whether the sync is on, what is missing if it is not set up, the
   recent runs with their counts, and the preview waiting to be applied.
 - **Preview first.** **Sync now** reads the directory (read-only) and shows who would be added, who would be
@@ -544,7 +571,7 @@ After a failure, open `e2e/playwright-report/index.html`; traces are recorded on
 Run one file with `pnpm --filter @skillforge/e2e e2e tests/matrix.spec.ts` (after `pnpm build`).
 
 The accessibility check opens every main page (sign-in, Weekly Matrix, My Learning and a course page, each Content
-Studio tab and the course editor, Reports, Certificates, Public Holidays, Users & Roles, Audit Log, Integrations and
+Studio tab and the course editor, Reports, Certificates, Public Holidays, People, Audit Log, Integrations and
 data retention, and the public certificate check) and runs axe in the light theme and then the dark theme, with no
 rule left out.
 
@@ -560,7 +587,7 @@ made-up people and a year of activity). Steps and the latest result: [`loadtest/
 
 ## Sign-in
 - **Google** (production): set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `GOOGLE_HOSTED_DOMAIN`, and register `https://<SERVER_NAME>/api/v1/auth/google/callback` as a redirect address in the Google client. The redirect address is worked out from `SERVER_NAME`; set `GOOGLE_REDIRECT_URI` only to override it. Only accounts from the tenant's primary domain can sign in.
-- **Password** (fallback, ADR-015): on by default (`AUTH_PASSWORD_LOGIN=true`), so sign-in still works on a day Google is unavailable. Anyone can use it once an admin (Super Admin or L&D Admin) sets a temporary password for them on **Users & Roles**; it is shown once, works for 72 hours, and must be replaced at the first sign-in. Passwords need at least 12 characters. Five wrong passwords in a row lock the account for 15 minutes; an admin can unlock it sooner. Everyone can change their own password from the header. Every step is in the audit log; passwords never are. Set `AUTH_PASSWORD_LOGIN=false` to allow Google only.
+- **Password** (fallback, ADR-015): on by default (`AUTH_PASSWORD_LOGIN=true`), so sign-in still works on a day Google is unavailable. Anyone can use it once an admin (Super Admin or L&D Admin) sets a temporary password for them on the **People** screen; it is shown once, works for 72 hours, and must be replaced at the first sign-in. Passwords need at least 12 characters. Five wrong passwords in a row lock the account for 15 minutes; an admin can unlock it sooner. Everyone can change their own password from the header. Every step is in the audit log; passwords never are. Set `AUTH_PASSWORD_LOGIN=false` to allow Google only.
 - **Staying signed in**: the session renews itself on each page load and every few minutes. Reloading a page while
   it is still starting does not sign anyone out: for 10 seconds after a renewal the previous renewal still works
   (a few times at most). Sign-in tries are limited to `AUTH_RATE_LIMIT_PER_MINUTE` (default 20) per network address

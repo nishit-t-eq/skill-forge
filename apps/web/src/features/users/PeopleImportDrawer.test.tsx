@@ -6,7 +6,8 @@ import { useState } from 'react';
 import { Toaster } from '@/components/ui/Toast';
 import { useAuthStore } from '@/lib/authStore';
 import { makeUser } from '@/test/session';
-import { UsersPage } from './UsersPage';
+import { PeoplePage } from './PeoplePage';
+import { asPeoplePage } from './testPeople';
 
 const people: UserListItem[] = [];
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -39,7 +40,7 @@ function Harness() {
   const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }));
   return (
     <QueryClientProvider client={client}>
-      <UsersPage />
+      <PeoplePage />
       <Toaster />
     </QueryClientProvider>
   );
@@ -55,6 +56,7 @@ function setup(previewBody: PeopleImportPreview, applyResponse: () => Response =
         if (url.endsWith('/users/import/preview')) return json(previewBody);
         if (url.endsWith('/users/import/apply')) return applyResponse();
       }
+      if (url.includes('/people')) return json(asPeoplePage(people));
       return json(people);
     }),
   );

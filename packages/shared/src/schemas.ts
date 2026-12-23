@@ -5,7 +5,7 @@ export const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM
 
 export const devLoginSchema = z.object({ email: z.string().email().max(190) });
 
-/** People list on Users & Roles and the people pickers. */
+/** People list on the People screen and the people pickers. */
 export const listUsersQuerySchema = z.object({
   q: z.string().max(100).optional(),
   limit: z.coerce.number().int().min(1).max(500).default(200),

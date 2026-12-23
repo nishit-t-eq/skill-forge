@@ -20,7 +20,7 @@ const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
 const inputClass = 'h-9 w-full rounded-md border border-border-strong bg-surface px-3 text-base text-fg';
 
 export interface WorkHoursDrawerProps {
-  user: UserListItem;
+  user: Pick<UserListItem, 'id' | 'fullName' | 'workHours'>;
   onClose: () => void;
 }
 
@@ -46,6 +46,7 @@ export function WorkHoursDrawer({ user, onClose }: WorkHoursDrawerProps) {
     onSuccess: async (res) => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['users'] }),
+        queryClient.invalidateQueries({ queryKey: ['people'] }),
         queryClient.invalidateQueries({ queryKey: ['work-patterns', user.id] }),
         queryClient.invalidateQueries({ queryKey: ['matrix'] }),
       ]);

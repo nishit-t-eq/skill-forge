@@ -184,6 +184,34 @@ export const ROUTE_DOCS: Record<string, RouteDoc> = {
     description: 'Managers see their own team only.',
     response: 'UserListItem[]',
   },
+  'GET /api/v1/people': {
+    summary: 'People screen: list people with filters, one page at a time',
+    description: 'Search name, email or employee code; filter by department, manager, role and status (ACTIVE by default). Within the viewer’s scope.',
+  },
+  'GET /api/v1/people/{id}': { summary: 'One person: details, roles, direct reports and what the viewer may change' },
+  'POST /api/v1/people': {
+    summary: 'Add a person with a temporary password',
+    description:
+      'Employee is always granted. Super Admins may add any role; L&D Admins only Manager. The temporary password is in the answer only once. Answers 409 `EMAIL_TAKEN` when the email is in use.',
+  },
+  'PATCH /api/v1/people/{id}': {
+    summary: 'Change a person’s name, email, job title, department or manager',
+    description: 'Only the fields sent change. Answers 422 `MANAGER_LOOP` when the new manager reports to this person.',
+  },
+  'PUT /api/v1/people/{id}/roles': {
+    summary: 'Set a person’s roles',
+    description:
+      'The complete set; Employee is always kept. Nobody changes their own roles; L&D Admins change only Manager. Answers 409 `LAST_SUPER_ADMIN` for the last active Super Admin.',
+  },
+  'POST /api/v1/people/{id}/offboard': {
+    summary: 'Deactivate a leaver',
+    description:
+      'Status OFFBOARDED, signed out everywhere, open assignments cancelled ("Person left"), direct reports moved to the leaver’s manager. Certificates, results and audit history are kept.',
+  },
+  'POST /api/v1/people/{id}/reactivate': {
+    summary: 'Reactivate a person with a temporary password',
+    description: 'Cancelled assignments stay cancelled. The temporary password is in the answer only once.',
+  },
   'GET /api/v1/departments': {
     summary: 'List departments',
     response: {

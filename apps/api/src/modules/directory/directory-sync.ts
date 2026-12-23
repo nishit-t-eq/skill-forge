@@ -24,6 +24,7 @@ import type { UnitOfWork, UowActor } from '../../common/unit-of-work';
 import type { DB } from '../../db/database';
 import { newId } from '../../db/ids';
 import type { Database } from '../../db/types';
+import { offboardInTransaction } from '../org/offboarding';
 import { settingsView, type DirectorySettings } from './directory-settings';
 import { DirectoryError, type DirectorySource } from './google-directory.client';
 
@@ -55,6 +56,8 @@ export class DirectorySync {
     private readonly uow: UnitOfWork,
     private readonly settings: DirectorySettings,
     private readonly source: DirectorySourceRef,
+    /** Signs a person out everywhere, after an offboarding commits (RefreshStore.revokeAllForUser). */
+    private readonly signOut: (userId: string) => Promise<void> = async () => {},
   ) {}
 
   /** The state for this company: `on` only when the settings are complete and name this company's domain. */
@@ -152,7 +155,8 @@ export class DirectorySync {
   /** Applies a preview. Re-plans in a locked transaction and refuses when the outcome changed. */
   async apply(actor: UowActor, runId: string, token: string, meta: RequestMeta | null): Promise<DirectorySyncApplyResult> {
     await this.assertOn(actor.tenantId);
-    return this.uow.run(actor, meta, async (ctx) => {
+    const leaverIds: string[] = [];
+    const result = await this.uow.run(actor, meta, async (ctx) => {
       const run = await ctx.tx
         .selectFrom('directory_sync_runs')
         .select(['id', 'status', 'started_at', 'snapshot'])
@@ -223,11 +227,18 @@ export class DirectorySync {
         if (w.managerEmail) await ctx.tx.updateTable('users').set({ manager_id: idByEmail.get(w.managerEmail)! }).where('id', '=', w.userId!).execute();
       }
 
-      // 4. Offboarding, only when GOOGLE_DIRECTORY_OFFBOARD_MISSING is on. Sign-in and session renewal
-      //    refuse anyone who is not active; history is kept.
+      // 4. Offboarding, only when GOOGLE_DIRECTORY_OFFBOARD_MISSING is on: the same steps as Deactivate on
+      //    the People screen (ADR-030): open assignments cancelled, reports moved up, one user.offboard audit
+      //    entry each. Sessions end after the commit; history is kept.
       const leaving = plan.leavers.filter((l) => l.action === 'OFFBOARD');
       for (const l of leaving) {
-        await ctx.tx.updateTable('users').set({ status: 'OFFBOARDED' }).where('id', '=', l.userId).execute();
+        await offboardInTransaction(ctx, {
+          tenantId: actor.tenantId,
+          userId: l.userId,
+          actorUserId: actor.userId,
+          auditDetails: { syncRunId: runId, source: SOURCE, reason: l.reason },
+        });
+        leaverIds.push(l.userId);
       }
 
       // 5. One audit entry per person, linked to this run.
@@ -257,15 +268,6 @@ export class DirectorySync {
         if (w.googleSub !== undefined) changes.googleAccount = { from: null, to: 'linked' };
         await ctx.audit({ action: 'user.update', resourceType: 'user', resourceId: w.userId!, details: { syncRunId: runId, source: SOURCE, changes } });
       }
-      for (const l of leaving) {
-        const old = before.get(l.userId)!;
-        await ctx.audit({
-          action: 'user.offboard',
-          resourceType: 'user',
-          resourceId: l.userId,
-          details: { syncRunId: runId, source: SOURCE, reason: l.reason, statusBefore: old.status, statusAfter: 'OFFBOARDED' },
-        });
-      }
 
       const result: DirectorySyncApplyResult = { runId, created: created.length, updated: updated.length, offboarded: leaving.length, skipped: counts.error };
       await ctx.audit({
@@ -281,6 +283,8 @@ export class DirectorySync {
         .execute();
       return result;
     });
+    for (const id of leaverIds) await this.signOut(id);
+    return result;
   }
 
   /** Links an org unit to a department (or removes the link). One department per org unit. */

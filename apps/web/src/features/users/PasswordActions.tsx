@@ -26,12 +26,15 @@ export function PasswordStatusCell({ status }: { status?: PasswordStatus }) {
 const errorMessage = (e: unknown) => (e instanceof ApiError && e.message ? e.message : 'Something went wrong. Please try again.');
 
 /** Set a temporary password or unlock an account (ADR-015). The password is shown once and never stored here. */
-export function PasswordActions({ user }: { user: UserListItem }) {
+export function PasswordActions({ user }: { user: Pick<UserListItem, 'id' | 'fullName' | 'email' | 'passwordStatus'> }) {
   const me = useAuthStore((s) => s.user);
   const queryClient = useQueryClient();
   const [confirming, setConfirming] = useState(false);
   const [issued, setIssued] = useState<TemporaryPasswordResult | null>(null);
-  const refresh = () => void queryClient.invalidateQueries({ queryKey: ['users'] });
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: ['users'] });
+    void queryClient.invalidateQueries({ queryKey: ['people'] });
+  };
 
   const setTemporary = useMutation({
     mutationFn: () => api.post<TemporaryPasswordResult>(`/users/${user.id}/temporary-password`),

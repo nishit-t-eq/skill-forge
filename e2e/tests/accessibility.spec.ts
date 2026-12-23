@@ -42,7 +42,7 @@ const PAGES: PageCase[] = [
   { name: 'Reports', who: 'lnd', path: '/reports', ready: (p) => expect(p.getByRole('tabpanel').getByRole('table')).toBeVisible() },
   { name: 'Certificates', who: 'admin', path: '/certificates', ready: (p) => expect(p.getByRole('table')).toBeVisible() },
   { name: 'Public Holidays', who: 'admin', path: '/holidays', ready: (p) => expect(p.getByRole('heading', { name: /Holidays in/ })).toBeVisible() },
-  { name: 'Users and Roles', who: 'admin', path: '/users', ready: (p) => expect(p.getByRole('table')).toBeVisible() },
+  { name: 'People', who: 'admin', path: '/people', ready: (p) => expect(p.getByRole('table')).toBeVisible() },
   { name: 'Audit Log', who: 'auditor', path: '/audit', ready: (p) => expect(p.getByRole('table')).toBeVisible() },
   {
     name: 'Integrations and data retention',

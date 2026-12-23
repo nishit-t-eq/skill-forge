@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { apiToken, email, expect, signIn, test } from './helpers';
+import { apiToken, email, expect, expectNoSeriousA11yViolations, signIn, test } from './helpers';
 
 test.describe('Reports (spec 17.4 #13)', () => {
   test('the preview shows rows and the CSV download has the header row', async ({ page }) => {
@@ -64,5 +64,44 @@ test.describe('Sign-in', () => {
     await form.getByRole('button', { name: 'Sign in' }).click();
     await expect(form.getByRole('alert')).toHaveText('The email or password is wrong.');
     await expect(page).toHaveURL(/\/login$/);
+  });
+});
+
+test.describe('People (ADR-030)', () => {
+  test('add a person, make them a Manager, then deactivate them', async ({ page }) => {
+    const stamp = Date.now().toString(36);
+    const name = `E2E PERSON ${stamp.toUpperCase()}`;
+    await signIn(page, 'lnd');
+    await page.goto('/people');
+    await expect(page.getByRole('table')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Add person' }).click();
+    const add = page.getByRole('dialog', { name: 'Add a person' });
+    await add.getByLabel('Full name').fill(name);
+    await add.getByLabel('Work email').fill(email(`e2e.person.${stamp}`));
+    await add.getByLabel('Department').selectOption({ label: 'Engineering' });
+    // An L&D Admin cannot give the Super Admin role.
+    await expect(add.getByRole('checkbox', { name: /Super Admin/ })).toBeDisabled();
+    await add.getByRole('button', { name: 'Add person' }).click();
+    const added = page.getByRole('dialog', { name: 'Person added' });
+    await expect(added.getByTestId('temporary-password')).not.toBeEmpty();
+    await expectNoSeriousA11yViolations(page);
+    await added.getByRole('button', { name: 'Open their details' }).click();
+
+    const panel = page.getByRole('dialog', { name });
+    await panel.getByRole('checkbox', { name: /^Manager/ }).check();
+    await panel.getByRole('button', { name: 'Save roles' }).click();
+    await expect(page.getByText(`${name}: Manager, Employee.`)).toBeVisible();
+
+    await panel.getByRole('button', { name: `Deactivate ${name}` }).click();
+    const confirm = page.getByRole('alertdialog', { name: `Deactivate ${name}?` });
+    await expect(confirm.getByText(/signed out everywhere at once/)).toBeVisible();
+    await confirm.getByRole('button', { name: 'Deactivate' }).click();
+    await expect(page.getByText(`${name} is deactivated.`)).toBeVisible();
+    await expect(panel.getByRole('button', { name: `Reactivate ${name}` })).toBeVisible();
+    await panel.getByRole('button', { name: 'Close' }).click();
+
+    await page.getByLabel('Status').selectOption({ label: 'Deactivated' });
+    await expect(page.getByRole('rowheader', { name: new RegExp(name) })).toBeVisible();
   });
 });

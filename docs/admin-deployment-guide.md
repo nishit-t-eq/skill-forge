@@ -120,8 +120,21 @@ temporary password **once**. Replace the values in angle brackets:
 - They open the site, use **Sign in with a password**, and choose their own password (at least 12 characters).
 - Run the command again with another `--email` and `--name` to add a second Super Admin (`--company` is needed only the first time). Two Super Admins are recommended, so one can help the other.
 
-From then on, admins add people and passwords in the app (**Users & Roles**). The command is also the way back in if
-no admin can sign in ([Recovery](#recovery-no-admin-can-sign-in)).
+From then on, admins add people, roles and passwords in the app, on the **People** screen. The command is also
+the way back in if no admin can sign in ([Recovery](#recovery-no-admin-can-sign-in)).
+
+### 6a. Give the first roles (People screen)
+No database edits are needed to make someone an L&D Admin, Manager or Auditor. Signed in as a Super Admin:
+1. Open **People** → **Add person** for each L&D Admin, Auditor and Manager (or load everyone first with
+   **Import from CSV**; its `role` column can set `MANAGER`, `LND_ADMIN`, `AUDITOR` or `SUPER_ADMIN`).
+2. Tick the role under **Roles** (Employee is always kept) and press **Add person**, or open someone already there
+   and press **Save roles**. Give each new person the temporary password shown once, in person or by phone.
+3. Set each employee's **Manager** (Open → Details → Manager): a manager sees exactly the people whose manager is set
+   to them.
+
+Only a Super Admin can give the Super Admin, L&D Admin and Auditor roles; L&D Admins can give Manager. Nobody can
+change their own roles, and the last active Super Admin cannot be demoted or deactivated. When someone leaves, open
+them on **People** and choose **Deactivate** ([runbook section 28](operations-runbook.md#28-people-roles-and-leavers)).
 
 ### 7. Set up Google sign-in
 Can be done on the same day or later; people use passwords until then. The company has decided to go live with
@@ -146,7 +159,7 @@ temporary password from a Super Admin. When Google sign-in is wanted, follow the
 - Yearly tasks are in [runbook section 8](operations-runbook.md#8-yearly-maintenance). Each December an L&D Admin adds next year's public holidays in the app; remind them.
 
 ### 9. Before people start using it
-- Each Super Admin and L&D Admin has a password of their own (step 6, or **Temporary password** on Users & Roles), so someone can sign in on a day Google is down.
+- Each Super Admin and L&D Admin has a password of their own (step 6, or **Temporary password** on the People screen), so someone can sign in on a day Google is down.
 - A restore from backup has been tried once ([runbook section 6](operations-runbook.md#6-backups-and-restore)).
 
 ## Routine work
@@ -299,7 +312,7 @@ GOOGLE_DIRECTORY_ADMIN_EMAIL=directory.admin@yourcompany.com
 GOOGLE_HOSTED_DOMAIN=yourcompany.com
 ```
 and `systemctl restart skillforge-api skillforge-worker`. The worker log shows `Google Directory sync on`, and
-**Users & Roles → Directory sync** shows **On**. People missing from the directory are only listed unless you also set
+**People → Directory sync** shows **On**. People missing from the directory are only listed unless you also set
 `GOOGLE_DIRECTORY_OFFBOARD_MISSING=true`; leave it off until a Super Admin has checked a few previews. Every step,
 check and failure message: [Optional integrations](optional-integrations.md#google-directory-sync) and
 [runbook section 24](operations-runbook.md#24-google-directory-sync-optional).

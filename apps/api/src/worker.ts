@@ -16,6 +16,8 @@ import { directorySettings } from './modules/directory/directory-settings';
 import { DirectorySync } from './modules/directory/directory-sync';
 import { directorySourceFromConfig } from './modules/directory/directory-sync.service';
 import { withNamedLock } from './worker/named-lock';
+import { createRedis } from './common/redis';
+import { RefreshStore } from './modules/iam/refresh-store';
 
 const TEMP_SWEEP_EVERY_MS = 60 * 60 * 1000;
 const TEMP_MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -165,7 +167,12 @@ async function main() {
     { directorySync: dirSettings.state, autoApply: dirSettings.autoApply, offboardMissing: dirSettings.offboardMissing, hourUtc: dirSettings.nightlyHourUtc },
     dirSettings.state === 'on' ? 'Google Directory sync on' : dirSettings.state === 'off' ? 'Google Directory sync off' : `Google Directory sync not set up: ${dirSettings.problems.join(' ')}`,
   );
-  const directory = new DirectorySync(db, new UnitOfWork(db), dirSettings, directorySourceFromConfig(config));
+  // Leavers offboarded by the sync are signed out everywhere (ADR-030); Redis is only opened when the sync is on.
+  const sessionRedis = dirSettings.state === 'on' ? createRedis(config.REDIS_URL, config.REDIS_KEY_PREFIX) : null;
+  const sessions = sessionRedis ? new RefreshStore(sessionRedis, config) : null;
+  const directory = new DirectorySync(db, new UnitOfWork(db), dirSettings, directorySourceFromConfig(config), async (userId) => {
+    await sessions?.revokeAllForUser(userId);
+  });
   let syncing = false;
   const syncDirectory = async () => {
     if (syncing || stopping || dirSettings.state !== 'on') return;
@@ -206,6 +213,7 @@ async function main() {
   clearInterval(directoryTimer);
   while (purging || delivering || syncing) await new Promise((r) => setTimeout(r, 200));
   email.transport?.close?.();
+  sessionRedis?.disconnect();
   await db.destroy();
   log.info('worker stopped');
 }

@@ -114,7 +114,7 @@ still works with the newer schema. Never edit an applied migration (the runner r
 | nginx shows 502 Bad Gateway (without Docker) | `systemctl status skillforge-api`; `API_UPSTREAM` port matches `PORT` in the settings file | Restart the API; re-render the nginx file if the port changed |
 | No admin can sign in (all locked out or no password, and Google is down) | Audit log, if anyone can reach it | Issue a new temporary password from the server console: `skillforge-setup.sh first-admin --domain <d> --email <admin> --new-password` (Docker: `run --rm migrate node dist/setup/setup-cli.js ...`) |
 | Google sign-in fails for everyone | API logs `GOOGLE_*` errors | Check client secret, redirect URI, server clock (`timedatectl`). Meanwhile people can sign in with a password (section 11) |
-| "Too many wrong passwords" for one person | Audit log, actions `auth.sign_in_failed` and `auth.account_locked` | Confirm with the person that the tries were theirs, then **Unlock** on Users & Roles; if not theirs, set a new temporary password instead |
+| "Too many wrong passwords" for one person | Audit log, actions `auth.sign_in_failed` and `auth.account_locked` | Confirm with the person that the tries were theirs, then **Unlock** on the People screen; if not theirs, set a new temporary password instead |
 | Outbox count growing | worker logs | Restart worker; if one event keeps failing, the log shows its id |
 | Emails do not arrive | Email panel on Integrations & Retention; `last_error` | See section 17, "Common failures" |
 | Uploads fail with "The server is short of disk space" (`STORAGE_FULL`) | `df -h /var/lib/skillforge/files`; `/health` `details.filesDiskSpace` | See section 13, "Disk full" |
@@ -202,7 +202,7 @@ Everyone is signed out once, because sign-in cookies belong to the old name. Boo
 Password sign-in (ADR-015) keeps SkillForge usable on a day Google sign-in is down. It is on unless `AUTH_PASSWORD_LOGIN=false`.
 
 **Give someone a password, or reset a forgotten one**
-1. A Super Admin or L&D Admin opens **Users & Roles**, finds the person and chooses **Temporary password**, then **Create temporary password**.
+1. A Super Admin or L&D Admin opens **People**, finds the person and chooses **Temporary password**, then **Create temporary password**.
 2. The password is shown once. Give it to the person in person or by phone, not by email or chat.
 3. It works for 72 hours. At sign-in they must choose their own (at least 12 characters). Their old password, if any, stops working and they are signed out everywhere.
 
@@ -427,11 +427,11 @@ attempt history by date (`idx_ae_time`): both are the first to watch if previews
 
 
 ## 16. People import from a CSV file
-**Import from CSV** on Users & Roles (ADR-020). No new setting, job, command or database change. It is the fallback
+**Import from CSV** on the People screen (ADR-020). No new setting, job, command or database change. It is the fallback
 for the Google directory sync (spec 9.2), which is not built yet.
 
 **How to import**
-1. Sign in as a Super Admin or an L&D Admin (company-wide). Open **Users & Roles**, then **Import from CSV**.
+1. Sign in as a Super Admin or an L&D Admin (company-wide). Open **People**, then **Import from CSV**.
 2. Download the template, fill it in (or export from the HR spreadsheet with the same column names) and save it as
    **CSV UTF-8**. At most 2,000 people and 1 MB per file; split larger lists.
 3. Choose the file. Tick **Create missing departments and stacks** only when the file is meant to add new ones.
@@ -445,8 +445,8 @@ for the Google directory sync (spec 9.2), which is not built yet.
 
 **Rules** (all in `packages/shared/src/people-import.ts`)
 - Matched by email only, ignoring letter case. A blank cell keeps the current value; the import never clears one.
-- Never deletes, offboards, reactivates, or changes roles, passwords or Google accounts. New people: role Employee
-  (own scope), status Active, resource model Bench, no password, no Google account until their first Google sign-in.
+- Never deletes, offboards, reactivates, takes roles away, or changes passwords or Google accounts. The optional
+  `role` column adds one role under the People screen's rules (section 28). New people: role Employee (own scope), status Active, resource model Bench, no password, no Google account until their first Google sign-in.
 - Weekly hours: the total ÷ 5 for each weekday, from today (UTC), through the work-pattern rules (ADR-009). The same
   weekly total as today keeps the current pattern. A total that does not split into quarter hours keeps the current
   pattern with a warning.
@@ -471,6 +471,10 @@ for the Google directory sync (spec 9.2), which is not built yet.
 | The manager … is not in the file or in SkillForge / has left the company | Add the manager to the file, or correct their email. |
 | The manager chain loops back to this person | Two people would manage each other (directly or through others). |
 | Weekly hours must be more than 0 and at most 60 / is not a number | Use a number like 40 or 37.5. |
+| Role "X" is not known | Use `EMPLOYEE`, `MANAGER`, `LND_ADMIN`, `AUDITOR` or `SUPER_ADMIN` (or leave it blank). |
+| Only a Super Admin can give the X role | An L&D Admin may only add Manager; ask a Super Admin to import that row. |
+| You cannot change your own roles | Remove the role from your own row; another Super Admin can change it. |
+| This person is not active. Reactivate them … | Reactivate on the People screen first. |
 | Something changed since the preview (409 `IMPORT_CHANGED`) | Someone changed a person, department or manager, or the day changed, after the preview. The screen shows a fresh preview; check it and apply again. |
 | The file has N row(s) with errors (422 `IMPORT_HAS_ERRORS`) | Only when calling the route directly: the screen does not allow it. |
 
@@ -481,6 +485,7 @@ for the Google directory sync (spec 9.2), which is not built yet.
 | A person added by the import | `user.create` (record = the new user) | import ID, `source: csv_import`, the fields set: email, full name, employee code, job title, tech stack, department, manager email, weekly hours |
 | A person changed by the import | `user.update` (record = the user) | import ID, `source: csv_import`, `changes: { field: { from, to } }` for each changed field (working hours as Monday to Friday lists) |
 | A person's hours changed by the import | `work_pattern.set` (one per person) | as when set by hand: date, hours, previous hours |
+| A role added by the `role` column | `user.role_grant` | import ID, `source: csv_import`, role, scope, roles before and after |
 
 All entries of one import are written in the apply transaction and share its import ID. A preview writes nothing to
 the audit log. People with no change get no entry. To see imports, then everything one import did:
@@ -1088,7 +1093,7 @@ with the reasons, the worker logs them, and nothing runs.
   `https://www.googleapis.com/auth/admin.directory.user.readonly`, and the Admin SDK API turned on in its project.
   SkillForge signs a short-lived request with the key, acts as `GOOGLE_DIRECTORY_ADMIN_EMAIL`, and lists the users of
   the domain over HTTPS (`oauth2.googleapis.com`, `admin.googleapis.com`). It never writes to Google.
-- **Sync now** (Users & Roles → Directory sync; Super Admin or L&D Admin with company-wide scope): reads the directory
+- **Sync now** (People → Directory sync; Super Admin or L&D Admin with company-wide scope): reads the directory
   and stores a preview run. **Apply** re-plans from the stored copy in one locked transaction and refuses with 409
   `DIRECTORY_SYNC_CHANGED` when anything changed since, or the preview is over a day old.
 - **Nightly job** (worker, checked every 10 minutes): once a day after the hour, a preview run per company on the
@@ -1296,3 +1301,61 @@ or to find who cancelled what:
 A manual completion cannot be undone in the app. If one was made by mistake, revoke any certificate it issued on the
 Certificates page and assign the bundle again. "Today" for removing future blocks is the server's UTC date until the
 company time zone (ADR-030 item 4) is in place.
+
+## 28. People, roles and leavers
+
+The **People** screen (`/people`, ADR-030 items 1 and 2) replaces database edits for roles and leavers. No new
+setting; migration `0023_people_and_offboarding.sql` adds `users.offboarded_at`. Writes need `user:manage` and a
+tenant-wide Super Admin or L&D Admin role; reads show only people in the viewer's scope, and ids of another company
+answer 404.
+
+**Routes**: `GET /api/v1/people` (paged: `q`, `departmentId`, `managerId`, `role`, `status` = `ACTIVE` (default),
+`OFFBOARDED` or `ALL`, `page`, `pageSize` ≤ 100), `GET /api/v1/people/{id}`, `POST /api/v1/people`,
+`PATCH /api/v1/people/{id}`, `PUT /api/v1/people/{id}/roles` (the complete set), `POST /api/v1/people/{id}/offboard`,
+`POST /api/v1/people/{id}/reactivate`.
+
+**Role rules** (`packages/shared/src/people.ts`, enforced in `apps/api/src/modules/org/people.service.ts`)
+- Holders of `role:manage` (Super Admins) give and take away any role. Holders of `user:manage` only (L&D Admins)
+  give and take away only Manager, and cannot edit, deactivate or reactivate anyone holding a role they cannot give.
+- Employee is always kept. Super Admin, L&D Admin, Auditor and Manager are stored with scope `TENANT`, Employee with
+  `SELF`. The CSV import's `role` column follows the same rules and only adds roles.
+- Nobody changes their own roles or deactivates themselves. The last active Super Admin cannot lose the role or be
+  deactivated (409 `LAST_SUPER_ADMIN`); role and deactivation changes lock the company row so two admins cannot
+  remove each other at the same moment.
+- A role change is in the person's next access token: at the next sign-in or session renewal, within 15 minutes.
+
+**Leavers procedure**
+1. HR tells L&D the last working day. On or after it, an L&D Admin (or a Super Admin for an admin or auditor)
+   opens **People**, finds the person, **Open** → **Deactivate**, and confirms.
+2. What happens, in one transaction: status `OFFBOARDED`, `offboarded_at` set; every `ACTIVE` assignment is
+   cancelled through the Assignments page's cancel step (section 27) with reason `Person left` (future planned blocks
+   deleted, unfinished courses closed, `assignment.cancel` audit entry and `assignment.cancelled` event each);
+   active direct reports move to the leaver's own manager, or to no manager when that manager is not active.
+   After the commit, every refresh token of the person is revoked, so they are signed out at their next page load;
+   an access token already issued works for at most 15 minutes (`ACCESS_TOKEN_TTL_SECONDS`) and session renewal
+   refuses anyone not active.
+3. Kept: certificates (still verifiable), attempts, results, audit history and reports.
+4. Check direct reports landed with the right manager (filter **Manager** on People) and fix any by hand.
+5. The Google Directory sync's offboarding (`GOOGLE_DIRECTORY_OFFBOARD_MISSING=true`, section 24) uses the same steps;
+   its audit entries carry `source: google_directory` and the run ID, and `actor_id` is empty for the nightly run.
+6. Someone who comes back: **Reactivate** → active with a new temporary password, shown once. Cancelled assignments
+   stay cancelled; assign again on the Assignments page.
+
+**Errors**: 403 for self-changes, escalation (`Only a Super Admin can give the … role`) and protected people; 404
+outside the scope or company; 409 `EMAIL_TAKEN`, `LAST_SUPER_ADMIN`, `ALREADY_OFFBOARDED`, `ALREADY_ACTIVE`,
+`PERSON_NOT_ACTIVE` (roles of a deactivated person); 422 `EMAIL_DOMAIN`, `DEPARTMENT_NOT_FOUND`, `MANAGER_INVALID`
+(unknown, inactive, or the person themselves), `MANAGER_LOOP`.
+
+**Audit**
+| What | Audit action | Details |
+|---|---|---|
+| Person added | `user.create` | `source: people_screen`, fields (email, name, job title, department, manager email, roles), temporary password expiry. Never the password. |
+| Details changed | `user.update` | `changes: { field: { from, to } }` for email, full name, job title, department, manager |
+| Role given | `user.role_grant` (one per role) | role, scope, roles before and after; `source` `people_screen` or `csv_import` (with import ID) |
+| Role taken away | `user.role_revoke` (one per role) | role, roles before and after |
+| Deactivated | `user.offboard` | status before and after, cancelled assignment ids, `cancelReason`, moved report ids, `reportsMovedTo`; for the directory sync also run ID and reason |
+| Reactivated | `user.reactivate` | status before and after, temporary password expiry |
+
+To see recent role changes and leavers:
+`SELECT created_at, actor_email, action, resource_id, JSON_EXTRACT(details, '$.role') AS role FROM audit_logs WHERE action IN ('user.role_grant','user.role_revoke','user.offboard','user.reactivate') ORDER BY id DESC LIMIT 50;`
+`SELECT email, full_name, offboarded_at FROM users WHERE status = 'OFFBOARDED' ORDER BY offboarded_at DESC;`

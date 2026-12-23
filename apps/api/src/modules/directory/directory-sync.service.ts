@@ -5,6 +5,7 @@ import { AppError } from '../../common/errors';
 import { toUowActor, UnitOfWork } from '../../common/unit-of-work';
 import { CONFIG, type AppConfig } from '../../config/config';
 import { DB } from '../../db/database';
+import { RefreshStore } from '../iam/refresh-store';
 import { ScopeService } from '../iam/scope.service';
 import { directorySettings } from './directory-settings';
 import { DirectorySync, type DirectorySourceRef } from './directory-sync';
@@ -31,8 +32,9 @@ export class DirectorySyncService {
     @Inject(CONFIG) config: AppConfig,
     @Inject(DIRECTORY_SOURCE) source: DirectorySourceRef,
     private readonly scope: ScopeService,
+    refresh: RefreshStore,
   ) {
-    this.sync = new DirectorySync(db, uow, directorySettings(config), source);
+    this.sync = new DirectorySync(db, uow, directorySettings(config), source, (userId) => refresh.revokeAllForUser(userId));
   }
 
   overview(actor: Actor): Promise<DirectorySyncOverview> {

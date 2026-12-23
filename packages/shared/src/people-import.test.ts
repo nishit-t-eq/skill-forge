@@ -202,3 +202,52 @@ describe('planning an import (ADR-020)', () => {
     expect(p.rows[0]!.warnings[0]).toMatch(/offboarded/);
   });
 });
+
+describe('the optional role column (ADR-030)', () => {
+  const RH = 'email,full_name,role';
+  const rolePlan = (lines: string[], extra: Partial<PeopleImportContext> = {}) =>
+    planPeopleImport(
+      readPeopleImportFile([RH, ...lines].join('\n')),
+      ctx({ grantableRoles: ['MANAGER', 'EMPLOYEE'], actorEmail: 'boss@skillforge.test', ...extra }),
+    );
+
+  it('treats blank and EMPLOYEE as the default, and adds MANAGER for new and existing people', () => {
+    const p = rolePlan(['new.one@skillforge.test,NEW ONE,', 'new.two@skillforge.test,NEW TWO,employee', 'new.three@skillforge.test,NEW THREE,Manager', 'ravi@skillforge.test,,MANAGER']);
+    expect(p.rows.map((r) => r.action)).toEqual(['NEW', 'NEW', 'NEW', 'UPDATE']);
+    expect(p.rows[0]!.write!.role).toBeUndefined();
+    expect(p.rows[1]!.write!.role).toBeUndefined();
+    expect(p.rows[2]!.write!.role).toBe('MANAGER');
+    expect(p.rows[3]!.changes).toEqual([{ field: 'role', label: 'Roles', from: 'Employee', to: 'Manager, Employee' }]);
+  });
+
+  it('accepts role names as well as codes', () => {
+    const p = rolePlan(['new.one@skillforge.test,NEW ONE,L&D Admin', 'new.two@skillforge.test,NEW TWO,super-admin'], { grantableRoles: ['SUPER_ADMIN', 'LND_ADMIN', 'MANAGER', 'EMPLOYEE', 'AUDITOR'] });
+    expect(p.rows.map((r) => r.write?.role)).toEqual(['LND_ADMIN', 'SUPER_ADMIN']);
+  });
+
+  it('refuses roles the importer may not give, unknown roles, own roles and people who left', () => {
+    const p = rolePlan([
+      'new.one@skillforge.test,NEW ONE,SUPER_ADMIN',
+      'new.two@skillforge.test,NEW TWO,Auditor',
+      'new.three@skillforge.test,NEW THREE,Boss',
+      'boss@skillforge.test,,MANAGER',
+      'gone@skillforge.test,,MANAGER',
+    ]);
+    expect(p.rows.map((r) => r.action)).toEqual(['ERROR', 'ERROR', 'ERROR', 'ERROR', 'ERROR']);
+    expect(p.rows[0]!.errors[0]).toBe('Only a Super Admin can give the Super Admin role.');
+    expect(p.rows[1]!.errors[0]).toBe('Only a Super Admin can give the Auditor role.');
+    expect(p.rows[2]!.errors[0]).toMatch(/Role "Boss" is not known/);
+    expect(p.rows[3]!.errors[0]).toBe('You cannot change your own roles.');
+    expect(p.rows[4]!.errors[0]).toMatch(/Reactivate them/);
+  });
+
+  it('changes nothing when the person already holds the role', () => {
+    const p = rolePlan(['ravi@skillforge.test,,MANAGER'], { users: [user('ravi', { roles: ['EMPLOYEE', 'MANAGER'] })] });
+    expect(p.rows[0]!.action).toBe('UNCHANGED');
+  });
+
+  it('without the importer rights given, only EMPLOYEE is accepted', () => {
+    const p = planPeopleImport(readPeopleImportFile([RH, 'new.one@skillforge.test,NEW ONE,MANAGER'].join('\n')), ctx());
+    expect(p.rows[0]!.errors[0]).toBe('Only a Super Admin can give the Manager role.');
+  });
+});

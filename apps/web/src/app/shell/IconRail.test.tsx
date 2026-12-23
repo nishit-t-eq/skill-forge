@@ -51,7 +51,7 @@ describe('useCan and the icon rail', () => {
     expect(screen.getByRole('link', { name: 'Weekly Matrix Grid' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Review' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Certificates' })).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Users & Roles' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'People' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Content Studio' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Integrations & Retention' })).not.toBeInTheDocument();
   });

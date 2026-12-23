@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import type { DirectoryPerson, DirectorySyncApplyResult, DirectorySyncOverview, DirectorySyncPreview } from '@skillforge/shared';
+import Redis from 'ioredis';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { UnitOfWork } from '../common/unit-of-work';
@@ -12,7 +13,7 @@ import { directorySettings } from '../modules/directory/directory-settings';
 import { DirectorySync, type DirectorySourceRef } from '../modules/directory/directory-sync';
 import { DIRECTORY_SOURCE } from '../modules/directory/directory-sync.service';
 import { DirectoryError, type DirectorySource } from '../modules/directory/google-directory.client';
-import { bootApp, login, resetDatabase, testConfig } from './helpers';
+import { bootApp, login, resetDatabase, TEST_REDIS_URL, testConfig } from './helpers';
 
 const D = 'skillforge.test';
 
@@ -221,6 +222,17 @@ describe('Google Directory sync', () => {
       offboarding.get<DirectorySourceRef>(DIRECTORY_SOURCE).current = fake;
       fake.people = fake.people.filter((p) => p.email !== `admin@${D}`).map((p) => (p.email === `nina@${D}` ? { ...p, suspended: true } : p));
       const t = { authorization: `Bearer ${(await login(offboarding, 'lnd')).token}` };
+      // Omar is signed in and has an open assignment: both end with the offboarding (ADR-030).
+      await login(offboarding, 'omar');
+      const bundle = await db.selectFrom('bundles').select('id').where('tenant_id', '=', tenantId).executeTakeFirstOrThrow();
+      const assignmentId = newId();
+      await db
+        .insertInto('assignments')
+        .values({ id: assignmentId, tenant_id: tenantId, assignee_id: users.omar!, assigned_by_id: users.lnd!, bundle_id: bundle.id, reason: 'BENCH' })
+        .execute();
+      const redis = new Redis(TEST_REDIS_URL);
+      const sessionKey = `sftest:rtu:${users.omar}`;
+      expect(await redis.exists(sessionKey)).toBe(1);
       const p = (await http(offboarding).post('/api/v1/directory-sync/preview').set(t).expect(200)).body as DirectorySyncPreview;
       expect(p.leavers.map((l) => [l.email, l.reason, l.action])).toEqual([
         [`admin@${D}`, 'NOT_IN_DIRECTORY', 'PROTECTED'],
@@ -234,6 +246,12 @@ describe('Google Directory sync', () => {
       const off = (await audits('user.offboard')).filter((a) => (a.details as { syncRunId: string }).syncRunId === r.runId);
       expect(off.map((a) => a.resource_id).sort()).toEqual([users.nina, users.omar].sort());
       expect(off[0]!.details).toMatchObject({ source: 'google_directory', statusBefore: 'ACTIVE', statusAfter: 'OFFBOARDED' });
+      // Same steps as Deactivate on the People screen: sessions end, open assignments are cancelled.
+      expect(await redis.exists(sessionKey)).toBe(0);
+      redis.disconnect();
+      const a = await db.selectFrom('assignments').select(['status', 'cancel_reason', 'cancelled_at']).where('id', '=', assignmentId).executeTakeFirstOrThrow();
+      expect(a).toMatchObject({ status: 'CANCELLED', cancel_reason: 'Person left' });
+      expect(a.cancelled_at).not.toBeNull();
       // An offboarded person cannot sign in any more.
       await http(offboarding).post('/api/v1/auth/dev-login').send({ email: `omar@${D}` }).expect((res) => expect(res.status).toBeGreaterThanOrEqual(400));
     } finally {

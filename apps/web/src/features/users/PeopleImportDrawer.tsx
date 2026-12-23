@@ -89,6 +89,7 @@ export function PeopleImportDrawer({ onClose }: { onClose: () => void }) {
       setResult(res);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['users'] }),
+        queryClient.invalidateQueries({ queryKey: ['people'] }),
         queryClient.invalidateQueries({ queryKey: ['matrix'] }),
       ]);
       toast.success(`Import done: ${res.created} added, ${res.updated} updated.`);

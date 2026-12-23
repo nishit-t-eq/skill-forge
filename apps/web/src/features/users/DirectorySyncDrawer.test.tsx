@@ -6,7 +6,8 @@ import { useState } from 'react';
 import { Toaster } from '@/components/ui/Toast';
 import { useAuthStore } from '@/lib/authStore';
 import { makeUser } from '@/test/session';
-import { UsersPage } from './UsersPage';
+import { PeoplePage } from './PeoplePage';
+import { asPeoplePage } from './testPeople';
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
@@ -39,7 +40,7 @@ function Harness() {
   const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }));
   return (
     <QueryClientProvider client={client}>
-      <UsersPage />
+      <PeoplePage />
       <Toaster />
     </QueryClientProvider>
   );
@@ -56,6 +57,7 @@ function setup(body: DirectorySyncOverview) {
       if (url.includes('/directory-sync/org-units')) return json(body.departments);
       if (url.includes('/directory-sync/preview')) return json(preview);
       if (url.includes('/directory-sync')) return json(body);
+      if (url.includes('/people')) return json(asPeoplePage([]));
       return json([]);
     }),
   );

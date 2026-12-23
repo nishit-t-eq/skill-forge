@@ -32,7 +32,7 @@ A permission says *what* someone may do. The scope says *for whom*.
 - **Company-wide roles**: Super Admin, L&D Admin and Auditor granted for the whole company see everyone in the
   company.
 - **Managers see their direct reports and themselves.** People who report to one of their reports are not
-  included. The team is the people whose manager is set to this manager on Users & Roles.
+  included. The team is the people whose manager is set to this manager on the People screen.
 - **A role granted for one department** covers that department and every department under it.
 - **Everyone sees themselves.**
 
@@ -41,14 +41,24 @@ Outside their scope, a person does not exist for the user: reading or changing t
 Assigning a bundle to someone outside the team is refused with "You can only act on members of your own team"
 (HTTP 403). Lists and reports simply leave people outside the scope out.
 
-Some routes add a second check: the audit log report, the people import and the Google Directory sync need a
-company-wide role, not just the permission.
+Some routes add a second check: the audit log report, the People screen's changes, the people import and the
+Google Directory sync need a company-wide role, not just the permission.
+
+## Who can give which role (ADR-030)
+
+Roles are given on the People screen (or with the `role` column of the people import). Holders of
+`role:manage` (Super Admins) give and take away any role. People with `user:manage` but not `role:manage`
+(L&D Admins) give and take away only Manager, and cannot change a person who holds a role they cannot give
+(a Super Admin, another L&D Admin, an Auditor). Employee is everyone's baseline and is never taken away.
+Nobody changes their own roles or deactivates themselves, and the last active Super Admin cannot lose that
+role or be deactivated. Super Admin, L&D Admin, Auditor and Manager are given for the whole company (a
+Manager still sees only their direct reports); Employee is given for the person themselves.
 
 ## Roles are stored per company
 
 When a company is created, each role gets the default permissions below. They are stored with the company, so
 a later release that adds a permission adds it to the stored roles with a database migration. There is no
-screen to change a role's permissions yet (`role:manage` is reserved for it).
+screen to change what a role allows; `role:manage` is about who holds which role.
 
 API keys are not people and have no role. A key carries scopes (`resource-sync:write`, `training-status:read`)
 and works only on the integration routes. See the [integration API guide](integration-api-guide.md).
@@ -63,9 +73,9 @@ and works only on the integration routes. See the [integration API guide](integr
 | Permission | What it allows | Super Admin | L&D Admin | Manager | Employee | Auditor |
 |---|---|:-:|:-:|:-:|:-:|:-:|
 | `user:read` | See people and their working hours | yes | yes | yes |  | yes |
-| `user:manage` | Add and change people, import them from a CSV file or the Google directory, set working hours and temporary passwords, read the API description | yes | yes |  |  |  |
+| `user:manage` | Use the People screen: add, change, deactivate and reactivate people, give the Manager role, import people from a CSV file or the Google directory, set working hours and temporary passwords, read the API description | yes | yes |  |  |  |
 | `department:read` | See departments | yes | yes | yes |  | yes |
-| `role:manage` | Change role grants (reserved; no screen uses it yet) | yes |  |  |  |  |
+| `role:manage` | Give and take away any role on the People screen and in the people CSV import, including Super Admin, L&D Admin and Auditor (without it, user:manage allows only Manager) | yes |  |  |  |  |
 | `audit:read` | Read the audit log | yes | yes |  |  | yes |
 | `matrix:read` | See the Weekly Matrix | yes | yes | yes |  | yes |
 | `allocation:manage` | Change project allocations (reserved; allocations come from the resource system) | yes | yes | yes |  |  |
@@ -106,7 +116,7 @@ Roles that see the whole company when granted company-wide: Super Admin, L&D Adm
 | Reports & Exports | `/reports` | `report:read` |
 | Certificates | `/certificates` | `certificate:register` |
 | Public Holidays | `/holidays` | `holiday:manage` |
-| Users & Roles | `/users` | `user:manage` |
+| People | `/people` | `user:manage` |
 | Audit Log | `/audit` | `audit:read` |
 | Integrations & Retention | `/integrations` | `integration:manage` |
 | Exam Integrity Settings | `/settings/exam-integrity` | `integrity:configure` |
@@ -316,6 +326,13 @@ Every route of the API, grouped by what it needs. Paths start with `/api/v1` exc
 - `PUT /api/v1/directory-sync/org-units`
 - `POST /api/v1/directory-sync/preview`
 - `GET /api/v1/openapi.json`
+- `GET /api/v1/people`
+- `POST /api/v1/people`
+- `GET /api/v1/people/{id}`
+- `PATCH /api/v1/people/{id}`
+- `POST /api/v1/people/{id}/offboard`
+- `POST /api/v1/people/{id}/reactivate`
+- `PUT /api/v1/people/{id}/roles`
 - `POST /api/v1/users/import/apply`
 - `POST /api/v1/users/import/preview`
 - `POST /api/v1/users/{id}/temporary-password`

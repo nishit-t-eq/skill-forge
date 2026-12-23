@@ -60,6 +60,8 @@ export interface UsersTable {
   resource_model: ColumnType<ResourceModel, ResourceModel | undefined, ResourceModel>;
   weekly_capacity_hours: ColumnType<number, number | undefined, number>;
   status: ColumnType<'ACTIVE' | 'SUSPENDED' | 'OFFBOARDED', 'ACTIVE' | 'SUSPENDED' | 'OFFBOARDED' | undefined, 'ACTIVE' | 'SUSPENDED' | 'OFFBOARDED'>;
+  /** When the person was deactivated (migration 0023); NULL while active. */
+  offboarded_at: NullableDt;
   /** "Email me about my training" (ADR-021). 1 = on. */
   email_notifications: ColumnType<number, number | undefined, number>;
   last_login_at: NullableDt;

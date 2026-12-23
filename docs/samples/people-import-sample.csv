@@ -1,6 +1,6 @@
-email,full_name,employee_code,job_title,tech_stack,department,manager_email,weekly_capacity_hours
-zara.ahmed@skillforge.test,ZARA AHMED,E301,QA Lead,Engineering,Engineering,manager.eng@skillforge.test,40
-leo.park@skillforge.test,LEO PARK,E302,QA Engineer,Engineering,Engineering,zara.ahmed@skillforge.test,30
-mia.lopez@skillforge.test,MIA LOPEZ,E303,"Sales Executive, Enterprise",Sales,Sales,manager.sales@skillforge.test,20
-ravi@skillforge.test,,,Senior Software Engineer,,,,
-sofia@skillforge.test,SOFIA ROSSI,E201,Account Executive,Sales,Sales,manager.sales@skillforge.test,
+email,full_name,employee_code,job_title,tech_stack,department,manager_email,weekly_capacity_hours,role
+zara.ahmed@skillforge.test,ZARA AHMED,E301,QA Lead,Engineering,Engineering,manager.eng@skillforge.test,40,MANAGER
+leo.park@skillforge.test,LEO PARK,E302,QA Engineer,Engineering,Engineering,zara.ahmed@skillforge.test,30,
+mia.lopez@skillforge.test,MIA LOPEZ,E303,"Sales Executive, Enterprise",Sales,Sales,manager.sales@skillforge.test,20,EMPLOYEE
+ravi@skillforge.test,,,Senior Software Engineer,,,,,
+sofia@skillforge.test,SOFIA ROSSI,E201,Account Executive,Sales,Sales,manager.sales@skillforge.test,,
