@@ -110,7 +110,7 @@ export function AssignmentsPage() {
         {canSeeMatrix && canAssign && (
           <>
             To assign a bundle, use{' '}
-            <Link to="/matrix" className="text-brand hover:underline">
+            <Link to="/matrix" className="text-brand underline underline-offset-2 hover:no-underline">
               the Weekly Matrix
             </Link>
             .{' '}
@@ -119,7 +119,7 @@ export function AssignmentsPage() {
         {canBuildBundles && (
           <>
             Bundles are built in{' '}
-            <Link to="/content/bundles" className="text-brand hover:underline">
+            <Link to="/content/bundles" className="text-brand underline underline-offset-2 hover:no-underline">
               Content Studio → Bundles
             </Link>
             .
