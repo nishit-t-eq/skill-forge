@@ -48,6 +48,7 @@ export function testConfig(overrides: Record<string, string> = {}): AppConfig {
     APP_BASE_URL: 'http://localhost:5173',
     AUTH_DEV_LOGIN: 'true',
     AUTH_RATE_LIMIT_PER_MINUTE: '1000',
+    REFRESH_RATE_LIMIT_PER_MINUTE: '1000',
     GOOGLE_CLIENT_ID: GOOGLE_CLIENT,
     GOOGLE_CLIENT_SECRET: 'test-secret',
     GOOGLE_REDIRECT_URI: 'http://localhost:3000/api/v1/auth/google/callback',

@@ -75,6 +75,26 @@ describe('AssetLibraryPage', () => {
     expect(await screen.findByText('No files match')).toBeInTheDocument();
   });
 
+  it('lists "Image" once in the type filter and shows PNG, JPEG and WebP files for it', async () => {
+    const fetchMock = renderPage(() =>
+      json([
+        asset('a1', 'Git basics.pdf'),
+        asset('a2', 'diagram.png', { kind: 'PNG', mimeType: 'image/png', pageCount: null }),
+        asset('a3', 'photo.jpg', { kind: 'JPEG', mimeType: 'image/jpeg', pageCount: null }),
+      ]),
+    );
+    await screen.findByText('Git basics.pdf');
+    const options = within(screen.getByLabelText('Type')).getAllByRole('option').map((o) => o.textContent);
+    expect(options.filter((o) => o === 'Image')).toHaveLength(1);
+    expect(new Set(options).size).toBe(options.length);
+    await userEvent.selectOptions(screen.getByLabelText('Type'), 'Image');
+    await vi.waitFor(() => expect(screen.queryByText('Git basics.pdf')).not.toBeInTheDocument());
+    expect(screen.getByText('diagram.png')).toBeInTheDocument();
+    expect(screen.getByText('photo.jpg')).toBeInTheDocument();
+    // Several kinds: the list is asked for without a kind and narrowed here.
+    expect(fetchMock.mock.calls.some(([u]) => /kind=(PNG|JPEG|WEBP)/.test(String(u)))).toBe(false);
+  });
+
   it('shows the server message when a published course still uses the file', async () => {
     renderPage((url, init) => {
       if (init?.method === 'DELETE')

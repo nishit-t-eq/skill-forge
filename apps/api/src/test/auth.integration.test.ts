@@ -4,6 +4,7 @@ import type Redis from 'ioredis';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { REDIS } from '../common/redis';
 import type { DB } from '../db/database';
+import { REUSE_GRACE_MAX } from '../modules/iam/refresh-store';
 import { bootApp, login, resetDatabase, testConfig } from './helpers';
 
 describe('authentication', () => {
@@ -60,17 +61,41 @@ describe('authentication', () => {
     expect(rotated).not.toBe(cookie);
     expect(first.body.accessToken).toBeTruthy();
 
-    // Within the grace window a second use is two tabs racing: refused, but nothing is revoked.
-    const race = await request(app.getHttpServer()).post('/api/v1/auth/refresh').set('cookie', cookie).expect(409);
-    expect(race.body.error.code).toBe('REFRESH_IN_PROGRESS');
-
     // After the grace window, replaying the consumed token is treated as theft:
     // it fails and kills the newer token in the same family too.
     const redis = app.get<Redis>(REDIS);
     const usedKeys = await redis.keys('sftest:rtused:*');
     for (const k of usedKeys) await redis.set(k.replace(/^sftest:/, ''), String(Date.now() - 60_000), 'KEEPTTL');
-    await request(app.getHttpServer()).post('/api/v1/auth/refresh').set('cookie', cookie).expect(401);
+    const replay = await request(app.getHttpServer()).post('/api/v1/auth/refresh').set('cookie', cookie).expect(401);
+    expect(replay.body.error.code).toBe('SESSION_ENDED');
     await request(app.getHttpServer()).post('/api/v1/auth/refresh').set('cookie', rotated).expect(401);
+  });
+
+  it('keeps the session when the page is reloaded before the new cookie was stored', async () => {
+    const { cookie } = await login(app, 'ravi');
+    // The first refresh rotates the token, but its answer never reaches the browser (reload mid-request).
+    const lost = await request(app.getHttpServer()).post('/api/v1/auth/refresh').set('cookie', cookie).expect(200);
+    const lostToken = (lost.headers['set-cookie'] as unknown as string[])[0]!.split(';')[0]!;
+    // The reloaded page sends the old cookie again within the grace window: it still works.
+    const again = await request(app.getHttpServer()).post('/api/v1/auth/refresh').set('cookie', cookie).expect(200);
+    expect(again.body.accessToken).toBeTruthy();
+    const next = (again.headers['set-cookie'] as unknown as string[])[0]!.split(';')[0]!;
+    expect(next).not.toBe(cookie);
+    expect(next).not.toBe(lostToken);
+    // The new token keeps working, and so does the family (nothing was revoked).
+    const later = await request(app.getHttpServer()).post('/api/v1/auth/refresh').set('cookie', next).expect(200);
+    expect(later.body.user.email).toMatch(/^ravi@/);
+  });
+
+  it('limits how often one old token works within the grace window', async () => {
+    const { cookie } = await login(app, 'sofia');
+    const statuses: number[] = [];
+    for (let i = 0; i < REUSE_GRACE_MAX + 2; i++) {
+      statuses.push((await request(app.getHttpServer()).post('/api/v1/auth/refresh').set('cookie', cookie)).status);
+    }
+    // The first use plus REUSE_GRACE_MAX repeats succeed; the next is refused without revoking anything.
+    expect(statuses.slice(0, REUSE_GRACE_MAX + 1).every((s) => s === 200)).toBe(true);
+    expect(statuses[REUSE_GRACE_MAX + 1]).toBe(409);
   });
 
   it('survives two tabs refreshing at the same moment', async () => {
@@ -79,10 +104,11 @@ describe('authentication', () => {
       request(app.getHttpServer()).post('/api/v1/auth/refresh').set('cookie', cookie),
       request(app.getHttpServer()).post('/api/v1/auth/refresh').set('cookie', cookie),
     ]);
-    expect([a.status, b.status].sort()).toEqual([200, 409]);
-    const winner = a.status === 200 ? a : b;
-    const next = (winner.headers['set-cookie'] as unknown as string[])[0]!.split(';')[0]!;
-    await request(app.getHttpServer()).post('/api/v1/auth/refresh').set('cookie', next).expect(200);
+    expect([a.status, b.status]).toEqual([200, 200]);
+    for (const r of [a, b]) {
+      const next = (r.headers['set-cookie'] as unknown as string[])[0]!.split(';')[0]!;
+      await request(app.getHttpServer()).post('/api/v1/auth/refresh').set('cookie', next).expect(200);
+    }
   });
 
   it('binds Google sign-in to the browser that started it', async () => {
@@ -153,6 +179,31 @@ describe('authentication', () => {
         statuses.push(r.status);
       }
       expect(statuses.slice(-1)[0]).toBe(429);
+    } finally {
+      await limited.close();
+    }
+  });
+
+  it('gives session refresh its own, larger bucket than sign-in', async () => {
+    const limited = await bootApp(testConfig({ AUTH_RATE_LIMIT_PER_MINUTE: '3', REFRESH_RATE_LIMIT_PER_MINUTE: '6' }));
+    try {
+      const server = limited.getHttpServer();
+      const ip = '203.0.113.77';
+      // Use up the sign-in bucket for this address.
+      for (let i = 0; i < 4; i++) await request(server).post('/api/v1/auth/dev-login').set('x-forwarded-for', ip).send({ email: 'nobody@skillforge.test' });
+      // Refresh from the same address still works, up to its own limit.
+      const statuses: number[] = [];
+      for (let i = 0; i < 7; i++) {
+        const r = await request(server).post('/api/v1/auth/refresh').set('x-forwarded-for', ip);
+        statuses.push(r.status);
+        if (i === 0) expect(r.headers['ratelimit-limit']).toBe('6');
+      }
+      expect(statuses.slice(0, 6).every((s) => s === 401)).toBe(true); // no cookie: not rate limited, just no session
+      expect(statuses[6]).toBe(429);
+      const again = await request(server).post('/api/v1/auth/refresh').set('x-forwarded-for', ip).expect(429);
+      // The web app waits this long before trying again instead of signing the person out.
+      expect(Number(again.headers['retry-after'])).toBeGreaterThanOrEqual(1);
+      expect(Number(again.headers['retry-after'])).toBeLessThanOrEqual(60);
     } finally {
       await limited.close();
     }

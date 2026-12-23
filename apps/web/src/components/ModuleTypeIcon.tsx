@@ -15,7 +15,7 @@ const RULES: [string, LucideIcon, string][] = [
   ['EXAM', ShieldCheck, 'Proctored exam'],
   ['FLASH', Layers, 'Flashcards'],
   ['PRACTICE', Target, 'Practice test'],
-  ['HOMEWORK', NotebookPen, 'Homework helper'],
+  ['HOMEWORK', NotebookPen, 'Homework'], // as in Content Studio (MODULE_TYPE_LABELS)
   ['GUIDED', Compass, 'Guided learning'],
   ['QUIZ', FileQuestion, 'Quiz'],
 ];

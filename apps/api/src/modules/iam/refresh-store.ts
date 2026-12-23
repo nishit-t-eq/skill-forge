@@ -14,14 +14,21 @@ export type RefreshOutcome =
   | { ok: true; record: RefreshRecord; token: string }
   | { ok: false; reason: 'unknown' | 'reused' | 'concurrent' };
 
-/** A second use this soon after the first is two tabs refreshing together, not theft. */
+/**
+ * A second use this soon after the first is two tabs refreshing together, or a page reloaded before the
+ * browser stored the new cookie, not theft. Within it the old token still works (a fresh token in the same
+ * family is issued); after it, a second use revokes the family.
+ */
 export const REUSE_GRACE_MS = 10_000;
+
+/** How many extra tokens one consumed token may yield within the grace window (reloads, tabs). */
+export const REUSE_GRACE_MAX = 5;
 
 const hash = (token: string) => createHash('sha256').update(token).digest('hex');
 
 /**
  * Opaque refresh tokens stored hashed in Redis, rotated on every use (ADR-003).
- * Re-using a rotated token revokes the whole session family.
+ * Re-using a rotated token after the grace window revokes the whole session family.
  */
 @Injectable()
 export class RefreshStore {
@@ -60,9 +67,16 @@ export class RefreshStore {
     const first = await this.redis.set(`rtused:${h}`, String(now), 'EX', this.ttlSeconds, 'NX');
     if (first !== 'OK') {
       const usedAt = Number(await this.redis.get(`rtused:${h}`));
-      if (Number.isFinite(usedAt) && now - usedAt < REUSE_GRACE_MS) return { ok: false, reason: 'concurrent' };
-      await this.revokeFamily(record.familyId);
-      return { ok: false, reason: 'reused' };
+      if (!Number.isFinite(usedAt) || now - usedAt >= REUSE_GRACE_MS) {
+        await this.revokeFamily(record.familyId);
+        return { ok: false, reason: 'reused' };
+      }
+      // Within the grace window: the answer to the first use may never have reached the browser (the page
+      // was reloaded mid-refresh), so the old token still works, a few times at most.
+      const graceKey = `rtgrace:${h}`;
+      const uses = await this.redis.incr(graceKey);
+      if (uses === 1) await this.redis.pexpire(graceKey, REUSE_GRACE_MS);
+      if (uses > REUSE_GRACE_MAX) return { ok: false, reason: 'concurrent' };
     }
     const next = await this.issue(record.userId, record.tenantId, record.familyId);
     return { ok: true, record, token: next };

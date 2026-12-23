@@ -75,7 +75,10 @@ export class PolicyGuard implements CanActivate {
   }
 }
 
-/** Per-minute limits for buckets with their own size; other buckets use AUTH_RATE_LIMIT_PER_MINUTE. */
+/**
+ * Per-minute limits for buckets with their own size; 'refresh' uses REFRESH_RATE_LIMIT_PER_MINUTE and
+ * other buckets AUTH_RATE_LIMIT_PER_MINUTE.
+ */
 const BUCKET_LIMITS: Record<string, number> = { upload: 30, 'email-test': 5, 'webhook-test': 10 };
 
 /** Fixed-window per-IP rate limit for routes marked @RateLimited (spec Section 16). */
@@ -96,10 +99,12 @@ export class RateLimitGuard implements CanActivate {
     const key = `rl:${bucket}:${req.ip ?? 'unknown'}:${windowId}`;
     const count = await this.redis.incr(key);
     if (count === 1) await this.redis.expire(key, 61);
-    const limit = BUCKET_LIMITS[bucket] ?? this.config.AUTH_RATE_LIMIT_PER_MINUTE;
+    const limit =
+      BUCKET_LIMITS[bucket] ?? (bucket === 'refresh' ? this.config.REFRESH_RATE_LIMIT_PER_MINUTE : this.config.AUTH_RATE_LIMIT_PER_MINUTE);
     res.setHeader('RateLimit-Limit', String(limit));
     res.setHeader('RateLimit-Remaining', String(Math.max(0, limit - count)));
     if (count > limit) {
+      res.setHeader('Retry-After', String(Math.max(1, 60 - Math.floor((Date.now() % 60000) / 1000))));
       throw new AppError(429, 'RATE_LIMITED', 'Too many attempts. Please wait a minute and try again.');
     }
     return true;

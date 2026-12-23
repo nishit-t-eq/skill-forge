@@ -535,6 +535,11 @@ made-up people and a year of activity). Steps and the latest result: [`loadtest/
 ## Sign-in
 - **Google** (production): set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `GOOGLE_HOSTED_DOMAIN`, and register `https://<SERVER_NAME>/api/v1/auth/google/callback` as a redirect address in the Google client. The redirect address is worked out from `SERVER_NAME`; set `GOOGLE_REDIRECT_URI` only to override it. Only accounts from the tenant's primary domain can sign in.
 - **Password** (fallback, ADR-015): on by default (`AUTH_PASSWORD_LOGIN=true`), so sign-in still works on a day Google is unavailable. Anyone can use it once an admin (Super Admin or L&D Admin) sets a temporary password for them on **Users & Roles**; it is shown once, works for 72 hours, and must be replaced at the first sign-in. Passwords need at least 12 characters. Five wrong passwords in a row lock the account for 15 minutes; an admin can unlock it sooner. Everyone can change their own password from the header. Every step is in the audit log; passwords never are. Set `AUTH_PASSWORD_LOGIN=false` to allow Google only.
+- **Staying signed in**: the session renews itself on each page load and every few minutes. Reloading a page while
+  it is still starting does not sign anyone out: for 10 seconds after a renewal the previous renewal still works
+  (a few times at most). Sign-in tries are limited to `AUTH_RATE_LIMIT_PER_MINUTE` (default 20) per network address
+  a minute; renewals have their own limit, `REFRESH_RATE_LIMIT_PER_MINUTE` (default 120), and when it is reached the
+  app waits and tries again instead of showing the sign-in page.
 - **Development login**: `AUTH_DEV_LOGIN=true`, accepted only when `NODE_ENV` is explicitly `development` or `test`. `NODE_ENV` defaults to `production`, so a missing setting fails closed.
 
 ## Deployment
@@ -591,7 +596,9 @@ useradd --system --home /opt/skillforge --shell /usr/sbin/nologin skillforge
 mkdir -p /opt/skillforge/releases /etc/skillforge/certs
 install -d -o skillforge -g skillforge -m 750 /var/lib/skillforge/files   # uploaded course files
 usermod -aG skillforge www-data   # lets nginx read the built web app
+systemctl reload nginx            # nginx workers pick up the new group only after a reload
 ```
+Without that reload the site answers **500** and the nginx error log says "Permission denied" on `index.html`.
 
 **3. Prepare MySQL and Redis**
 ```sql
@@ -599,7 +606,9 @@ CREATE DATABASE skillforge CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 CREATE USER 'skillforge'@'127.0.0.1' IDENTIFIED BY '<openssl rand -hex 32>';
 GRANT ALL PRIVILEGES ON skillforge.* TO 'skillforge'@'127.0.0.1';
 ```
-In `/etc/mysql/mysql.conf.d/mysqld.cnf` keep binary logs for point-in-time recovery (`binlog_expire_logs_seconds = 1209600`).
+**Binary logs (do not skip):** in `/etc/mysql/mysql.conf.d/mysqld.cnf`, under `[mysqld]`, add
+`binlog_expire_logs_seconds = 1209600` (14 days). Ubuntu's default is 30 days; point-in-time recovery and the backup
+plan (runbook sections 1 and 6) assume 14.
 In `/etc/redis/redis.conf` set `requirepass <openssl rand -hex 32>` and keep `bind 127.0.0.1 -::1`, then `systemctl restart mysql redis-server`.
 
 **4. Write the settings file**
@@ -614,13 +623,21 @@ The storage limits (`STORAGE_MIN_FREE_MB`, `STORAGE_QUOTA_GB`, `STORAGE_PURGE_AF
 are optional; the example file lists their defaults.
 Keep `NODE_ENV=production` and `HOST=127.0.0.1`: only nginx is reachable from the network.
 
+*Trial install on one port, no TLS.* For a trial or local install served on another port or on plain `http`
+(for example `http://skillforge-trial:8088`), also set `APP_BASE_URL=http://<host>:<port>` (no trailing slash).
+SkillForge accepts sign-in only from that exact address and builds its links from it; with only `SERVER_NAME` set it
+assumes `https://<SERVER_NAME>` and sign-in is refused with "Request origin is not allowed". With an `http://` address
+the session cookie is sent without `Secure` (`COOKIE_SECURE` overrides this; leave it unset). Change the `listen`
+lines of the rendered nginx site to the port you use. `set-server-name.sh` comments `APP_BASE_URL` out again when it
+runs, because a real server name means a real https site.
+
 **5. Build a release** (on a build machine, or on the server itself if it has internet access: Linux, same CPU type as the server, Node.js 22, pnpm 10)
 ```bash
 deploy/without-docker/build-release.sh            # version defaults to the short commit id
 ```
 This writes `release/skillforge-<version>.tar.gz` and a `.sha256` file. The archive holds `api/` (compiled API and worker,
 production dependencies, migrations), `web/` (built web app) and `deploy/` (nginx template, systemd units, settings example,
-`activate-release.sh`, `backup.sh`). Copy the archive and its `.sha256` file to the server and check it: `sha256sum -c skillforge-<version>.tar.gz.sha256`.
+`activate-release.sh`, `backup.sh`). Copy the archive and its `.sha256` file to the server and check it, in the folder that holds both: `sha256sum -c skillforge-<version>.tar.gz.sha256`.
 
 **6. Install the systemd services** (once; take the files from the release's `deploy/` folder)
 ```bash
@@ -660,8 +677,15 @@ Run the same command again whenever the name changes (runbook: "Change the serve
 - Roll back the code: `activate-release.sh --rollback` (swaps `current` and `previous`). Migrations are additive, so the previous release still works with the newer schema.
 - Old releases stay in `/opt/skillforge/releases/`; delete all but the last three from time to time.
 
-**Backups**: add to root's crontab (`/etc/skillforge/mysql-backup.cnf`, mode 600, holds a `[client]` user and password).
-The script dumps the database and copies the uploaded files to `/var/backups/skillforge/files/`:
+**Backups**: add to root's crontab. `/etc/skillforge/mysql-backup.cnf` (mode 600) holds a `[client]` user and
+password; the SkillForge database user is **not** enough (the dump needs `RELOAD`). Use `root`, or a backup user:
+```sql
+CREATE USER 'sf_backup'@'localhost' IDENTIFIED BY '<openssl rand -hex 32>';
+GRANT SELECT, SHOW VIEW, TRIGGER, LOCK TABLES ON skillforge.* TO 'sf_backup'@'localhost';
+GRANT RELOAD, PROCESS, REPLICATION CLIENT, SHOW_ROUTINE ON *.* TO 'sf_backup'@'localhost';
+```
+The script takes the database name from `DATABASE_URL` in the settings file, dumps it and copies the uploaded files
+to `/var/backups/skillforge/files/`. If the dump fails it keeps nothing, prints `BACKUP FAILED` and exits non-zero:
 ```
 15 1 * * *  BACKUP_MODE=host /opt/skillforge/current/deploy/backup.sh
 ```

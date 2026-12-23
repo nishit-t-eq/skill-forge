@@ -157,7 +157,7 @@ export class AuthController {
     const outcome = await this.refresh.rotate(token);
     if (!outcome.ok) {
       if (outcome.reason === 'concurrent') {
-        // Another tab just rotated this token; the browser already holds the new cookie.
+        // The old token was already used several times within the grace window (many tabs or reloads at once).
         throw new AppError(409, 'REFRESH_IN_PROGRESS', 'Session is being refreshed in another tab. Please retry.');
       }
       res.clearCookie(REFRESH_COOKIE, this.cookieOptions());

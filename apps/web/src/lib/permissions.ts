@@ -1,4 +1,4 @@
-import { hasPermission, ROLE_CODES, type Permission, type RoleCode } from '@skillforge/shared';
+import { hasPermission, ROLE_CODES, ROLE_NAMES, type Permission, type RoleCode } from '@skillforge/shared';
 import { useAuthStore } from './authStore';
 
 /** True when the signed-in user holds `permission`. */
@@ -12,9 +12,9 @@ export function primaryRole(roles: readonly RoleCode[]): RoleCode | null {
   return ROLE_CODES.find((r) => roles.includes(r)) ?? null;
 }
 
+/** The role as people read it ("L&D Admin", "Employee"), not the code. */
 export function roleLabel(role: RoleCode | null): string {
-  if (!role) return 'USER';
-  return role === 'LND_ADMIN' ? 'L&D ADMIN' : role.replace(/_/g, ' ');
+  return role ? ROLE_NAMES[role] : 'User';
 }
 
 const NO_PERMISSIONS: readonly string[] = Object.freeze([]);

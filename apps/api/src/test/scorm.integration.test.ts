@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DB } from '../db/database';
 import { buildZip } from '../modules/scorm/zip-writer';
 import { starterTemplateDir, starterZip } from '../seed/demo-scorm';
-import { bootApp, login, resetDatabase, TEST_FILE_DIR } from './helpers';
+import { bootApp, login, resetDatabase, TEST_FILE_DIR, testConfig } from './helpers';
 import { enroll } from './learning-fixtures';
 
 /** SCORM player (ADR-026): upload, publish, launch, package files, commits and completion. */
@@ -110,7 +110,11 @@ describe('SCORM courses', () => {
     expect(page.headers['x-content-type-options']).toBe('nosniff');
     expect(page.headers['content-type']).toMatch(/text\/html/);
     expect(page.headers['set-cookie']).toBeUndefined();
-    expect(page.text).toMatch(/"parentOrigin":"http:\/\/127\.0\.0\.1:\d+"/);
+    // The player posts to the app's own origin from APP_BASE_URL, not to whatever the Host header says.
+    expect(page.text).toContain('"parentOrigin":"http://localhost:5173"');
+    expect(page.headers['content-security-policy']).toContain('frame-ancestors \'self\' http://localhost:5173');
+    const proxied = await http().get(launch.launchUrl).set('host', 'localhost').expect(200);
+    expect(proxied.text).toContain('"parentOrigin":"http://localhost:5173"');
     expect(page.text).toContain('"cmi.entry":"ab-initio"');
     expect(page.text.indexOf('API_1484_11')).toBeLessThan(page.text.indexOf('scorm-api-wrapper.js'));
 
@@ -125,6 +129,17 @@ describe('SCORM courses', () => {
     await http().get('/api/v1/scorm/play/not-a-token/index.html').expect(404);
     const forged = launch.launchUrl.replace(/play\/[^.]+\.[^.]+\.([^/]+)/, 'play/eyJhbGciOiJIUzI1NiJ9.eyJ4IjoxfQ.$1');
     await http().get(forged).expect(404);
+  });
+
+  it('on a site with a non-standard port, the player posts to that port even when the proxy drops it from Host', async () => {
+    const onPort = await bootApp(testConfig({ APP_BASE_URL: 'http://localhost:8088' }));
+    try {
+      const page = await request(onPort.getHttpServer()).get(launch.launchUrl).set('host', 'localhost').expect(200);
+      expect(page.text).toContain('"parentOrigin":"http://localhost:8088"');
+      expect(page.headers['content-security-policy']).toContain('frame-ancestors \'self\' http://localhost:8088');
+    } finally {
+      await onPort.close();
+    }
   });
 
   it('refuses a commit from another person with 404', async () => {

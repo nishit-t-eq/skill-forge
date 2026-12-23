@@ -80,6 +80,9 @@ const schema = z.object({
   // Hour of the day (UTC) after which the nightly run starts.
   GOOGLE_DIRECTORY_SYNC_HOUR_UTC: z.coerce.number().int().min(0).max(23).default(2),
   AUTH_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(20),
+  // Session refresh (every page load and every few minutes) has its own, larger bucket per address, so an
+  // office behind one internet address is not signed out by the sign-in limit.
+  REFRESH_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(120),
   HOST: z.string().default('0.0.0.0'),
   // Which proxies may set X-Forwarded-For. Default: private networks only (nginx in the Docker network).
   TRUST_PROXY: z.string().default('loopback, linklocal, uniquelocal'),

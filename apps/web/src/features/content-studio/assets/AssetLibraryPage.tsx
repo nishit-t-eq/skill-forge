@@ -26,6 +26,16 @@ export const assetKeys = {
   storage: ['assets', 'storage'] as const,
 };
 
+/**
+ * Choices of the Type filter: one per label, so PNG, JPEG and WebP show once as "Image". A choice with one
+ * kind is filtered by the server; one with several (images) lists all files and keeps those kinds.
+ */
+export const KIND_FILTERS: { value: string; label: string; kinds: AssetKind[] }[] = (() => {
+  const byLabel = new Map<string, AssetKind[]>();
+  for (const k of ASSET_KINDS) byLabel.set(ASSET_KIND_LABELS[k], [...(byLabel.get(ASSET_KIND_LABELS[k]) ?? []), k]);
+  return [...byLabel].map(([label, kinds]) => ({ value: kinds.length === 1 ? kinds[0]! : label.toUpperCase(), label, kinds }));
+})();
+
 /** Uploads sent at once; the rest wait their turn. The server allows 3 per person by default. */
 export const PARALLEL_UPLOADS = 3;
 
@@ -58,7 +68,9 @@ function detail(a: AssetItem): string {
 export function AssetLibraryPage() {
   const queryClient = useQueryClient();
   const [q, setQ] = useState('');
-  const [kind, setKind] = useState<AssetKind | ''>('');
+  const [kind, setKind] = useState('');
+  const filter = KIND_FILTERS.find((f) => f.value === kind);
+  const serverKind = filter?.kinds.length === 1 ? filter.kinds[0] : undefined;
   const [uploads, setUploads] = useState<UploadRow[]>([]);
   const [dragging, setDragging] = useState(false);
   const [preview, setPreview] = useState<AssetItem | null>(null);
@@ -68,7 +80,8 @@ export function AssetLibraryPage() {
 
   const list = useQuery({
     queryKey: assetKeys.list(q, kind),
-    queryFn: ({ signal }) => api.get<AssetItem[]>('/assets', { q: q.trim() || undefined, kind: kind || undefined }, signal),
+    queryFn: ({ signal }) => api.get<AssetItem[]>('/assets', { q: q.trim() || undefined, kind: serverKind }, signal),
+    select: (items) => (filter && !serverKind ? items.filter((a) => filter.kinds.includes(a.kind)) : items),
   });
 
   const storage = useQuery({
@@ -228,11 +241,11 @@ export function AssetLibraryPage() {
             <label htmlFor={ids.kind} className="text-sm font-medium text-fg-secondary">
               Type
             </label>
-            <select id={ids.kind} className={inputClass} value={kind} onChange={(e) => setKind(e.target.value as AssetKind | '')}>
+            <select id={ids.kind} className={inputClass} value={kind} onChange={(e) => setKind(e.target.value)}>
               <option value="">All types</option>
-              {ASSET_KINDS.map((k) => (
-                <option key={k} value={k}>
-                  {ASSET_KIND_LABELS[k]}
+              {KIND_FILTERS.map((f) => (
+                <option key={f.value} value={f.value}>
+                  {f.label}
                 </option>
               ))}
             </select>

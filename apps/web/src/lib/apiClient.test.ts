@@ -1,5 +1,5 @@
 import { makeUser } from '@/test/session';
-import { api, ApiError } from './apiClient';
+import { api, ApiError, REFRESH_RATE_LIMIT_BACKOFF_MS } from './apiClient';
 import { useAuthStore } from './authStore';
 
 function json(status: number, body: unknown): Response {
@@ -59,6 +59,54 @@ describe('apiClient', () => {
     await expect(api.get('/bundles')).rejects.toBeInstanceOf(ApiError);
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(useAuthStore.getState().status).toBe('anonymous');
+  });
+
+  it('treats a 429 on refresh as "try again shortly", not as signed out', async () => {
+    vi.useFakeTimers();
+    try {
+      const user = makeUser('MANAGER');
+      fetchMock
+        .mockResolvedValueOnce(json(401, { error: { code: 'UNAUTHORIZED', message: 'expired' } }))
+        .mockResolvedValueOnce(json(429, { error: { code: 'RATE_LIMITED', message: 'Too many attempts.' } }))
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ error: { code: 'RATE_LIMITED', message: 'Too many attempts.' } }), {
+            status: 429,
+            headers: { 'Content-Type': 'application/json', 'Retry-After': '3' },
+          }),
+        )
+        .mockResolvedValueOnce(json(200, { accessToken: 'new-token', user }))
+        .mockResolvedValueOnce(json(200, [{ id: 'b1' }]));
+
+      const pending = api.get<{ id: string }[]>('/bundles');
+      await vi.advanceTimersByTimeAsync(REFRESH_RATE_LIMIT_BACKOFF_MS[0]!);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(useAuthStore.getState().status).toBe('authenticated');
+      // The second 429 says Retry-After: 3 seconds.
+      await vi.advanceTimersByTimeAsync(2999);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(pending).resolves.toEqual([{ id: 'b1' }]);
+      expect(useAuthStore.getState().accessToken).toBe('new-token');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('gives up only after about a minute of 429s on refresh', async () => {
+    vi.useFakeTimers();
+    try {
+      fetchMock.mockResolvedValueOnce(json(401, { error: { code: 'UNAUTHORIZED', message: 'expired' } }));
+      fetchMock.mockImplementation(async () => json(429, { error: { code: 'RATE_LIMITED', message: 'Too many attempts.' } }));
+      const pending = api.get('/bundles').catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(useAuthStore.getState().status).toBe('authenticated');
+      await vi.advanceTimersByTimeAsync(40_000);
+      expect(await pending).toBeInstanceOf(ApiError);
+      expect(fetchMock).toHaveBeenCalledTimes(2 + REFRESH_RATE_LIMIT_BACKOFF_MS.length);
+      expect(useAuthStore.getState().status).toBe('anonymous');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('parses the error envelope including details', async () => {

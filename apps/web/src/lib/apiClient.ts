@@ -75,25 +75,48 @@ function withCrossTabLock<T>(fn: () => Promise<T>): Promise<T> {
   return locks ? (locks.request('sf-refresh', () => fn()) as Promise<T>) : fn();
 }
 
-async function doRefresh(attempt = 0): Promise<SessionResponse | null> {
+/** Waits between refresh tries after a 429 when the server sends no Retry-After (about a minute in all). */
+export const REFRESH_RATE_LIMIT_BACKOFF_MS = [1000, 2000, 4000, 8000, 15000, 30000];
+const MAX_RETRY_AFTER_MS = 60_000;
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function retryAfterMs(res: Response, fallback: number): number {
+  const seconds = Number(res.headers.get('Retry-After'));
+  return Number.isFinite(seconds) && seconds > 0 ? Math.min(seconds * 1000, MAX_RETRY_AFTER_MS) : fallback;
+}
+
+async function doRefresh(): Promise<SessionResponse | null> {
+  let busy = 0;
+  let limited = 0;
   try {
-    const res = await fetch(`${API_BASE}/auth/refresh`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: { Accept: 'application/json' },
-    });
-    // 409: another tab rotated the token a moment ago; the browser now has the new cookie.
-    if (res.status === 409 && attempt < 2) {
-      await new Promise((r) => setTimeout(r, 300));
-      return doRefresh(attempt + 1);
+    for (;;) {
+      const res = await fetch(`${API_BASE}/auth/refresh`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { Accept: 'application/json' },
+      });
+      // 409: many tabs or reloads used the same token at once; try again in a moment.
+      if (res.status === 409 && busy < 2) {
+        busy += 1;
+        await sleep(300);
+        continue;
+      }
+      // 429: too many refreshes from this network address (an office behind one address). The session is
+      // still fine: wait and try again rather than signing the person out.
+      if (res.status === 429 && limited < REFRESH_RATE_LIMIT_BACKOFF_MS.length) {
+        await sleep(retryAfterMs(res, REFRESH_RATE_LIMIT_BACKOFF_MS[limited]!));
+        limited += 1;
+        continue;
+      }
+      if (!res.ok) {
+        useAuthStore.getState().clear();
+        return null;
+      }
+      const session = (await parseBody(res)) as SessionResponse;
+      useAuthStore.getState().setSession(session.accessToken, session.user);
+      return session;
     }
-    if (!res.ok) {
-      useAuthStore.getState().clear();
-      return null;
-    }
-    const session = (await parseBody(res)) as SessionResponse;
-    useAuthStore.getState().setSession(session.accessToken, session.user);
-    return session;
   } catch {
     useAuthStore.getState().clear();
     return null;

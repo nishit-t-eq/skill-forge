@@ -124,6 +124,19 @@ describe('flashcard player', () => {
     expect(await screen.findByText('2 of 3 cards learned (3 needed)')).toBeInTheDocument();
   });
 
+  it('after the course is passed, offers practice instead of "Continue"', async () => {
+    const user = userEvent.setup();
+    const cards = [{ key: 'card-0001', front: 'Price objection', back: 'Ask what they compare it with', hint: null, imageAssetId: null }];
+    renderPlayer((url) => {
+      if (url.endsWith('/flashcards/session')) return json({ cards, summary: summary(3) });
+      return json(base('FLASHCARDS', { status: 'PASSED', progressPct: 100, flashcards: summary(3) }));
+    });
+    expect(await screen.findByText(/Course passed\. All the cards needed are learned\./)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Continue|Start session/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Practice again/ }));
+    expect(await screen.findByLabelText(/Card 1 of 1/)).toBeInTheDocument();
+  });
+
   it('explains why the deck is locked', async () => {
     renderPlayer(() => json(base('FLASHCARDS', { flashcards: { ...summary(0), lockedReason: 'Finish the main content first: notes.pdf (0% of 100%).' } })));
     expect(await screen.findByText('Finish the main content first: notes.pdf (0% of 100%).')).toBeInTheDocument();

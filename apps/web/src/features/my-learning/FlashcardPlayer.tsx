@@ -5,7 +5,7 @@ import type {
   LearnerFlashcardSummary,
 } from '@skillforge/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Layers, Lightbulb, Lock, Play } from 'lucide-react';
+import { CircleCheck, Layers, Lightbulb, Lock, Play, RotateCcw } from 'lucide-react';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
@@ -57,6 +57,16 @@ export function FlashcardsCard({
           <Lock size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
           {s.lockedReason}
         </p>
+      ) : e.status === 'PASSED' ? (
+        // The course is done, so there is nothing to continue; the deck stays open for practice.
+        <div className="space-y-2">
+          <p className="flex items-center gap-2 text-sm font-medium text-fg">
+            <CircleCheck size={16} className="text-brand" aria-hidden="true" /> Course passed. All the cards needed are learned.
+          </p>
+          <Button variant="secondary" disabled={starting} onClick={onStart}>
+            <RotateCcw size={14} aria-hidden="true" /> Practice again
+          </Button>
+        </div>
       ) : (
         <Button variant="primary" disabled={starting} onClick={onStart}>
           <Play size={14} aria-hidden="true" />{' '}

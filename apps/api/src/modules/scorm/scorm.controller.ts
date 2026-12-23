@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import type { Actor, RequestMeta } from '../../common/actor';
 import { NoAuditNeeded } from '../../common/audit-context';
 import { AppError } from '../../common/errors';
+import { CONFIG, type AppConfig } from '../../config/config';
 import { CurrentActor, Public, RateLimited, ReqMeta, RequirePermission } from '../../common/decorators';
 import { parse } from '../../common/zod';
 import { AssetService, TOO_MANY_UPLOADS_MESSAGE } from '../content/asset.service';
@@ -100,10 +101,20 @@ export class ScormLearnerController {
  */
 @Controller('scorm')
 export class ScormContentController {
+  /**
+   * The app's own origin, which the player frame posts SCORM data to. Taken from APP_BASE_URL (or the
+   * server name), never from the Host header: nginx may drop a non-standard port from it, and the
+   * browser then refuses every message, so nothing would be saved.
+   */
+  private readonly appOrigin: string;
+
   constructor(
     private readonly player: ScormPlayerService,
     @Inject(FILE_STORAGE) private readonly storage: FileStorage,
-  ) {}
+    @Inject(CONFIG) config: AppConfig,
+  ) {
+    this.appOrigin = new URL(config.APP_BASE_URL).origin;
+  }
 
   @Public()
   @Get('play/:token/*path')
@@ -124,7 +135,7 @@ export class ScormContentController {
     } catch {
       return notFound();
     }
-    const origin = `${req.protocol}://${req.get('host') ?? ''}`;
+    const origin = this.appOrigin;
     for (const [h, v] of Object.entries(packageHeaders(origin))) res.setHeader(h, v);
     res.setHeader('Content-Type', mimeFor(path));
     if (isHtml(path) && size <= MAX_INJECT_BYTES) {
