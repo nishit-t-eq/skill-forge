@@ -16,7 +16,7 @@ import {
 import type { Kysely } from 'kysely';
 import type { Actor, RequestMeta } from '../../common/actor';
 import { AppError } from '../../common/errors';
-import { toUowActor, UnitOfWork } from '../../common/unit-of-work';
+import { toUowActor, UnitOfWork, type UowContext } from '../../common/unit-of-work';
 import { DB } from '../../db/database';
 import { newId } from '../../db/ids';
 import type { BlockType, Database, ModuleType } from '../../db/types';
@@ -36,7 +36,7 @@ export function planCourseDays<T>(days: string[], courses: T[]): { date: string;
   return days.map((date, i) => ({ date, course: courses[Math.min(courses.length - 1, Math.floor((i * courses.length) / days.length))]! }));
 }
 
-interface BundleCourse {
+export interface BundleCourse {
   courseId: string;
   title: string;
   versionId: string;
@@ -47,7 +47,10 @@ interface BundleCourse {
   maxAttempts: number | null;
 }
 
-const fmt = (h: number) => `${roundHours(h)}h`;
+/** What the scheduler needs of a course: its hours (null = not set) and whether it is required. */
+export type PlanCourse = Pick<BundleCourse, 'courseId' | 'hours' | 'isRequired'>;
+
+export const fmt = (h: number) => `${roundHours(h)}h`;
 
 @Injectable()
 export class AssignmentService {
@@ -92,121 +95,141 @@ export class AssignmentService {
     for (const id of assigneeIds) await this.scope.assertCanActOnUser(actor, id);
     const { bundle, courses } = await this.loadBundle(actor, input.bundleId);
     const days = await this.searchDays(actor.tenantId, input.startDate);
-    const hours = roundHours(input.hoursPerDay);
 
     return this.uow.run(toUowActor(actor), meta, async (ctx) => {
       const ids: string[] = [];
       const results: AssignmentResult[] = [];
       for (const assigneeId of assigneeIds) {
-        // Lock the employee row so two managers cannot overbook the same day concurrently.
-        const user = await ctx.tx
-          .selectFrom('users')
-          .select(['id', 'full_name', 'status'])
-          .where('id', '=', assigneeId)
-          .where('tenant_id', '=', actor.tenantId)
-          .where('deleted_at', 'is', null)
-          .forUpdate()
-          .executeTakeFirst();
-        if (!user || user.status !== 'ACTIVE') throw AppError.unprocessable('ASSIGNEE_INACTIVE', 'This employee is not active.');
-
-        const { preview, blocks } = await this.planFor(ctx.tx, actor.tenantId, user.id, user.full_name, days, courses, input);
-        if (preview.shortfallHours > 0) {
-          throw AppError.unprocessable(
-            'NOT_ENOUGH_BENCH_TIME',
-            preview.scheduledHours === 0
-              ? `${user.full_name} has no bench time in the ${EFFORT_SEARCH_WEEKS} weeks from ${input.startDate}. Choose another start date or fewer hours.`
-              : `Only ${fmt(preview.scheduledHours)} of ${fmt(preview.requiredHours)} fit into ${user.full_name}'s bench time by ${preview.searchedUntil}. Nobody was assigned.`,
-            { userId: assigneeId, scheduledHours: preview.scheduledHours, requiredHours: preview.requiredHours },
-          );
-        }
-
-        const assignmentId = newId();
-        ids.push(assignmentId);
-        await ctx.tx
-          .insertInto('assignments')
-          .values({
-            id: assignmentId,
-            tenant_id: actor.tenantId,
-            assignee_id: assigneeId,
-            assigned_by_id: actor.userId,
-            bundle_id: bundle.id,
-            reason: input.reason,
-            priority: input.priority,
-            start_date: input.startDate,
-            due_date: input.dueDate ?? null,
-            end_date: preview.finishDate,
-            scheduled_hours_per_day: hours,
-          })
-          .execute();
-        await ctx.tx
-          .insertInto('enrollments')
-          .values(
-            courses.map((c) => ({
-              id: newId(),
-              assignment_id: assignmentId,
-              course_id: c.courseId,
-              course_version_id: c.versionId,
-              allowed_attempts: c.maxAttempts,
-            })),
-          )
-          .execute();
-        if (blocks.length > 0) {
-          const typeOf = new Map(courses.map((c) => [c.courseId, blockTypeFor(c.moduleType)]));
-          await ctx.tx
-            .insertInto('learning_schedule_blocks')
-            .values(
-              blocks.map((b) => ({
-                id: newId(),
-                tenant_id: actor.tenantId,
-                user_id: assigneeId,
-                assignment_id: assignmentId,
-                course_id: b.courseId,
-                schedule_date: b.date,
-                planned_hours: b.hours,
-                block_type: typeOf.get(b.courseId)!,
-                created_by: actor.userId,
-              })),
-            )
-            .execute();
-        }
-        await ctx.emit({
-          aggregateType: 'assignment',
-          aggregateId: assignmentId,
-          eventType: 'assignment.created',
-          payload: {
-            assigneeId,
-            bundleId: bundle.id,
-            reason: input.reason,
-            startDate: input.startDate,
-            dueDate: input.dueDate ?? null,
-            finishDate: preview.finishDate,
-            hoursPerDay: hours,
-            requiredHours: preview.requiredHours,
-          },
-        });
-        await ctx.audit({
-          action: 'assignment.create',
-          resourceType: 'assignment',
-          resourceId: assignmentId,
-          details: {
-            assigneeId,
-            bundle: bundle.title,
-            hoursPerDay: hours,
-            requiredHours: preview.requiredHours,
-            bookedDays: preview.bookedDays,
-            startDate: input.startDate,
-            finishDate: preview.finishDate,
-            dueDate: input.dueDate ?? null,
-            lateForDue: preview.lateForDue,
-          },
-        });
-        results.push({ ...preview, assignmentId });
+        const result = await this.insertAssignment(ctx, actor, assigneeId, bundle, courses, days, input);
+        ids.push(result.assignmentId);
+        results.push(result);
       }
       return { assignmentIds: ids, results };
     });
   }
 
-  private async loadBundle(actor: Actor, bundleId: string): Promise<{ bundle: { id: string; title: string }; courses: BundleCourse[] }> {
+  /**
+   * Creates one assignment inside the caller's unit of work: locks the person, plans the required hours
+   * into bench time (refusing when they do not fit), writes the assignment, enrollments and blocks, and
+   * records the event and audit entry. Also used by reassign (ADR-030).
+   */
+  async insertAssignment(
+    ctx: UowContext,
+    actor: Actor,
+    assigneeId: string,
+    bundle: { id: string; title: string },
+    courses: BundleCourse[],
+    days: string[],
+    input: Pick<CreateAssignmentInput, 'reason' | 'priority' | 'startDate' | 'dueDate' | 'hoursPerDay'>,
+    extraAudit: Record<string, unknown> = {},
+  ): Promise<AssignmentResult> {
+    const hours = roundHours(input.hoursPerDay);
+    // Lock the employee row so two managers cannot overbook the same day concurrently.
+    const user = await ctx.tx
+      .selectFrom('users')
+      .select(['id', 'full_name', 'status'])
+      .where('id', '=', assigneeId)
+      .where('tenant_id', '=', actor.tenantId)
+      .where('deleted_at', 'is', null)
+      .forUpdate()
+      .executeTakeFirst();
+    if (!user || user.status !== 'ACTIVE') throw AppError.unprocessable('ASSIGNEE_INACTIVE', 'This employee is not active.');
+
+    const { preview, blocks } = await this.planFor(ctx.tx, actor.tenantId, user.id, user.full_name, days, courses, input);
+    if (preview.shortfallHours > 0) {
+      throw AppError.unprocessable(
+        'NOT_ENOUGH_BENCH_TIME',
+        preview.scheduledHours === 0
+          ? `${user.full_name} has no bench time in the ${EFFORT_SEARCH_WEEKS} weeks from ${input.startDate}. Choose another start date or fewer hours.`
+          : `Only ${fmt(preview.scheduledHours)} of ${fmt(preview.requiredHours)} fit into ${user.full_name}'s bench time by ${preview.searchedUntil}. Nobody was assigned.`,
+        { userId: assigneeId, scheduledHours: preview.scheduledHours, requiredHours: preview.requiredHours },
+      );
+    }
+
+    const assignmentId = newId();
+    await ctx.tx
+      .insertInto('assignments')
+      .values({
+        id: assignmentId,
+        tenant_id: actor.tenantId,
+        assignee_id: assigneeId,
+        assigned_by_id: actor.userId,
+        bundle_id: bundle.id,
+        reason: input.reason,
+        priority: input.priority,
+        start_date: input.startDate,
+        due_date: input.dueDate ?? null,
+        end_date: preview.finishDate,
+        scheduled_hours_per_day: hours,
+      })
+      .execute();
+    await ctx.tx
+      .insertInto('enrollments')
+      .values(
+        courses.map((c) => ({
+          id: newId(),
+          assignment_id: assignmentId,
+          course_id: c.courseId,
+          course_version_id: c.versionId,
+          allowed_attempts: c.maxAttempts,
+        })),
+      )
+      .execute();
+    if (blocks.length > 0) {
+      const typeOf = new Map(courses.map((c) => [c.courseId, blockTypeFor(c.moduleType)]));
+      await ctx.tx
+        .insertInto('learning_schedule_blocks')
+        .values(
+          blocks.map((b) => ({
+            id: newId(),
+            tenant_id: actor.tenantId,
+            user_id: assigneeId,
+            assignment_id: assignmentId,
+            course_id: b.courseId,
+            schedule_date: b.date,
+            planned_hours: b.hours,
+            block_type: typeOf.get(b.courseId)!,
+            created_by: actor.userId,
+          })),
+        )
+        .execute();
+    }
+    await ctx.emit({
+      aggregateType: 'assignment',
+      aggregateId: assignmentId,
+      eventType: 'assignment.created',
+      payload: {
+        assigneeId,
+        bundleId: bundle.id,
+        reason: input.reason,
+        startDate: input.startDate,
+        dueDate: input.dueDate ?? null,
+        finishDate: preview.finishDate,
+        hoursPerDay: hours,
+        requiredHours: preview.requiredHours,
+      },
+    });
+    await ctx.audit({
+      action: 'assignment.create',
+      resourceType: 'assignment',
+      resourceId: assignmentId,
+      details: {
+        assigneeId,
+        bundle: bundle.title,
+        hoursPerDay: hours,
+        requiredHours: preview.requiredHours,
+        bookedDays: preview.bookedDays,
+        startDate: input.startDate,
+        finishDate: preview.finishDate,
+        dueDate: input.dueDate ?? null,
+        lateForDue: preview.lateForDue,
+        ...extraAudit,
+      },
+    });
+    return { ...preview, assignmentId };
+  }
+
+  async loadBundle(actor: Actor, bundleId: string): Promise<{ bundle: { id: string; title: string }; courses: BundleCourse[] }> {
     const bundle = await this.db
       .selectFrom('bundles')
       .select(['id', 'title'])
@@ -250,19 +273,20 @@ export class AssignmentService {
   }
 
   /** Working days (Monday to Friday, not public holidays) in the 26-week search window. */
-  private async searchDays(tenantId: string, startDate: string): Promise<string[]> {
+  async searchDays(tenantId: string, startDate: string): Promise<string[]> {
     const last = addDays(startDate, EFFORT_SEARCH_WEEKS * 7 - 1);
     return workingDaysBetween(startDate, last, await this.holidays.dateSet(tenantId, startDate, last));
   }
 
-  private async planFor(
+  /** Plans the required courses' hours into the person's free bench time on the given days. */
+  async planFor(
     db: Kysely<Database>,
     tenantId: string,
     userId: string,
     fullName: string,
     days: string[],
-    courses: BundleCourse[],
-    input: CreateAssignmentInput,
+    courses: PlanCourse[],
+    input: { hoursPerDay: number; dueDate?: string | null },
   ): Promise<{ preview: EffortPreview; blocks: EffortBlock[] }> {
     const [capacity, allocs, existing] = await Promise.all([
       this.patterns.capacityMap(tenantId, [userId], days, db),

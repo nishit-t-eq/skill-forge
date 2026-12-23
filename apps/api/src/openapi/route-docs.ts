@@ -49,7 +49,7 @@ export const TAGS: Record<string, { name: string; description: string }> = {
   },
   delivery: {
     name: 'Assignments',
-    description: 'Assigning bundles and the learner’s list of assignments.',
+    description: 'Assigning bundles, the Assignments page (list, cancel, change, reassign, mark complete) and the learner’s list of assignments.',
   },
   content: {
     name: 'Content Studio',
@@ -254,6 +254,32 @@ export const ROUTE_DOCS: Record<string, RouteDoc> = {
     response: 'CreateAssignmentResponse',
   },
   'GET /api/v1/me/assignments': { summary: 'My assignments' },
+  'GET /api/v1/assignments': {
+    summary: 'List assignments (Assignments page)',
+    description:
+      'Assignments of people in the viewer’s scope, with progress per row and what the viewer may do. Filters: `q` (name, email or employee code), `personId`, `bundleId`, `courseId`, `status` (`ACTIVE`, `COMPLETED`, `CANCELLED`, `EXPIRED` or `OVERDUE`), `dueFrom`, `dueTo`, `managerId`, `departmentId`. Paged in the database: `page` (from 1) and `pageSize` (1 to 100, default 25). Soonest due first.',
+  },
+  'GET /api/v1/assignments/filter-options': { summary: 'People, managers, departments, bundles and courses for the assignment filters' },
+  'POST /api/v1/assignments/{id}/cancel': {
+    summary: 'Cancel an assignment',
+    description:
+      'Reason required (3 to 500 characters). Planned blocks from today on are removed and courses not yet finished are closed. Only active assignments of people in scope, never one’s own: 404 outside scope, 403 own, 409 `ASSIGNMENT_CLOSED`.',
+  },
+  'POST /api/v1/assignments/{id}/change': {
+    summary: 'Change the due date, the hours per day or the start of an assignment',
+    description:
+      'New hours or a new start re-plan the hours still to do into bench time with the assignment scheduler. 422 `NOT_ENOUGH_BENCH_TIME` (nothing changed), `ALREADY_STARTED` (the start cannot move), `DUE_DATE_IN_PAST`, `DUE_BEFORE_START`, `START_IN_PAST`, `HOURS_REQUIRED`.',
+  },
+  'POST /api/v1/assignments/{id}/reassign': {
+    summary: 'Reassign to another person',
+    description:
+      'Creates a new assignment of the same bundle for another person in scope, planned afresh (start defaults to today, due date and hours to the old ones), and cancels the old one with the reason and a link to the new one. 422 `SAME_PERSON`, `NOT_ENOUGH_BENCH_TIME`, `ASSIGNEE_INACTIVE`, `DUE_BEFORE_START`.',
+  },
+  'POST /api/v1/assignments/{id}/complete': {
+    summary: 'Mark an assignment complete by hand (L&D only)',
+    description:
+      'Note required (3 to 1000 characters). Every course not yet passed is set passed with source `MANUAL`; a certificate is issued only when the course issues one on completion. Super Admins and L&D Admins with company-wide scope only.',
+  },
 
   // ---- Content Studio ----
   'GET /api/v1/assets': { summary: 'List files in the asset library' },

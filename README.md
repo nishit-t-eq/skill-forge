@@ -184,6 +184,32 @@ Handling Reflection" homework was returned for changes. Authoring steps: [conten
 guide](docs/manager-guide.md); limits and failure modes: [runbook section
 25](docs/operations-runbook.md#25-written-answers-and-homework).
 
+## Features: Assignments page
+**Assignments & Bundles** in the menu (`/assignments`, ADR-030) lists every assignment of the people you may see:
+managers their own team, L&D Admins, Super Admins and Auditors the whole company. Employees do not have the page.
+
+- **Filters**: person (name, email or employee code), status (Active by default; Overdue, Completed, Cancelled,
+  Expired, or any), bundle, course, manager, department and a due date range. Filtering and paging happen in the
+  database, 25 rows a page, soonest due first.
+- **Each row** shows the person, the bundle and reason, the status (with **Overdue** and **Marked complete by
+  hand**), courses passed and overall progress, the due date and planned finish, and the hours per day.
+- **Actions** (managers on their own team, L&D Admins and Super Admins on anyone; never on one's own assignments;
+  only on active assignments):
+  - **Change dates**: a new due date, new hours per day, or a new start date while nothing is started yet. New
+    hours or a new start re-plan the hours still to do into bench time with the same scheduler as a new assignment.
+    If they no longer fit in the next 26 weeks, nothing changes and the message says how much fits.
+  - **Reassign**: a new assignment of the same bundle for another person you may see, planned for them, and the old
+    one cancelled with your reason and a link both ways. The new person gets the usual "training assigned" email.
+  - **Cancel**: a reason is required. Planned training from today on is removed and courses not finished are closed.
+    The learner no longer sees it in My Learning.
+  - **Mark complete** (L&D Admins and Super Admins with company-wide scope): a note is required. Every course not yet
+    passed is marked passed by hand; a certificate is issued only for a course that issues one on completion.
+- Every action is in the audit log with the values before and after. Auditors see the page without the buttons.
+- Bundles themselves are built in **Content Studio → Bundles**; the page links there for people who can build them.
+  New assignments are still made with **Assign Bundle** on the Weekly Matrix. The old address `/bundles` opens this
+  page. Details: [manager guide](docs/manager-guide.md#10-fix-an-assignment-cancel-move-reassign) and
+  [runbook section 27](docs/operations-runbook.md#27-assignment-actions).
+
 ## Features: Certificates
 Passing a course can give the employee a certificate (ADR-018).
 
