@@ -27,7 +27,8 @@ NAME="${NAME,,}"
 
 # Warn early if the certificate does not cover the name; browsers would refuse the site.
 if [[ -f "$TLS_CERT_PATH/fullchain.pem" ]] && command -v openssl >/dev/null; then
-  if ! openssl x509 -in "$TLS_CERT_PATH/fullchain.pem" -noout -checkhost "$NAME" 2>/dev/null | grep -q "does match"; then
+  # Not 'openssl ... | grep -q': under pipefail grep's early exit can fail the pipe (as in activate-release.sh).
+  if ! grep -q "does match" <<<"$(openssl x509 -in "$TLS_CERT_PATH/fullchain.pem" -noout -checkhost "$NAME" 2>/dev/null || true)"; then
     echo "Warning: the certificate in $TLS_CERT_PATH does not cover $NAME. Browsers will show an error until it does." >&2
   fi
 fi
@@ -54,6 +55,7 @@ cat "$tmp_env" > "$ENV_FILE"   # keeps the file's owner and mode
 rm -f "$tmp_env"
 
 PORT=$(grep -E '^PORT=' "$ENV_FILE" | tail -n1 | cut -d= -f2)
+# shellcheck disable=SC2016,SC2034,SC2269 # the variables are for envsubst, named in single quotes on purpose
 SERVER_NAME="$NAME" API_UPSTREAM="127.0.0.1:${PORT:-3000}" WEB_ROOT="$BASE/current/web" TLS_CERT_PATH="$TLS_CERT_PATH" \
   envsubst '${SERVER_NAME} ${API_UPSTREAM} ${WEB_ROOT} ${TLS_CERT_PATH}' < "$TEMPLATE" > "$NGINX_CONF"
 

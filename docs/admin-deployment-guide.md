@@ -36,14 +36,37 @@ retention purge) is listed in one place, with what to ask for and how to turn ea
 ### 2. Prepare MySQL and Redis
 [README: step 3](../README.md#deploy-without-docker). Generate each password with `openssl rand -hex 32` and keep them in the company password manager.
 
+**Do not skip the binary log line.** In `/etc/mysql/mysql.conf.d/mysqld.cnf`, under `[mysqld]`:
+```
+binlog_expire_logs_seconds = 1209600
+```
+(14 days; Ubuntu keeps 30 by default). Point-in-time recovery relies on these logs. Then `systemctl restart mysql`.
+
+Also create the backup user now (used in step 8). The SkillForge database user cannot make backups: the dump needs
+`RELOAD`. Use `root`, or:
+```sql
+CREATE USER 'sf_backup'@'localhost' IDENTIFIED BY '<openssl rand -hex 32>';
+GRANT SELECT, SHOW VIEW, TRIGGER, LOCK TABLES ON skillforge.* TO 'sf_backup'@'localhost';
+GRANT RELOAD, PROCESS, REPLICATION CLIENT, SHOW_ROUTINE ON *.* TO 'sf_backup'@'localhost';
+```
+and put it in `/etc/skillforge/mysql-backup.cnf` (`chmod 600`):
+```
+[client]
+user=sf_backup
+password=<the password>
+```
+
+After `usermod -aG skillforge www-data` (README step 2), run `systemctl reload nginx`; until then nginx cannot read
+the web app and the site answers 500 ("Permission denied" in `/var/log/nginx/error.log`).
+
 ### 3. Build the release file
 On a build machine, or on the server itself if it has internet access (Node.js 22 and pnpm 10 needed), from the SkillForge source code:
 ```bash
 deploy/without-docker/build-release.sh
 ```
-This writes `release/skillforge-<version>.tar.gz` and a `.sha256` file. Copy both to the server (for example to `/root/`) and check the file arrived intact:
+This writes `release/skillforge-<version>.tar.gz` and a `.sha256` file. Copy both to the server (for example to `/root/`) and check the file arrived intact, in the folder that holds both:
 ```bash
-sha256sum -c skillforge-<version>.tar.gz.sha256
+cd /root && sha256sum -c skillforge-<version>.tar.gz.sha256
 ```
 
 ### 4. Write the settings file
@@ -57,6 +80,12 @@ sha256sum -c skillforge-<version>.tar.gz.sha256
   SkillForge does not start without it.
 - `GOOGLE_HOSTED_DOMAIN`: the company's Google Workspace domain. Leave `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` empty until step 7.
 - Leave `AUTH_PASSWORD_LOGIN=true`.
+- Trial or local install on another port or on plain `http` (not for the live server): also set
+  `APP_BASE_URL=http://<host>:<port>`, or sign-in is refused with "Request origin is not allowed"
+  ([README, step 4](../README.md#deploy-without-docker)). `set-server-name.sh` comments it out again.
+- `AUTH_RATE_LIMIT_PER_MINUTE` (default 20) limits sign-in tries per network address a minute;
+  `REFRESH_RATE_LIMIT_PER_MINUTE` (default 120) limits session renewals, which every page load makes. Leave both
+  at their defaults unless the runbook says otherwise ([runbook section 7](operations-runbook.md#7-incident-playbooks)).
 - Optional file storage limits; leave them out to keep the defaults ([runbook section 13](operations-runbook.md#13-file-storage-limits-and-purge)):
   - `STORAGE_MIN_FREE_MB=2048`: uploads stop when the files disk would have less than this free.
   - `STORAGE_QUOTA_GB=50`: space each company's files may take; `0` for no limit.
@@ -108,7 +137,9 @@ temporary password from a Super Admin. When Google sign-in is wanted, follow the
 3. Check: the sign-in page shows **Sign in with Google**, and a Super Admin can sign in with it.
 
 ### 8. Backups and monitoring
-- Backups: [README, Backups](../README.md#deploy-without-docker) (nightly cron line, database and uploaded files).
+- Backups: [README, Backups](../README.md#deploy-without-docker) (nightly cron line, database and uploaded files),
+  using the backup user from step 2. Run it once by hand and check it prints `backup written:`; a failed run
+  prints `BACKUP FAILED` and keeps no dump.
   Archives of data purges are written to the same files folder (`retention-archives/`) and are copied by the same
   backup; there is nothing extra to set up ([runbook section 18](operations-runbook.md#18-data-retention-and-purge)).
 - Monitoring and alerts: [runbook section 3](operations-runbook.md#3-monitoring-and-alerts).
@@ -187,6 +218,10 @@ The update that brings SCORM courses (ADR-026) changes the nginx site: package f
 
 The 2026-12-22 update turns the access log off in the `/api/v1/scorm/play/` location (the address carries a
 package link token). Without Docker, render the site again as above once more after that update.
+
+The 2026-12-23 update passes the port the browser used on to the API (`Host $http_host` instead of `Host $host`).
+A live site on 443 works either way; the same re-render after the update picks it up. SCORM results no longer
+depend on it: the player always sends them to the address in `APP_BASE_URL` (or `https://<SERVER_NAME>`).
 
 Optional limits `SCORM_MAX_FILES` and `SCORM_MAX_UNPACKED_MB` are described in
 [runbook section 23](operations-runbook.md#23-scorm-packages); the defaults suit most packages.

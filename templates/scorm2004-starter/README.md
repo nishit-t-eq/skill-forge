@@ -15,7 +15,8 @@ from it.
 
 To make your own course: edit `quiz-data.js` (and the titles and identifiers in `imsmanifest.xml`),
 then zip the **contents** of this folder (not the folder itself) and upload the ZIP in Content Studio:
-create a course of type "SCORM package", open the Package tab and choose the file.
+create a course of type "SCORM package (2004 or 1.2)", open it, go to **Package** and choose **Upload package** (as in
+the content authoring guide, section "SCORM packages").
 
 Packages must load their own files with `<script>`, `<link>`, `<img>` and similar tags. Reading files
 with `fetch` or `XMLHttpRequest` does not work in the Skill Forge player (see the content authoring

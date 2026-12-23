@@ -24,12 +24,14 @@ rm -f "$out/api/node_modules/.pnpm/node_modules/@skillforge/api"
 # Every remaining link must stay inside the release, or extracting it on the server is unsafe.
 outside=$(cd "$out" && find . -type l -exec sh -c 'case "$(readlink -f "$1")" in "$PWD"/*) ;; *) echo "$1";; esac' _ {} \;)
 if [[ -n "$outside" ]]; then echo "links that leave the release:" >&2; echo "$outside" >&2; exit 1; fi
-cp -r apps/web/dist "$out/web"
+cp -R apps/web/dist "$out/web"
 mkdir -p "$out/deploy"
 cp deploy/nginx/default.conf.template "$out/deploy/nginx.conf.template"
 cp deploy/without-docker/*.service deploy/without-docker/skillforge.env.example deploy/without-docker/activate-release.sh deploy/without-docker/set-server-name.sh deploy/without-docker/skillforge-setup.sh deploy/backup.sh "$out/deploy/"
 echo "$version" > "$out/VERSION"
 
 tar -C release -czf "$out.tar.gz" "skillforge-$version"
-sha256sum "$out.tar.gz" > "$out.tar.gz.sha256"
+# Written from inside release/ so the file names only the archive: 'sha256sum -c' works wherever both
+# files are copied together.
+(cd release && sha256sum "skillforge-$version.tar.gz" > "skillforge-$version.tar.gz.sha256")
 echo "release written: $out.tar.gz"

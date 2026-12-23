@@ -17,7 +17,7 @@ API and worker containers). A server can move from the setup without Docker to D
 | web | `skillforge-web` image | `nginx` package, `/etc/nginx/conf.d/skillforge.conf` | TLS, static app, proxies `/api` | `https://<host>/health` |
 | api | `skillforge-api` image | `skillforge-api` systemd service | REST API, file uploads and downloads | `GET /health` → `{status, checks:{mysql,redis,files}, details:{filesDiskSpace,virusScanner}}` (503 when degraded) |
 | worker | `skillforge-api` image (`node dist/worker.js`) | `skillforge-worker` systemd service | Outbox relay; removes unfinished uploads older than 24 hours; every 6 hours removes files deleted more than 30 days ago (section 13); email notifications (section 17); every 30 seconds runs a data purge a Super Admin confirmed (section 18); every 5 seconds sends webhooks (section 19); later exports | logs `worker started` |
-| mysql | `mysql:8.4` image | `mysql` service | Primary database, binary logs on (14 days) | `mysqladmin ping` |
+| mysql | `mysql:8.4` image | `mysql` service | Primary database, binary logs on, kept 14 days (`binlog_expire_logs_seconds = 1209600`; without Docker you set this at install: admin guide step 2, otherwise Ubuntu keeps 30 days) | `mysqladmin ping` |
 | redis | `redis:7-alpine` image | `redis-server` service | Sessions (refresh tokens), rate limits, sign-in state | `redis-cli ping` |
 
 Where to look, by deployment:
@@ -78,11 +78,19 @@ still works with the newer schema. Never edit an applied migration (the runner r
 - **Without Docker**: build with `deploy/without-docker/build-release.sh`, copy the archive and its `.sha256` file, check it with
   `sha256sum -c`, then `activate-release.sh <archive>` (checks the settings file with the new code, runs migrations, switches `/opt/skillforge/current`, restarts, waits for `/health`).
   A missing or wrong setting stops it before anything changes; the message names the setting. To check the settings by hand:
-  `sudo -u skillforge bash -c 'set -a; . /etc/skillforge/skillforge.env; set +a; cd /opt/skillforge/current/apps/api && node dist/config/check-config-cli.js'`.
+  `sudo -u skillforge bash -c 'set -a; . /etc/skillforge/skillforge.env; set +a; cd /opt/skillforge/current/api && node dist/config/check-config-cli.js'`.
   Roll back with `activate-release.sh --rollback`. Keep the last three releases in `/opt/skillforge/releases/`.
+  `activate-release.sh` takes `BASE` (default `/opt/skillforge`) and `ENV_FILE` (default `/etc/skillforge/skillforge.env`)
+  from the environment, like `set-server-name.sh`.
+- **Migration numbers**: the files in `migrations/` go 0001 to 0011, then 0014 onwards. Numbers 0012 and 0013 were
+  never used; nothing is missing. To check all are applied, compare the file list with `SELECT name FROM schema_migrations ORDER BY name`.
 
 ## 6. Backups and restore
-- Nightly: `deploy/backup.sh` from root's cron (`15 1 * * *`); without Docker, run it as `BACKUP_MODE=host /opt/skillforge/current/deploy/backup.sh`, which reads MySQL credentials from `/etc/skillforge/mysql-backup.cnf` (mode 600). It writes a compressed dump with a SHA-256 file and keeps 30 days, then copies the uploaded files to `/var/backups/skillforge/files/`
+- Nightly: `deploy/backup.sh` from root's cron (`15 1 * * *`); without Docker, run it as `BACKUP_MODE=host /opt/skillforge/current/deploy/backup.sh`, which reads MySQL credentials from `/etc/skillforge/mysql-backup.cnf` (mode 600) and the database name (and, for a database on another server, its host and port) from `DATABASE_URL` in `/etc/skillforge/skillforge.env` (`DB_NAME=<name>` overrides it).
+  The user in `mysql-backup.cnf` must be `root` or a backup user with `SELECT, SHOW VIEW, TRIGGER, LOCK TABLES` on the database and
+  `RELOAD, PROCESS, REPLICATION CLIENT, SHOW_ROUTINE` globally (the dump uses `--single-transaction --routines --triggers --source-data=2 --flush-logs`);
+  the SkillForge database user is not enough ("needs RELOAD or FLUSH_TABLES"). The dump is written as `.partial` and renamed only when it
+  finished: a failed run keeps no dump, prints `BACKUP FAILED: <reason>` and exits non-zero, so cron mails the error. It writes a compressed dump with a SHA-256 file (check a copy with `sha256sum -c <file>.sha256` in the folder holding both) and keeps 30 days, then copies the uploaded files to `/var/backups/skillforge/files/`
   (files deleted in the app stay in that copy, so an older dump never points at a missing file). The copy includes the
   purge archives in `retention-archives/` (section 18). **Copy backups off the server**, files folder included (rsync
   line at the end of the script).
@@ -98,7 +106,10 @@ still works with the newer schema. Never edit an applied migration (the runner r
 | Uploads fail with "Request Entity Too Large" | nginx error log | Files are limited to 250 MB; `client_max_body_size` in the nginx file must stay at 260m |
 | `/health` shows `redis: down` | redis logs | Restart redis. Users must sign in again; no learning data is lost |
 | Everyone signed out suddenly | Redis restarted without its saved data | Docker: check the `redis-data` volume is mounted. Without Docker: check `dir` and `save` in `/etc/redis/redis.conf` |
-| "Too many attempts" on sign-in | Rate limit 20 per minute per IP | Usually a script or shared NAT; wait one minute. Raise `AUTH_RATE_LIMIT_PER_MINUTE` only if the office shares one IP |
+| "Too many attempts" on sign-in | Rate limit 20 sign-in tries per minute per IP | Usually a script or shared NAT; wait one minute. Raise `AUTH_RATE_LIMIT_PER_MINUTE` only if the office shares one IP. Session renewal (every page load) has its own limit, `REFRESH_RATE_LIMIT_PER_MINUTE` (default 120 per address): when it is reached the app waits and tries again instead of signing people out |
+| People land on the sign-in page after many page loads, API log shows `429` on `/auth/refresh` | How many people share the office's internet address | Raise `REFRESH_RATE_LIMIT_PER_MINUTE` (for example to 300 for 200 people behind one address) and restart the API |
+| The site answers 500 and the nginx error log says "Permission denied" on `index.html` (without Docker) | `id www-data` lists the `skillforge` group | `usermod -aG skillforge www-data`, then `systemctl reload nginx` (workers get the group only after a reload) |
+| A SCORM course stays "In progress, 0:00" after the learner finished it; the browser console says "target origin ... does not match" | The address in the browser vs `APP_BASE_URL`/`SERVER_NAME` | The player sends results to the origin of `APP_BASE_URL` (or `https://<SERVER_NAME>`). On a trial install with a port, set `APP_BASE_URL=http://<host>:<port>` and restart the API |
 | API does not start after an update (without Docker) | `journalctl -u skillforge-api -n 100` | `activate-release.sh --rollback`, then fix and build a new release |
 | nginx shows 502 Bad Gateway (without Docker) | `systemctl status skillforge-api`; `API_UPSTREAM` port matches `PORT` in the settings file | Restart the API; re-render the nginx file if the port changed |
 | No admin can sign in (all locked out or no password, and Google is down) | Audit log, if anyone can reach it | Issue a new temporary password from the server console: `skillforge-setup.sh first-admin --domain <d> --email <admin> --new-password` (Docker: `run --rm migrate node dist/setup/setup-cli.js ...`) |
@@ -563,7 +574,8 @@ restored from **Content Studio → Archived / Deleted**.
 
 **When to use it**
 - A table has grown large enough to slow backups or queries (check sizes with
-  `SELECT table_name, ROUND((data_length + index_length) / 1048576) AS mb FROM information_schema.tables WHERE table_schema = 'skillforge' ORDER BY mb DESC;`).
+  `SELECT table_name, ROUND((data_length + index_length) / 1048576) AS mb FROM information_schema.tables WHERE table_schema = '<database>' ORDER BY mb DESC;`,
+  where `<database>` is the name at the end of `DATABASE_URL` in the settings file, `skillforge` unless you chose another).
 - A company rule says records of a kind must not be kept longer than a set time.
 - Not for "tidying up": at about 200 people the tables stay small for many years. When in doubt, do not purge.
 

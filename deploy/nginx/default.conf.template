@@ -48,10 +48,12 @@ server {
 
   root ${WEB_ROOT};
 
+  # Host keeps the port the browser used ($http_host), so a site on a non-standard port (a trial install)
+  # works the same as one on 443. The API builds its own links from APP_BASE_URL, not from Host.
   location /api/ {
     limit_req zone=api burst=60 nodelay;
     proxy_pass http://${API_UPSTREAM};
-    proxy_set_header Host $host;
+    proxy_set_header Host $http_host;
     proxy_set_header X-Real-IP $remote_addr;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto $scheme;
@@ -64,7 +66,7 @@ server {
   location /api/v1/assets {
     limit_req zone=api burst=60 nodelay;
     proxy_pass http://${API_UPSTREAM};
-    proxy_set_header Host $host;
+    proxy_set_header Host $http_host;
     proxy_set_header X-Real-IP $remote_addr;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto $scheme;
@@ -80,7 +82,7 @@ server {
   location ~ ^/api/v1/courses/[^/]+/scorm-package$ {
     limit_req zone=api burst=60 nodelay;
     proxy_pass http://${API_UPSTREAM};
-    proxy_set_header Host $host;
+    proxy_set_header Host $http_host;
     proxy_set_header X-Real-IP $remote_addr;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto $scheme;
@@ -101,7 +103,7 @@ server {
     limit_req zone=api burst=200 nodelay;
     add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
     proxy_pass http://${API_UPSTREAM};
-    proxy_set_header Host $host;
+    proxy_set_header Host $http_host;
     proxy_set_header X-Real-IP $remote_addr;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto $scheme;

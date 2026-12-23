@@ -4,9 +4,10 @@
 #   sudo ./activate-release.sh /tmp/skillforge-<version>.tar.gz
 # Roll back to the previous release (the code only; migrations are additive):
 #   sudo ./activate-release.sh --rollback
+# BASE and ENV_FILE can be overridden, as for set-server-name.sh.
 set -euo pipefail
-BASE=/opt/skillforge
-ENV_FILE=/etc/skillforge/skillforge.env
+BASE="${BASE:-/opt/skillforge}"
+ENV_FILE="${ENV_FILE:-/etc/skillforge/skillforge.env}"
 SERVICES=(skillforge-api skillforge-worker)
 
 restart() {
@@ -19,7 +20,11 @@ restart() {
   return 1
 }
 
-set -a; . "$ENV_FILE"; set +a
+[[ -f "$ENV_FILE" ]] || { echo "Settings file not found: $ENV_FILE" >&2; exit 1; }
+set -a
+# shellcheck disable=SC1090
+. "$ENV_FILE"
+set +a
 
 if [[ "${1:-}" == "--rollback" ]]; then
   previous=$(readlink -f "$BASE/previous" 2>/dev/null || true)
@@ -32,8 +37,12 @@ if [[ "${1:-}" == "--rollback" ]]; then
 fi
 
 tarball="${1:?usage: activate-release.sh <release.tar.gz> | --rollback}"
+[[ -f "$tarball" ]] || { echo "Release file not found: $tarball" >&2; exit 1; }
 mkdir -p "$BASE/releases"
-name=$(tar -tzf "$tarball" | head -1 | cut -d/ -f1)
+# The release folder is the first path in the archive. awk reads the whole listing: with 'head -1', tar
+# would get a broken pipe and, under pipefail, the script would stop with exit code 141 and no message.
+name=$(tar -tzf "$tarball" | awk -F/ 'NR==1{print $1}')
+[[ "$name" =~ ^skillforge-[A-Za-z0-9._-]+$ ]] || { echo "Not a SkillForge release (first entry: \"$name\"): $tarball" >&2; exit 1; }
 tar -C "$BASE/releases" -xzf "$tarball"
 chown -R root:skillforge "$BASE/releases/$name"
 chmod -R g+rX,o-rwx "$BASE/releases/$name"
