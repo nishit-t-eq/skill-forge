@@ -50,7 +50,7 @@ const PAGES: PageCase[] = [
     path: '/integrations',
     ready: (p) => expect(p.getByRole('heading', { name: 'Data retention' })).toBeVisible(),
   },
-  { name: 'page still to come', who: 'admin', path: '/bundles', ready: (p) => expect(p.getByRole('heading', { level: 1 }).first()).toBeVisible() },
+  { name: 'Assignments', who: 'manager.eng', path: '/assignments', ready: (p) => expect(p.getByRole('table')).toBeVisible() },
 ];
 
 test.describe('Accessibility, light and dark theme', () => {

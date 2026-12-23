@@ -233,6 +233,16 @@ export interface AssignmentsTable {
   due_date: string | null;
   scheduled_hours_per_day: number | null;
   status: ColumnType<AssignmentStatus, AssignmentStatus | undefined, AssignmentStatus>;
+  /** Cancel and reassign (ADR-030, migration 0024). */
+  cancel_reason: ColumnType<string | null, string | null | undefined, string | null>;
+  cancelled_by: ColumnType<string | null, string | null | undefined, string | null>;
+  cancelled_at: NullableDt;
+  /** The assignment created for another person when this one was reassigned. */
+  replaced_by_id: ColumnType<string | null, string | null | undefined, string | null>;
+  /** Marked complete by hand by an L&D Admin, with a note. */
+  completion_note: ColumnType<string | null, string | null | undefined, string | null>;
+  completed_manually_by: ColumnType<string | null, string | null | undefined, string | null>;
+  completed_manually_at: NullableDt;
   deleted_at: NullableDt;
   created_at: CreatedAt;
   updated_at: UpdatedAt;
@@ -267,6 +277,8 @@ export interface EnrollmentsTable {
   allowed_attempts: ColumnType<number | null, number | null | undefined, number | null>;
   started_at: NullableDt;
   completed_at: NullableDt;
+  /** MANUAL: an L&D Admin marked the course passed by hand (ADR-030). NULL: the learner's own pass. */
+  completion_source: ColumnType<'MANUAL' | null, 'MANUAL' | null | undefined, 'MANUAL' | null>;
 }
 
 export type QuestionTypeCode = 'MCQ_SINGLE' | 'MCQ_MULTI' | 'TRUE_FALSE' | 'SHORT_ANSWER' | 'DESCRIPTIVE' | 'CODE' | 'FILE_UPLOAD' | 'WRITTEN';

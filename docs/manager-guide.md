@@ -45,6 +45,7 @@ Good to know:
 - If someone has no bench time at all in the next 26 weeks, nothing is assigned and the message names them. Remove
   them, or pick a later start date.
 - Assigning to someone outside your team is refused.
+- To move, reassign or cancel an assignment later, see [section 10](#10-fix-an-assignment-cancel-move-reassign).
 
 ## 3. Course details
 
@@ -199,3 +200,24 @@ More in the [README](../README.md#features-email-notifications).
 ## 9. Who may do what
 
 The full list of roles and permissions is in the [permission matrix](permission-matrix.md).
+
+## 10. Fix an assignment: cancel, move, reassign
+
+**Assignments & Bundles** in the menu lists your team's assignments. It shows active ones first; use the
+**Status** filter for completed, cancelled or overdue ones, and the other filters for a person, bundle, course,
+manager, department or due dates. Each row has buttons for what you may do. You cannot change your own assignments.
+
+- **Move it (Change dates)**: set a new **due date**, new **hours per day**, or a new **start date** if the person
+  has not started yet. New hours or a new start re-plan the training still to do into the person's bench time, as
+  when you assigned it. If it no longer fits in the next 26 weeks, nothing changes and the message says so: try more
+  hours per day or a later start. A due date before the planned finish is allowed and shows as late.
+- **Give it to someone else (Reassign)**: choose the person (only your team is listed), check the start, due date
+  and hours, and write why. A new assignment is planned for them and they get the usual email; the old one is
+  cancelled with your reason, and each row shows the link to the other.
+- **Cancel it**: write the reason (it is kept with the assignment and in the audit log). Planned training from
+  today on is removed from the Weekly Matrix and the courses not finished are closed. Passed courses and
+  certificates stay. A cancelled assignment cannot be reopened: assign the bundle again if needed.
+- **Mark complete** is for L&D Admins only, for example when the person did the same training elsewhere. Ask L&D.
+
+The person is not emailed when you cancel or move an assignment (only a new or reassigned one sends an email), so
+tell them yourself.

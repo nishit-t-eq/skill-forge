@@ -45,12 +45,12 @@ export const NAV_ITEMS: NavItem[] = [
     nested: true,
   },
   {
-    key: 'bundles',
-    path: '/bundles',
+    key: 'assignments',
+    path: '/assignments',
     label: 'Assignments & Bundles',
-    subtitle: 'Curate learning bundles and track assignments',
+    subtitle: 'Track assignments and fix wrong ones: cancel, move, reassign or mark complete',
     icon: Package,
-    permission: 'bundle:read',
+    permission: 'assignment:read',
   },
   {
     key: 'review',

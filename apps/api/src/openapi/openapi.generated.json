@@ -34,7 +34,7 @@
     },
     {
       "name": "Assignments",
-      "description": "Assigning bundles and the learner’s list of assignments."
+      "description": "Assigning bundles, the Assignments page (list, cancel, change, reassign, mark complete) and the learner’s list of assignments."
     },
     {
       "name": "Content Studio",
@@ -170,6 +170,21 @@
         "type": "object",
         "description": "TypeScript type `AssetStorageUsage` in `packages/shared/src/content.ts`. Its fields are listed there.",
         "x-typescript-type": "AssetStorageUsage"
+      },
+      "AssignmentActionResult": {
+        "type": "object",
+        "description": "TypeScript type `AssignmentActionResult` in `packages/shared/src/assignments.ts`. Its fields are listed there.",
+        "x-typescript-type": "AssignmentActionResult"
+      },
+      "AssignmentFilterOptions": {
+        "type": "object",
+        "description": "TypeScript type `AssignmentFilterOptions` in `packages/shared/src/assignments.ts`. Its fields are listed there.",
+        "x-typescript-type": "AssignmentFilterOptions"
+      },
+      "AssignmentListResponse": {
+        "type": "object",
+        "description": "TypeScript type `AssignmentListResponse` in `packages/shared/src/assignments.ts`. Its fields are listed there.",
+        "x-typescript-type": "AssignmentListResponse"
       },
       "AssignmentPreviewResponse": {
         "type": "object",
@@ -1222,6 +1237,91 @@
           "startDate",
           "hoursPerDay"
         ]
+      },
+      "CancelAssignment": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "ChangeAssignment": {
+        "type": "object",
+        "properties": {
+          "dueDate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "hoursPerDay": {
+            "type": "number",
+            "minimum": 0.5,
+            "maximum": 12
+          },
+          "startDate": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CompleteAssignment": {
+        "type": "object",
+        "properties": {
+          "note": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 1000
+          }
+        },
+        "required": [
+          "note"
+        ],
+        "additionalProperties": false
+      },
+      "ReassignAssignment": {
+        "type": "object",
+        "properties": {
+          "assigneeId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 500
+          },
+          "startDate": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "dueDate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "hoursPerDay": {
+            "type": "number",
+            "minimum": 0.5,
+            "maximum": 12
+          }
+        },
+        "required": [
+          "assigneeId",
+          "reason"
+        ],
+        "additionalProperties": false
       },
       "DevLogin": {
         "type": "object",
@@ -4276,6 +4376,155 @@
       }
     },
     "/api/v1/assignments": {
+      "get": {
+        "operationId": "AssignmentActions_list",
+        "summary": "List assignments (Assignments page)",
+        "description": "Assignments of people in the viewer’s scope, with progress per row and what the viewer may do. Filters: `q` (name, email or employee code), `personId`, `bundleId`, `courseId`, `status` (`ACTIVE`, `COMPLETED`, `CANCELLED`, `EXPIRED` or `OVERDUE`), `dueFrom`, `dueTo`, `managerId`, `departmentId`. Paged in the database: `page` (from 1) and `pageSize` (1 to 100, default 25). Soonest due first.\n\n**Access:** permission `assignment:read` (by default: Super Admin, L&D Admin, Manager, Auditor).",
+        "tags": [
+          "Assignments"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "assignment:read"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "assignment:read",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "required": false,
+            "name": "q",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": false,
+            "name": "personId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": false,
+            "name": "bundleId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": false,
+            "name": "courseId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ACTIVE",
+                "COMPLETED",
+                "CANCELLED",
+                "EXPIRED",
+                "OVERDUE"
+              ]
+            },
+            "required": false,
+            "name": "status",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+            },
+            "required": false,
+            "name": "dueFrom",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+            },
+            "required": false,
+            "name": "dueTo",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": false,
+            "name": "managerId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": false,
+            "name": "departmentId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 1
+            },
+            "required": false,
+            "name": "page",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 25
+            },
+            "required": false,
+            "name": "pageSize",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssignmentListResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
       "post": {
         "operationId": "Delivery_create",
         "summary": "Assign a bundle to people",
@@ -4309,6 +4558,46 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CreateAssignmentResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/assignments/filter-options": {
+      "get": {
+        "operationId": "AssignmentActions_filterOptions",
+        "summary": "People, managers, departments, bundles and courses for the assignment filters",
+        "description": "**Access:** permission `assignment:read` (by default: Super Admin, L&D Admin, Manager, Auditor).",
+        "tags": [
+          "Assignments"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "assignment:read"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "assignment:read",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssignmentFilterOptions"
                 }
               }
             }
@@ -4359,6 +4648,250 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AssignmentPreviewResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/assignments/{id}/cancel": {
+      "post": {
+        "operationId": "AssignmentActions_cancel",
+        "summary": "Cancel an assignment",
+        "description": "Reason required (3 to 500 characters). Planned blocks from today on are removed and courses not yet finished are closed. Only active assignments of people in scope, never one’s own: 404 outside scope, 403 own, 409 `ASSIGNMENT_CLOSED`.\n\n**Access:** permission `assignment:create` (by default: Super Admin, L&D Admin, Manager).",
+        "tags": [
+          "Assignments"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "assignment:create"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "assignment:create",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CancelAssignment"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssignmentActionResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/assignments/{id}/change": {
+      "post": {
+        "operationId": "AssignmentActions_change",
+        "summary": "Change the due date, the hours per day or the start of an assignment",
+        "description": "New hours or a new start re-plan the hours still to do into bench time with the assignment scheduler. 422 `NOT_ENOUGH_BENCH_TIME` (nothing changed), `ALREADY_STARTED` (the start cannot move), `DUE_DATE_IN_PAST`, `DUE_BEFORE_START`, `START_IN_PAST`, `HOURS_REQUIRED`.\n\n**Access:** permission `assignment:create` (by default: Super Admin, L&D Admin, Manager).",
+        "tags": [
+          "Assignments"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "assignment:create"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "assignment:create",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeAssignment"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssignmentActionResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/assignments/{id}/complete": {
+      "post": {
+        "operationId": "AssignmentActions_complete",
+        "summary": "Mark an assignment complete by hand (L&D only)",
+        "description": "Note required (3 to 1000 characters). Every course not yet passed is set passed with source `MANUAL`; a certificate is issued only when the course issues one on completion. Super Admins and L&D Admins with company-wide scope only.\n\n**Access:** permission `assignment:create` (by default: Super Admin, L&D Admin, Manager).",
+        "tags": [
+          "Assignments"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "assignment:create"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "assignment:create",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompleteAssignment"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssignmentActionResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/assignments/{id}/reassign": {
+      "post": {
+        "operationId": "AssignmentActions_reassign",
+        "summary": "Reassign to another person",
+        "description": "Creates a new assignment of the same bundle for another person in scope, planned afresh (start defaults to today, due date and hours to the old ones), and cancels the old one with the reason and a link to the new one. 422 `SAME_PERSON`, `NOT_ENOUGH_BENCH_TIME`, `ASSIGNEE_INACTIVE`, `DUE_BEFORE_START`.\n\n**Access:** permission `assignment:create` (by default: Super Admin, L&D Admin, Manager).",
+        "tags": [
+          "Assignments"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "assignment:create"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "assignment:create",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReassignAssignment"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssignmentActionResult"
                 }
               }
             }

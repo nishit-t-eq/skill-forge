@@ -73,8 +73,8 @@ and works only on the integration routes. See the [integration API guide](integr
 | `bundle:manage` | Create, change, delete and restore bundles | yes | yes |  |  |  |
 | `course:read` | See published courses (reserved) | yes | yes | yes | yes | yes |
 | `course:publish` | Publish a course draft as a new version | yes | yes |  |  |  |
-| `assignment:create` | Assign bundles to people | yes | yes | yes |  |  |
-| `assignment:read` | See a person’s attempts and learning record on a course | yes | yes | yes |  | yes |
+| `assignment:create` | Assign bundles to people, and cancel, change, reassign or (L&D Admins with company-wide scope only) mark complete their assignments | yes | yes | yes |  |  |
+| `assignment:read` | See the Assignments page, and a person’s attempts and learning record on a course | yes | yes | yes |  | yes |
 | `learning:self` | Take one’s own assigned courses in My Learning | yes | yes | yes | yes |  |
 | `report:read` | Open the Reports page and preview reports | yes | yes | yes |  | yes |
 | `report:export` | Download reports and the Weekly Matrix as CSV or Excel | yes | yes | yes |  | yes |
@@ -100,7 +100,7 @@ Roles that see the whole company when granted company-wide: Super Admin, L&D Adm
 |---|---|---|
 | Weekly Matrix Grid | `/matrix` | `matrix:read` |
 | My Learning | `/my-learning` | `learning:self` |
-| Assignments & Bundles | `/bundles` | `bundle:read` |
+| Assignments & Bundles | `/assignments` | `assignment:read` |
 | Review | `/reviews` | `review:read` |
 | Content Studio | `/content` | `content:manage` |
 | Reports & Exports | `/reports` | `report:read` |
@@ -143,9 +143,15 @@ Every route of the API, grouped by what it needs. Paths start with `/api/v1` exc
 
 - `POST /api/v1/assignments`
 - `POST /api/v1/assignments/preview`
+- `POST /api/v1/assignments/{id}/cancel`
+- `POST /api/v1/assignments/{id}/change`
+- `POST /api/v1/assignments/{id}/complete`
+- `POST /api/v1/assignments/{id}/reassign`
 
 **`assignment:read`**
 
+- `GET /api/v1/assignments`
+- `GET /api/v1/assignments/filter-options`
 - `GET /api/v1/enrollments/{id}/attempts`
 - `GET /api/v1/enrollments/{id}/learning-record`
 

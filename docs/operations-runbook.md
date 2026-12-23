@@ -1269,3 +1269,30 @@ needed (ADR-019, ADR-028). Run it again on a copy of the server's setup before a
 slow; build the summary tables when a preview takes more than 2 seconds on its own. Never run it against the
 production database: it uses the development login and adds data.
 
+## 27. Assignment actions
+
+The Assignments page (`/assignments`, ADR-030 item 3) lets managers and L&D fix assignments in the app. No new
+setting; migration `0024_assignment_actions.sql` adds the columns below.
+
+| Action | Who | What changes | Audit action |
+|---|---|---|---|
+| Cancel | `assignment:create`, person in scope, not one's own | status `CANCELLED`, `cancel_reason`, `cancelled_by`, `cancelled_at`; `PLANNED` blocks from today on deleted; enrollments `NOT_STARTED`/`IN_PROGRESS` set `EXPIRED` | `assignment.cancel` (reason, before/after status, `blocksRemoved`, `coursesClosed`) |
+| Change dates | same | `due_date`, `scheduled_hours_per_day`, `start_date` (only before anything is started), `end_date`; new hours or start delete the `PLANNED` blocks from today on and book the remaining hours again | `assignment.change` (before/after, `replanned`, `lateForDue`) |
+| Reassign | same, and the new person in scope | new assignment (audited `assignment.create` with `reassignedFrom`); old one cancelled with `replaced_by_id` set to the new one | `assignment.reassign` (before/after person and assignment) plus `assignment.cancel` |
+| Mark complete | `assignment:create` and a tenant-wide Super Admin or L&D Admin role | open enrollments `PASSED`, `progress_pct` 100, `completion_source = 'MANUAL'`; certificates through the normal completion path (only courses that issue one); assignment `COMPLETED` with `completion_note`, `completed_manually_by/at`; `PLANNED` blocks from today on deleted | `assignment.complete_manual` (note, before/after per course, `certificatesIssued`) plus the usual `enrollment.completed` and `assignment.completed` |
+
+Outbox events: `assignment.cancelled`, `assignment.updated` (not sent to webhooks or as email), and the existing
+`assignment.created` (email to the new person on reassign) and `assignment.completed` (webhooks). Errors: 404 for an
+assignment outside the person's scope or company, 403 on one's own, 409 `ASSIGNMENT_CLOSED` when it is not active,
+422 `NOT_ENOUGH_BENCH_TIME` (nothing changed), `ALREADY_STARTED`, `DUE_DATE_IN_PAST`, `DUE_BEFORE_START`,
+`START_IN_PAST`, `HOURS_REQUIRED`, `SAME_PERSON`, `ASSIGNEE_INACTIVE`.
+
+**Manual completion** is a trust decision: it is limited to L&D, needs a note and is fully audited. To review it,
+or to find who cancelled what:
+`SELECT created_at, actor_email, resource_id, JSON_EXTRACT(details, '$.note') AS note, JSON_EXTRACT(details, '$.certificatesIssued') AS certs FROM audit_logs WHERE action = 'assignment.complete_manual' ORDER BY created_at DESC LIMIT 50;`
+`SELECT e.id, c.title, e.completed_at FROM enrollments e JOIN courses c ON c.id = e.course_id WHERE e.completion_source = 'MANUAL' ORDER BY e.completed_at DESC LIMIT 50;`
+`SELECT id, assignee_id, cancel_reason, cancelled_by, cancelled_at, replaced_by_id FROM assignments WHERE status = 'CANCELLED' AND cancelled_at IS NOT NULL ORDER BY cancelled_at DESC LIMIT 50;`
+
+A manual completion cannot be undone in the app. If one was made by mistake, revoke any certificate it issued on the
+Certificates page and assign the bundle again. "Today" for removing future blocks is the server's UTC date until the
+company time zone (ADR-030 item 4) is in place.

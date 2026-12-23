@@ -1,5 +1,6 @@
 import type { Permission } from '@skillforge/shared';
 import { createBrowserRouter, Navigate, Outlet, type RouteObject } from 'react-router-dom';
+import { AssignmentsPage } from '@/features/assignments/AssignmentsPage';
 import { AuditLogPage } from '@/features/audit-log/AuditLogPage';
 import { CertificatesPage } from '@/features/certificates/CertificatesPage';
 import { VerifyPage } from '@/features/certificates/VerifyPage';
@@ -22,6 +23,7 @@ import { AppShell } from './shell/AppShell';
 const BUILT: Record<string, JSX.Element> = {
   matrix: <WeeklyMatrixPage />,
   'my-learning': <MyLearningRoutes />,
+  assignments: <AssignmentsPage />,
   holidays: <HolidaysPage />,
   users: <UsersPage />,
   audit: <AuditLogPage />,
@@ -60,6 +62,8 @@ export const routes: RouteObject[] = [
                 path: item.nested ? `${item.path}/*` : item.path,
                 element: guarded(item.permission, BUILT[item.key] ?? <ComingSoonPage title={item.label} />),
               })),
+              // The menu item used to live at /bundles (ADR-030).
+              { path: '/bundles', element: <Navigate to="/assignments" replace /> },
               { path: '/no-access', element: <NoAccess /> },
               { path: '*', element: <Navigate to="/" replace /> },
             ],
