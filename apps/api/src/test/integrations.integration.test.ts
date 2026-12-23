@@ -9,10 +9,12 @@ import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { DB } from '../db/database';
 import { WebhookDispatcher } from '../modules/integrations/webhook-dispatcher';
-import { todayUtc } from '../modules/matrix/matrix.service';
+import { todayInZone } from '../common/company-time';
 import { relayBatch } from '../worker/outbox-relay';
 import { bootApp, login, resetDatabase, TEST_REDIS_URL, testConfig } from './helpers';
 import { clock } from '../common/clock';
+
+const todayUtc = () => todayInZone('Asia/Kolkata'); // the company date (ADR-030)
 
 interface Received {
   headers: IncomingHttpHeaders;

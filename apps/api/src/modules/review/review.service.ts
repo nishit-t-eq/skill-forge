@@ -34,6 +34,7 @@ import {
 import { sql, type Kysely, type RawBuilder } from 'kysely';
 import type { Actor, RequestMeta } from '../../common/actor';
 import { clock } from '../../common/clock';
+import { companyDateOf, companyDayStart, companyTimeZone, todayInZone } from '../../common/company-time';
 import { AppError } from '../../common/errors';
 import { toUowActor, UnitOfWork, type UowContext } from '../../common/unit-of-work';
 import { DB } from '../../db/database';
@@ -757,11 +758,12 @@ export class ReviewService {
   }
 
   /**
-   * 00:00 UTC of the day after the newest submission day that has waited REVIEW_ESCALATION_WORKING_DAYS
-   * working days by today (as `workingDaysWaited`): items submitted before it are overdue.
+   * 00:00 (company time zone, ADR-030) of the day after the newest submission day that has waited
+   * REVIEW_ESCALATION_WORKING_DAYS working days by today (as `workingDaysWaited`): items submitted before it are overdue.
    */
   private async overdueBefore(actor: Actor): Promise<Date> {
-    const today = clock.todayUtc();
+    const zone = await companyTimeZone(this.db, actor.tenantId);
+    const today = todayInZone(zone);
     const from = addDays(today, -366);
     const holidays = new Set(
       (await this.db.selectFrom('public_holidays').select('holiday_date').where('tenant_id', '=', actor.tenantId).where('holiday_date', '>=', from).where('holiday_date', '<=', today).execute()).map((h) =>
@@ -770,7 +772,7 @@ export class ReviewService {
     );
     let day = today;
     while (day > from && workingDaysWaited(day, today, holidays) < REVIEW_ESCALATION_WORKING_DAYS) day = addDays(day, -1);
-    return new Date(`${addDays(day, 1)}T00:00:00.000Z`);
+    return companyDayStart(addDays(day, 1), zone);
   }
 
   private async assessOne(actor: Actor, db: Kysely<Database>, attemptId: string): Promise<Assessed> {
@@ -865,8 +867,10 @@ export class ReviewService {
       .orderBy('d.created_at')
       .orderBy('d.id')
       .execute()) as DecisionRow[];
-    const today = clock.todayUtc();
-    const from = rows.reduce((m, r) => (r.submitted_at && dateOnly(r.submitted_at) < m ? dateOnly(r.submitted_at) : m), today);
+    const zone = await companyTimeZone(db, actor.tenantId);
+    const today = todayInZone(zone);
+    const submittedOn = (d: Date | string) => companyDateOf(d, zone);
+    const from = rows.reduce((m, r) => (r.submitted_at && submittedOn(r.submitted_at) < m ? submittedOn(r.submitted_at) : m), today);
     const holidays = new Set(
       (await db.selectFrom('public_holidays').select('holiday_date').where('tenant_id', '=', actor.tenantId).where('holiday_date', '>=', from).where('holiday_date', '<=', today).execute()).map((h) =>
         typeof h.holiday_date === 'string' ? h.holiday_date : dateOnly(h.holiday_date),
@@ -879,7 +883,7 @@ export class ReviewService {
     return rows.map((row) => {
       const history = decisions.filter((d) => d.attempt_id === row.attempt_id);
       const current = [...history].reverse().find((d) => d.action !== 'NOTE') ?? null;
-      const waited = current ? 0 : workingDaysWaited(dateOnly(row.submitted_at!), today, holidays);
+      const waited = current ? 0 : workingDaysWaited(submittedOn(row.submitted_at!), today, holidays);
       const overdue = !current && waited >= REVIEW_ESCALATION_WORKING_DAYS;
       // A manager who is still taking the same course must not see its answers, so L&D decides at once.
       const managerTaking = !!row.manager_id && taking.has(`${row.manager_id}|${row.course_id}`);

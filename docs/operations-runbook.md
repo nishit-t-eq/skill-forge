@@ -104,7 +104,7 @@ still works with the newer schema. Never edit an applied migration (the runner r
 | `/health` shows `mysql: down` | Service status and mysql logs (section 1), disk space | Free disk (old binary logs), restart mysql; if the data is damaged, restore (section 6) |
 | `/health` shows `files: down` | `ls -ld /var/lib/skillforge/files`; disk space | The folder must exist and belong to the service user: `skillforge` without Docker, `SKILLFORGE_UID`/`SKILLFORGE_GID` with Docker. Without Docker, `ReadWritePaths` in both systemd units must match `FILE_STORAGE_DIR` |
 | Uploads fail with "Request Entity Too Large" | nginx error log | Files are limited to 250 MB; `client_max_body_size` in the nginx file must stay at 260m |
-| `/health` shows `redis: down` | redis logs | Restart redis. Users must sign in again; no learning data is lost |
+| `/health` shows `redis: down` | redis logs | Restart redis. Users must sign in again; no learning data is lost. While Redis is down every signed-in request answers 503 `AUTH_UNAVAILABLE` (the access-token revocation check fails closed, section 28) |
 | Everyone signed out suddenly | Redis restarted without its saved data | Docker: check the `redis-data` volume is mounted. Without Docker: check `dir` and `save` in `/etc/redis/redis.conf` |
 | "Too many attempts" on sign-in | Rate limit 20 sign-in tries per minute per IP | Usually a script or shared NAT; wait one minute. Raise `AUTH_RATE_LIMIT_PER_MINUTE` only if the office shares one IP. Session renewal (every page load) has its own limit, `REFRESH_RATE_LIMIT_PER_MINUTE` (default 120 per address): when it is reached the app waits and tries again instead of signing people out |
 | People land on the sign-in page after many page loads, API log shows `429` on `/auth/refresh` | How many people share the office's internet address | Raise `REFRESH_RATE_LIMIT_PER_MINUTE` (for example to 300 for 200 people behind one address) and restart the API |
@@ -585,7 +585,7 @@ restored from **Content Studio → Archived / Deleted**.
 - Not for "tidying up": at about 200 people the tables stay small for many years. When in doubt, do not purge.
 
 **What can be purged** (one kind per purge; age: older than 5 years, 3 years, 1 year, 6 months or 3 months, counted
-from today in UTC dates; rows older than 00:00 UTC on the cutoff date go)
+from today in the company time zone (section 29); rows older than 00:00 company time on the cutoff date go)
 | Records (screen name) | Table | In scope | Never touched |
 |---|---|---|---|
 | Test attempt history | `attempt_events` | every event of an attempt that is PASSED, FAILED or VOIDED, ended before the cutoff (`reviewed_at`, else `submitted_at`, else `started_at`) and has no event on or after it. All events of an attempt go together, so a hash chain is never left half there (ADR-013) | the `attempts` row, its answers and score; attempts in progress, submitted, being graded (GRADING) or waiting for review; and, whatever their age, attempts still waiting in the review queue: integrity verdict REVIEW or INVALID (including a VOIDED one) with no decision yet (a note is not a decision). These are counted as `skippedAttempts` |
@@ -641,7 +641,7 @@ exist yet.
 |---|---|
 | `jobId`, `company` | the purge and the company |
 | `requestedBy`, `requestedAt` | the Super Admin who confirmed it, and when |
-| `dataClass`, `cutoffDate`, `rule` | what was purged: rows of that table older than 00:00 UTC on the cutoff date |
+| `dataClass`, `cutoffDate`, `rule` | what was purged: rows of that table older than 00:00 on the cutoff date in the company time zone (named in `rule`; receipts made before migration `0025` said UTC) |
 | `status`, `startedAt`, `finishedAt` | COMPLETED, FAILED (see `error`), RUNNING or QUEUED |
 | `counts.previewed`, `counts.deleted` | rows counted at confirmation, rows actually deleted (deleted can be lower if rows changed meanwhile, for example an email still waiting) |
 | `approxBytes` | the rough size at confirmation |
@@ -851,6 +851,8 @@ reminders, retention cutoffs, the timestamps the server writes) reads the time f
   why. Never put it in a production settings file.
 - When it is set, the API's start-up log line shows `fixedNow`.
 - Not affected: sign-in token lifetimes, per-minute rate limits and the age of files on disk always use the real time.
+- The clock gives the moment; which **date** that moment is for the business comes from the company time zone
+  (section 29).
 
 
 ## 22. Exam integrity and the review queue
@@ -898,10 +900,11 @@ existing MySQL and Redis.
   503 like a start. Nothing is recorded when the lock was free or already this tab's.
 - See who holds an exam: `redis-cli -n <db> GET <prefix>exam_lock:<attemptId>`; moved sessions:
   `redis-cli -n <db> SMEMBERS <prefix>exam_moved:<attemptId>`.
-- **Redis down**: starting a proctored exam returns 503 `EXAM_LOCK_UNAVAILABLE` ("Proctored exams cannot start right now.
-  Please try again in a few minutes."). Exams already running carry on: heartbeats return 503 and the runner keeps going; saves
-  and submissions still work, but the second-tab check is off until Redis is back. Non-proctored courses are
-  not affected. Check with `redis-cli PING` and section 5.
+- **Redis down**: every signed-in request now answers 503 `AUTH_UNAVAILABLE`, because the access-token revocation
+  check fails closed (section 28), so exams cannot start and running exams cannot save or submit until Redis is back
+  (the exam timer keeps running; an attempt past its deadline is submitted by the worker with what was saved).
+  Without that check, starting a proctored exam returns 503 `EXAM_LOCK_UNAVAILABLE` ("Proctored exams cannot start
+  right now. Please try again in a few minutes."). Check with `redis-cli PING` and section 5.
 
 **Integrity policy** (Settings, Exam integrity; permission `integrity:configure`, L&D and Super Admin)
 - Every company starts with version 1, the spec 6.3 defaults (migration 0017). Saving makes a new version;
@@ -1044,7 +1047,7 @@ working through the package; every system that plays SCORM has this limit. The s
 For a course where the result matters, add a Descriptive Exam or a proctored test after the package.
 
 **Minimum time for a pass** (migration `0022_scorm_min_pass_minutes.sql`, ADR-029, TD-SC8). Company setting
-`tenants.scorm_min_pass_minutes` (default 10, 0 = off, at most 240), changed by L&D in **Exam Integrity Settings →
+`tenants.scorm_min_pass_minutes` (default 10, 0 = off, at most 240), changed by L&D in **Company Settings →
 SCORM courses** (`GET`/`PUT /api/v1/settings/scorm`, permission `integrity:configure`; audited as
 `scorm_settings.update` with `oldMinPassMinutes` and `newMinPassMinutes`). Nothing to set on the server.
 - When a package reports a pass and `serverSeconds` (from the start of the attempt) is below the minimum, the
@@ -1105,8 +1108,10 @@ with the reasons, the worker logs them, and nothing runs.
 - Rules: the people import rules (section 16), plus: departments come from org units linked on the panel
   (`departments.google_org_unit_path`, nearest linked unit above); the Google account id is stored for new people and
   people without one (never changed); rows with an error are skipped, the rest applied; Super Admins are never
-  offboarded. Offboarding sets `users.status = OFFBOARDED`: sign-in and session renewal refuse them at once, an
-  access token already issued works until it expires (at most 15 minutes). Assignments and history are kept;
+  offboarded. Offboarding sets `users.status = OFFBOARDED`: sign-in and session renewal refuse them at once, and an
+  access token already issued is refused at once too (revocation marker, section 28). If the worker cannot reach
+  Redis at that moment it logs `directory sync: could not end the sessions of a leaver` and the token runs out on its
+  own (at most `ACCESS_TOKEN_TTL_SECONDS`, 15 minutes). Assignments and history are kept;
   there is no way to reactivate from the sync (a person who returns is updated, with a note that the status stays).
 
 **Failure modes**
@@ -1299,8 +1304,8 @@ or to find who cancelled what:
 `SELECT id, assignee_id, cancel_reason, cancelled_by, cancelled_at, replaced_by_id FROM assignments WHERE status = 'CANCELLED' AND cancelled_at IS NOT NULL ORDER BY cancelled_at DESC LIMIT 50;`
 
 A manual completion cannot be undone in the app. If one was made by mistake, revoke any certificate it issued on the
-Certificates page and assign the bundle again. "Today" for removing future blocks is the server's UTC date until the
-company time zone (ADR-030 item 4) is in place.
+Certificates page and assign the bundle again. "Today" for removing future blocks is today in the company time zone
+(section 29).
 
 ## 28. People, roles and leavers
 
@@ -1322,7 +1327,9 @@ answer 404.
 - Nobody changes their own roles or deactivates themselves. The last active Super Admin cannot lose the role or be
   deactivated (409 `LAST_SUPER_ADMIN`); role and deactivation changes lock the company row so two admins cannot
   remove each other at the same moment.
-- A role change is in the person's next access token: at the next sign-in or session renewal, within 15 minutes.
+- A role change takes effect at once: the person's current access token is refused (401 `SESSION_REVOKED`), the
+  browser renews the session once and gets a token with the new roles (the session itself is kept). Roles added by
+  the CSV import work the same way.
 
 **Leavers procedure**
 1. HR tells L&D the last working day. On or after it, an L&D Admin (or a Super Admin for an admin or auditor)
@@ -1331,9 +1338,9 @@ answer 404.
    cancelled through the Assignments page's cancel step (section 27) with reason `Person left` (future planned blocks
    deleted, unfinished courses closed, `assignment.cancel` audit entry and `assignment.cancelled` event each);
    active direct reports move to the leaver's own manager, or to no manager when that manager is not active.
-   After the commit, every refresh token of the person is revoked, so they are signed out at their next page load;
-   an access token already issued works for at most 15 minutes (`ACCESS_TOKEN_TTL_SECONDS`) and session renewal
-   refuses anyone not active.
+   After the commit, every refresh token of the person is revoked and every access token and file viewing cookie
+   already issued is refused at once (401 `SESSION_REVOKED`); the browser's renewal then fails and they land on the
+   sign-in page. Session renewal refuses anyone not active.
 3. Kept: certificates (still verifiable), attempts, results, audit history and reports.
 4. Check direct reports landed with the right manager (filter **Manager** on People) and fix any by hand.
 5. The Google Directory sync's offboarding (`GOOGLE_DIRECTORY_OFFBOARD_MISSING=true`, section 24) uses the same steps;
@@ -1356,6 +1363,53 @@ outside the scope or company; 409 `EMAIL_TAKEN`, `LAST_SUPER_ADMIN`, `ALREADY_OF
 | Deactivated | `user.offboard` | status before and after, cancelled assignment ids, `cancelReason`, moved report ids, `reportsMovedTo`; for the directory sync also run ID and reason |
 | Reactivated | `user.reactivate` | status before and after, temporary password expiry |
 
+**Security: ending access at once** (`apps/api/src/modules/iam/access-revocation.ts`). Access tokens are stateless
+and live up to `ACCESS_TOKEN_TTL_SECONDS` (15 minutes); the file viewing cookie up to 1 hour. When a person is
+deactivated (People screen or directory sync), their roles change (People screen or CSV import), or their password is
+reset or changed, the API writes the Redis key `authrev:<user id>` (with `REDIS_KEY_PREFIX`) = the time in
+milliseconds, kept 61 minutes. Every signed-in request reads it (one Redis GET) and refuses a token issued before it.
+- Redis down at that check: **fail closed**, 503 `AUTH_UNAVAILABLE` ("Sign-in checks are unavailable for a moment"),
+  the same as session renewal and the rate limits, which need Redis too. The web shows the error and does not sign out.
+- Tokens issued by an API process whose clock is behind the one that wrote the marker can be refused for that
+  difference: keep server clocks in time (`timedatectl`), as for sign-in.
+- To end someone's access by hand (for example a stolen laptop) without deactivating them, set a temporary password
+  for them on People: refresh tokens and access tokens end at once. To check a marker:
+  `redis-cli GET sf:authrev:<user id>` (prefix as in `REDIS_KEY_PREFIX`; empty = no recent revocation).
+
 To see recent role changes and leavers:
 `SELECT created_at, actor_email, action, resource_id, JSON_EXTRACT(details, '$.role') AS role FROM audit_logs WHERE action IN ('user.role_grant','user.role_revoke','user.offboard','user.reactivate') ORDER BY id DESC LIMIT 50;`
 `SELECT email, full_name, offboarded_at FROM users WHERE status = 'OFFBOARDED' ORDER BY offboarded_at DESC;`
+
+## 29. Company time zone
+
+Migration `0025_company_time_zone.sql` adds `tenants.time_zone` (IANA name, default `Asia/Kolkata`; ADR-030 item 4).
+L&D Admins and Super Admins change it in **Company Settings → Company time zone** (`GET /api/v1/settings/company` for
+everyone signed in, `PUT` with `{ "timeZone": "Europe/London" }` needs `integrity:configure`; a name the server's
+IANA list does not know is refused with 400 `VALIDATION_FAILED`). Audited as `company_settings.update` with
+`oldTimeZone` and `newTimeZone`; saving the same zone writes nothing. Nothing to set on the server, and the server's
+own clock and `TZ` stay as they are (UTC is fine).
+
+**Company dates** (one helper, `apps/api/src/common/company-time.ts`: `companyToday`, `companyDayStart`,
+`companyDayEnd`, `companyWeekStart`, `companyDateOf`)
+| Uses the company date | How |
+|---|---|
+| Overdue (Assignments page, Weekly Matrix, My Learning, employee progress report, training status API) | due date before today in the company zone |
+| Due-soon and overdue emails (worker, hourly) | today per company; a reminder goes once per assignment (dedupe key), so a zone change never sends twice |
+| Weekly Matrix default week, work hours in force, holidays year | week containing today in the company zone |
+| Assignment cancel, change, reassign, mark complete, leavers | planned blocks from today (company date) on are removed |
+| Review queue "overdue" (2 working days) | submission day and today as company dates |
+| Reports: date ranges (integrity review, activity, audit log), "as of" file names, certificate register dates | a range day runs 00:00 to 24:00 company time; the web's "this week" and "last 30 days" start from today in the company zone |
+| Retention cut-offs and the audit log's one-year floor | counted from today in the company zone; rows older than 00:00 company time on the cutoff date |
+| Certificate PDF and certificate email dates | issue and expiry shown as company dates |
+
+**Still UTC**: every stored timestamp (`created_at`, `submitted_at`, `issued_at` …), API timestamps (ISO with `Z`),
+times in CSV, Excel and PDF exports ("Generated (UTC)"), the directory sync's `GOOGLE_DIRECTORY_SYNC_HOUR_UTC`,
+token lifetimes and rate limits. Dates stored as dates (`due_date`, `start_date`, holidays, `schedule_date`) are
+company dates already and are not converted.
+
+**Changing the zone**: takes effect at once on the server that saved it and within a minute on other API
+processes and the worker (the zone is cached for 60 seconds). People already signed in see the new zone in the browser
+at their next session renewal (within 15 minutes) or reload. Between midnight and the old zone's midnight some
+items can flip between "due today" and "overdue"; nothing stored changes. To check:
+`SELECT id, name, time_zone FROM tenants;`
+`SELECT created_at, actor_email, details FROM audit_logs WHERE action = 'company_settings.update' ORDER BY id DESC LIMIT 10;`

@@ -241,10 +241,17 @@ Optional limits `SCORM_MAX_FILES` and `SCORM_MAX_UNPACKED_MB` are described in
 
 **SCORM minimum time (ADR-029).** The update with database change `0022` adds a company setting, not a server
 setting: a SCORM pass reported faster than **10 minutes** (the default) waits in the review queue for the manager
-instead of counting at once. An L&D Admin or Super Admin changes it in the app under **Exam Integrity Settings →
+instead of counting at once. An L&D Admin or Super Admin changes it in the app under **Company Settings →
 SCORM courses** (whole minutes, 0 to 240; 0 turns the check off). Tell L&D before the update if the company has
 SCORM courses that honestly take less than 10 minutes, so they can lower it. The same update removes the unused
 permission names `attempt:review` and `attempt:grade` from the stored roles; nobody's access changes.
+
+**Company time zone (ADR-030).** The update with database change `0025` adds a company setting, not a server
+setting: the company runs on **Asia/Kolkata** by default, so "today" for due dates, overdue training, the Weekly
+Matrix week, reports and reminder emails is the date in India (before, it was the UTC date, which was a day behind
+between midnight and 05:30). An L&D Admin or Super Admin changes it under **Company Settings → Company time zone**
+(type to search the list, for example London). Times are still stored in UTC, and the server's own clock and time
+zone stay as they are. Details: [runbook section 29](operations-runbook.md#29-company-time-zone).
 
 ### Turn password sign-in off or on
 Set `AUTH_PASSWORD_LOGIN=false` (or `true`) in `/etc/skillforge/skillforge.env`, then `systemctl restart skillforge-api`. Stored passwords are kept. More: [runbook section 11](operations-runbook.md#11-password-sign-in-fallback-to-google).

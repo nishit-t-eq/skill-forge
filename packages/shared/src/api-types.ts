@@ -9,6 +9,8 @@ export interface SessionUser {
   fullName: string;
   roles: RoleCode[];
   permissions: string[];
+  /** The company's IANA time zone: business dates (today, due, overdue, the matrix week) use it (ADR-030). */
+  companyTimeZone: string;
 }
 
 export interface MatrixBlock {

@@ -8,6 +8,7 @@ export function makeUser(role: RoleCode, overrides: Partial<SessionUser> = {}): 
     fullName: 'Test User',
     roles: [role],
     permissions: [...DEFAULT_ROLE_PERMISSIONS[role]],
+    companyTimeZone: 'Asia/Kolkata',
     ...overrides,
   };
 }

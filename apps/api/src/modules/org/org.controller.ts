@@ -7,7 +7,7 @@ import { DB } from '../../db/database';
 import { WorkPatternService } from '../calendar/work-pattern.service';
 import { passwordStatusOf } from '../iam/password.service';
 import { ScopeService } from '../iam/scope.service';
-import { todayUtc } from '../matrix/matrix.service';
+import { companyToday } from '../../common/company-time';
 
 @Controller()
 export class OrgController {
@@ -50,7 +50,7 @@ export class OrgController {
     if (q) qb = qb.where((eb) => eb.or([eb('u.full_name', 'like', `%${q}%`), eb('u.email', 'like', `%${q}%`)]));
     const users = await qb.execute();
     // Working hours in force today, Monday to Friday (ADR-009).
-    const weeks = await this.patterns.weeksOn(actor.tenantId, users.map((u) => u.id), todayUtc());
+    const weeks = await this.patterns.weeksOn(actor.tenantId, users.map((u) => u.id), await companyToday(this.db, actor.tenantId));
     // Password sign-in state (ADR-015), only for people who can act on it; never the hash.
     const canManage = actor.permissions.includes('user:manage');
     return users.map(({ password_hash, password_temporary, password_expires_at, locked_until, ...u }) => ({

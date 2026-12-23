@@ -23,7 +23,8 @@ import { DB } from '../../db/database';
 import { newId } from '../../db/ids';
 import { PasswordService } from '../iam/password.service';
 import { openArchive } from './retention-archive';
-import { approxBytes, DATA_CLASSES, startOfUtcDay, todayUtc } from './retention-classes';
+import { companyTimeZone, companyToday } from '../../common/company-time';
+import { approxBytes, DATA_CLASSES, startOfCompanyDay } from './retention-classes';
 import { clock } from '../../common/clock';
 
 const JOB_LIST_LIMIT = 50;
@@ -53,7 +54,7 @@ export class RetentionService {
 
   /** Step 1, the dry run: nothing is deleted. Audited as retention.preview. */
   async preview(actor: Actor, meta: RequestMeta, input: RetentionPreviewInput): Promise<RetentionPreview> {
-    const cutoffDate = this.cutoffFor(input.dataClass, input.window);
+    const cutoffDate = await this.cutoffFor(actor.tenantId, input.dataClass, input.window);
     const result = await this.measure(actor.tenantId, input.dataClass, cutoffDate);
     const preview: RetentionPreview = { dataClass: input.dataClass, window: input.window, cutoffDate, phrase: purgePhrase(input.dataClass, cutoffDate), ...result };
     await this.uow.run(toUowActor(actor), meta, (ctx) =>
@@ -73,7 +74,7 @@ export class RetentionService {
    * Audited as retention.purge_start.
    */
   async startPurge(actor: Actor, meta: RequestMeta, input: RetentionPurgeInput): Promise<PurgeJobItem> {
-    const cutoffDate = this.cutoffFor(input.dataClass, input.window);
+    const cutoffDate = await this.cutoffFor(actor.tenantId, input.dataClass, input.window);
     if (input.cutoffDate !== cutoffDate) {
       throw AppError.conflict('PREVIEW_STALE', 'The date has changed since the preview. Run the preview again.');
     }
@@ -131,7 +132,7 @@ export class RetentionService {
 
   async receipt(actor: Actor, jobId: string): Promise<PurgeReceipt> {
     const job = await this.job(actor.tenantId, jobId);
-    const tenant = await this.db.selectFrom('tenants').select('name').where('id', '=', actor.tenantId).executeTakeFirstOrThrow();
+    const tenant = await this.db.selectFrom('tenants').select(['name', 'time_zone']).where('id', '=', actor.tenantId).executeTakeFirstOrThrow();
     return {
       receipt: 'skillforge.retention.purge',
       version: 1,
@@ -141,7 +142,7 @@ export class RetentionService {
       requestedAt: job.createdAt,
       dataClass: job.dataClass,
       cutoffDate: job.cutoffDate,
-      rule: `${RETENTION_DATA_CLASS_LABELS[job.dataClass]} (${job.dataClass}) older than ${job.cutoffDate} 00:00 UTC`,
+      rule: `${RETENTION_DATA_CLASS_LABELS[job.dataClass]} (${job.dataClass}) older than ${job.cutoffDate} 00:00 (${tenant.time_zone})`,
       status: job.status,
       startedAt: job.startedAt,
       finishedAt: job.finishedAt,
@@ -178,8 +179,9 @@ export class RetentionService {
 
   // ---- helpers ----
 
-  private cutoffFor(dataClass: RetentionDataClass, window: RetentionPreviewInput['window']): string {
-    const today = todayUtc();
+  /** Cut-offs are company dates (ADR-030): "older than 1 year" counts back from today in the company zone. */
+  private async cutoffFor(tenantId: string, dataClass: RetentionDataClass, window: RetentionPreviewInput['window']): Promise<string> {
+    const today = await companyToday(this.db, tenantId);
     const cutoff = retentionCutoff(window, today);
     if (dataClass === 'audit_logs' && cutoff > auditLogFloor(today)) {
       throw AppError.unprocessable(
@@ -192,7 +194,7 @@ export class RetentionService {
 
   private async measure(tenantId: string, dataClass: RetentionDataClass, cutoffDate: string) {
     const spec = DATA_CLASSES[dataClass];
-    const s = await spec.stats(this.db, tenantId, startOfUtcDay(cutoffDate));
+    const s = await spec.stats(this.db, tenantId, startOfCompanyDay(cutoffDate, await companyTimeZone(this.db, tenantId)));
     return {
       rows: s.rows,
       oldestAt: iso(s.oldestAt),

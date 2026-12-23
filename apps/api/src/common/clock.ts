@@ -21,7 +21,7 @@ export const clock = {
   ms(): number {
     return Date.now() + offsetMs;
   },
-  /** Today's date in UTC, as YYYY-MM-DD. */
+  /** Today's date in UTC, as YYYY-MM-DD. Business dates use the company time zone instead (`common/company-time`, ADR-030). */
   todayUtc(): string {
     return clock.now().toISOString().slice(0, 10);
   },

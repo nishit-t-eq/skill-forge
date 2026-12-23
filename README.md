@@ -121,7 +121,7 @@ a pass the package reports faster than the company minimum (default **10 minutes
 the start of the attempt) does not count at once. The attempt waits in the **review queue** with the reason, for
 example "Finished in 3 min, under the company minimum of 10 min"; the learner sees "Your result is being checked"
 and cannot start another attempt meanwhile; the manager approves the pass or confirms a fail. L&D sets the minimum
-in **Exam Integrity Settings** (0 turns the check off). The demo course **Git Fundamentals** plays the
+in **Company Settings** (0 turns the check off). The demo course **Git Fundamentals** plays the
 starter package in [`templates/scorm2004-starter/`](templates/scorm2004-starter/README.md), a five-question quiz
 that course authors can copy. Limits and failure modes: [runbook section 23](docs/operations-runbook.md#23-scorm-packages);
 authoring steps: [content authoring guide, section 10](docs/content-authoring-guide.md#10-scorm-packages).
@@ -277,7 +277,7 @@ tab. A Practice Test is never proctored.
   in the register). Auditors can read decided reviews. See the [manager guide](docs/manager-guide.md).
 - The review screen and the settings page carry a reminder of what the checks cannot see: a second device,
   another person in the room or notes on paper. Recorded events are evidence for a person to weigh, not proof.
-- **Exam Integrity Settings** (menu item for L&D Admins and Super Admins; `/settings/exam-integrity`): the point
+- **Company Settings** (menu item for L&D Admins and Super Admins; `/settings/exam-integrity`): the point
   values per event in plain words, the clean and review scores, and which events void an attempt at once. The
   page checks the limits as you type (points 0 to 100, the clean score above the review score). Every save makes
   a new version, listed with who saved it; an attempt is always scored with the version it started with.
@@ -285,7 +285,11 @@ tab. A Practice Test is never proctored.
   (points each, most points in total) was added later: versions saved before it use its defaults (5, at most 50);
   attempts without a takeover score exactly as before.
   The same page has **SCORM courses: minimum
-  time for a pass** (whole minutes, 0 to 240, default 10, 0 = off; audited as `scorm_settings.update`).
+  time for a pass** (whole minutes, 0 to 240, default 10, 0 = off; audited as `scorm_settings.update`) and the
+  **Company time zone** (IANA name, searchable list, default **Asia/Kolkata**; audited as `company_settings.update`).
+  "Today" for due dates, overdue, the Weekly Matrix week, report date ranges and defaults ("this week", "last 30
+  days"), retention cut-offs, certificate dates and reminder emails is the date in that zone, in the API and in the
+  browser wherever it is; stored times stay UTC. See [runbook section 29](docs/operations-runbook.md#29-company-time-zone).
 
 Nothing new to configure on the server; it uses the existing Redis. Details:
 [runbook section 22](docs/operations-runbook.md#22-exam-integrity-and-the-review-queue).
@@ -343,7 +347,8 @@ department, manager, role and status (Active, Deactivated, Everyone).
 - **Roles**: everyone keeps **Employee**. A Super Admin (`role:manage`) gives and takes away any role. An L&D Admin
   gives and takes away only **Manager**, and cannot change a Super Admin, another L&D Admin or an Auditor.
   Nobody changes their own roles, and the last active Super Admin cannot lose that role. A role change reaches the
-  person at their next sign-in or within 15 minutes. Super Admin, L&D Admin, Auditor and Manager are given for the
+  person at once: their browser renews the session and gets the new roles; a deactivated person is refused on
+  their very next request (access tokens already issued stop working, not after 15 minutes). Super Admin, L&D Admin, Auditor and Manager are given for the
   whole company (a Manager still sees only their direct reports).
 - **Deactivate** (leavers), after a confirmation that lists what happens: the person is signed out everywhere at
   once and cannot sign in; their open assignments are cancelled with the reason "Person left" (planned training is
@@ -548,7 +553,7 @@ the Guided Learning step lock, a report preview and CSV download, the retention 
 password, a proctored exam (times away from the window put it under review, the manager approves it with a note
 and the certificate appears; a second tab is blocked and the attempt voided), and an accessibility check (axe, WCAG
 2.1 A and AA; serious and critical problems fail) of the main pages, the exam check screen and runner, the review
-queue and review screen and Exam Integrity Settings, each in the light and the dark theme. Headless Chromium may
+queue and review screen and Company Settings, each in the light and the dark theme. Headless Chromium may
 refuse full screen; the exam runner then carries on without it, and so do the tests.
 They are not part of `pnpm test`; CI runs them in the `e2e` job.
 

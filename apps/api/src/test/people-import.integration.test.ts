@@ -5,8 +5,10 @@ import type { PeopleImportApplyResult, PeopleImportPreview } from '@skillforge/s
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DB } from '../db/database';
-import { todayUtc } from '../modules/matrix/matrix.service';
+import { todayInZone } from '../common/company-time';
 import { bootApp, login, resetDatabase } from './helpers';
+
+const todayUtc = () => todayInZone('Asia/Kolkata'); // the company date (ADR-030)
 
 const HEADER = 'email,full_name,employee_code,job_title,tech_stack,department,manager_email,weekly_capacity_hours';
 

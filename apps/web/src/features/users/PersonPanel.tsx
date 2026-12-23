@@ -10,6 +10,7 @@ import { StateMessage } from '@/components/ui/StateMessage';
 import { toast } from '@/components/ui/Toast';
 import { api, ApiError } from '@/lib/apiClient';
 import { useAuthStore } from '@/lib/authStore';
+import { formatInstantDate } from '@/lib/formatters';
 import { PasswordStatusCell } from './PasswordActions';
 import { PersonFields, RoleCheckboxes, toPersonBody, type PersonFieldValues } from './personForm';
 import { TemporaryPasswordNotice } from './TemporaryPasswordNotice';
@@ -173,7 +174,7 @@ function PersonBody({
         {person.offboardedAt && (
           <>
             <dt className="text-fg-secondary">Deactivated</dt>
-            <dd className="text-fg">{new Date(person.offboardedAt).toLocaleDateString(undefined, { dateStyle: 'medium' })}</dd>
+            <dd className="text-fg">{formatInstantDate(person.offboardedAt)}</dd>
           </>
         )}
       </dl>

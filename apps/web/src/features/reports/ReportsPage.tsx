@@ -81,9 +81,9 @@ function thisWeek(): ReportFilters {
   return { from: monday, to: addDays(monday, 4) };
 }
 
-/** The last 30 days, today included. */
-function last30Days(): ReportFilters {
-  const today = todayIso();
+/** The last 30 days, today included; today is the company date (ADR-030). */
+export function last30Days(now: Date = new Date()): ReportFilters {
+  const today = todayIso(now);
   return { from: addDays(today, -29), to: today };
 }
 
@@ -181,7 +181,7 @@ const TABS: TabDef[] = [
         choices: () => REVIEW_OUTCOMES.map((o) => ({ value: o, label: REVIEW_OUTCOME_LABELS[o] })),
       },
     ],
-    initial: last30Days,
+    initial: () => last30Days(),
   },
   {
     key: 'activity',

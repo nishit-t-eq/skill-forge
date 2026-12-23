@@ -3,7 +3,8 @@ import { sql } from 'kysely';
 import { UnitOfWork } from '../../common/unit-of-work';
 import type { DB } from '../../db/database';
 import { ArchiveWriter, freeBytes, type FinishedArchive } from './retention-archive';
-import { DATA_CLASSES, effectiveCutoff, startOfUtcDay } from './retention-classes';
+import { companyTimeZone } from '../../common/company-time';
+import { DATA_CLASSES, effectiveCutoff, startOfCompanyDay } from './retention-classes';
 import { clock } from '../../common/clock';
 
 /** A RUNNING job without a heartbeat for this long is taken as stopped (the worker died). */
@@ -65,7 +66,8 @@ export async function runNextPurge(db: DB, opts: PurgeRunOptions): Promise<Purge
   const job = await db.selectFrom('purge_jobs').selectAll().where('id', '=', next.id).executeTakeFirstOrThrow();
   const dataClass = job.data_class as RetentionDataClass;
   const spec = DATA_CLASSES[dataClass];
-  const cutoff = startOfUtcDay(job.cutoff_date);
+  const zone = await companyTimeZone(db, job.tenant_id);
+  const cutoff = startOfCompanyDay(job.cutoff_date, zone);
   const batchRows = opts.batchRows ?? PURGE_BATCH_ROWS;
   const pauseMs = opts.pauseMs ?? PURGE_BATCH_PAUSE_MS;
 
@@ -90,7 +92,7 @@ export async function runNextPurge(db: DB, opts: PurgeRunOptions): Promise<Purge
         // locked until the batch commits, so that cannot happen half-way through a batch.
         const current = await tx.selectFrom('purge_jobs').select('status').where('id', '=', job.id).forUpdate().executeTakeFirst();
         if (current?.status !== 'RUNNING') return 'STOPPED' as const;
-        const batch = await spec.takeBatch(tx, job.tenant_id, effectiveCutoff(dataClass, cutoff, now()), batchRows);
+        const batch = await spec.takeBatch(tx, job.tenant_id, effectiveCutoff(dataClass, cutoff, zone, now()), batchRows);
         if (!batch) return null;
         // On disk before the rows are deleted: the archive always holds every deleted row.
         if (writer) await writer.write(batch.rows);
@@ -117,7 +119,7 @@ export async function runNextPurge(db: DB, opts: PurgeRunOptions): Promise<Purge
   // Counted once at the end, with the same cutoff the batches used. Only a report: a failed count
   // does not fail the purge.
   let skippedAttempts: number | null = 0;
-  if (spec?.skippedAttempts) skippedAttempts = await spec.skippedAttempts(db, job.tenant_id, effectiveCutoff(dataClass, cutoff, now())).catch(() => null);
+  if (spec?.skippedAttempts) skippedAttempts = await spec.skippedAttempts(db, job.tenant_id, effectiveCutoff(dataClass, cutoff, zone, now())).catch(() => null);
 
   if (writer) {
     try {

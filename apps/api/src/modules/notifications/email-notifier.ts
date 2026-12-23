@@ -7,6 +7,7 @@ import type { DomainEvent } from '../../worker/outbox-relay';
 import { renderEmail, type TemplateData } from './email-templates';
 import { shortMailError, smtpTransport, type MailTransport } from './mail-transport';
 import { clock } from '../../common/clock';
+import { companyDateOf, companyTimeZone, todayInZone } from '../../common/company-time';
 
 /** How long a claimed email is held by one worker before another may try it (crash safety). */
 const CLAIM_LEASE_MINUTES = 10;
@@ -248,17 +249,28 @@ export class EmailNotifier {
       userId: c.user_id,
       template: 'CERTIFICATE_ISSUED',
       dedupeKey: `certificate.issued:${certificateId}`,
-      data: { learnerName: c.full_name, courseTitle: c.title, verificationUrl: c.verification_url, expiresAt: c.expires_at ? new Date(c.expires_at).toISOString() : null },
+      data: { learnerName: c.full_name, courseTitle: c.title, verificationUrl: c.verification_url, expiresAt: c.expires_at ? companyDateOf(c.expires_at, await companyTimeZone(this.db, tenantId)) : null },
     });
   }
 
   /**
    * The daily check (run hourly; dedupe keys make each email go once): "due soon" when an active
    * assignment with unfinished courses is due in 1 to 3 days, and "overdue" the day after the due date
-   * (caught up for a week), to the learner and, as a separate email, to their manager.
+   * (caught up for a week), to the learner and, as a separate email, to their manager. Dates are company
+   * dates: "today" is today in each company's time zone (ADR-030).
    */
   async queueDueDateReminders(): Promise<{ dueSoon: number; overdue: number }> {
-    const today = dateOnly(this.now());
+    const total = { dueSoon: 0, overdue: 0 };
+    const tenants = await this.db.selectFrom('tenants').select('id').execute();
+    for (const t of tenants) {
+      const r = await this.queueDueDateRemindersFor(t.id, todayInZone(await companyTimeZone(this.db, t.id), this.now()));
+      total.dueSoon += r.dueSoon;
+      total.overdue += r.overdue;
+    }
+    return total;
+  }
+
+  private async queueDueDateRemindersFor(tenantId: string, today: string): Promise<{ dueSoon: number; overdue: number }> {
     const rows = await this.db
       .selectFrom('assignments as a')
       .innerJoin('bundles as b', 'b.id', 'a.bundle_id')
@@ -266,6 +278,7 @@ export class EmailNotifier {
       .innerJoin('enrollments as e', 'e.assignment_id', 'a.id')
       .innerJoin('courses as c', 'c.id', 'e.course_id')
       .select(['a.id', 'a.tenant_id', 'a.assignee_id', 'a.due_date', 'a.created_at', 'b.title as bundle_title', 'u.full_name', 'u.manager_id', 'c.title as course_title'])
+      .where('a.tenant_id', '=', tenantId)
       .where('a.status', '=', 'ACTIVE')
       .where('a.deleted_at', 'is', null)
       .where('a.due_date', '>=', addDays(today, -OVERDUE_CATCH_UP_DAYS))
@@ -292,7 +305,7 @@ export class EmailNotifier {
       const base = { learnerName: r.full_name, bundleTitle: r.bundle_title, dueDate: due, coursesLeft: courses };
       if (due > today) {
         // Assigned today already got the "new training" email with the due date in it.
-        if (dateOnly(r.created_at) >= today) continue;
+        if (companyDateOf(r.created_at, await companyTimeZone(this.db, tenantId)) >= today) continue;
         if ((await this.queue({ tenantId: r.tenant_id, userId: r.assignee_id, template: 'DUE_SOON', dedupeKey: `due-soon:${r.id}`, data: base })) !== 'duplicate') dueSoon++;
         continue;
       }

@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { clock } from '../common/clock';
 import type { DB } from '../db/database';
 import { CertificateIssuer } from '../modules/certificates/certificate-issuer';
+import { AccessRevocation } from '../modules/iam/access-revocation';
 import { autoSubmitter } from '../modules/learning/attempt.service';
 import { EmailNotifier } from '../modules/notifications/email-notifier';
 import type { MailTransport } from '../modules/notifications/mail-transport';
@@ -145,7 +146,12 @@ describe('exam integrity and the review queue (ADR-024)', () => {
       const broken = await bootApp(testConfig({ REDIS_URL: 'redis://127.0.0.1:6399/1' }));
       try {
         const omar = await enroll(db, { tenantId, userId: users.omar!, byUserId: users.lnd!, courseId: exam.courseId });
-        const res = await request(broken.getHttpServer()).post(`/api/v1/my/enrollments/${omar}/attempts`).set(as('omar')).send({ sessionId: randomUUID() }).expect(503);
+        const start = () => request(broken.getHttpServer()).post(`/api/v1/my/enrollments/${omar}/attempts`).set(as('omar')).send({ sessionId: randomUUID() }).expect(503);
+        // Without Redis the access-token revocation check fails closed first (runbook section 28)...
+        expect((await start()).body.error.code).toBe('AUTH_UNAVAILABLE');
+        // ...and, past it, the exam lock refuses to start the exam.
+        broken.get(AccessRevocation).assertNotRevoked = async () => {};
+        const res = await start();
         expect(res.body.error.code).toBe('EXAM_LOCK_UNAVAILABLE');
         expect(await db.selectFrom('attempts').select('id').where('enrollment_id', '=', omar).execute()).toHaveLength(0);
       } finally {

@@ -1,4 +1,5 @@
 import type { Kysely } from 'kysely';
+import { companyDayEnd, companyDayStart } from '../../common/company-time';
 import type { Database } from '../../db/types';
 
 export interface AuditLogFilters {
@@ -12,9 +13,10 @@ export interface AuditLogFilters {
 
 /**
  * The audit log filtered the way the Audit Log page filters it (ADR-014), newest first. Shared by the
- * page and the Audit log export (ADR-019), so both list the same entries.
+ * page and the Audit log export (ADR-019), so both list the same entries. `from` and `to` are company
+ * dates: whole days in the company time zone (ADR-030).
  */
-export function auditLogQuery(db: Kysely<Database>, tenantId: string, f: AuditLogFilters) {
+export function auditLogQuery(db: Kysely<Database>, tenantId: string, f: AuditLogFilters, timeZone = 'UTC') {
   let qb = db
     .selectFrom('audit_logs as a')
     .leftJoin('users as u', 'u.id', 'a.actor_id')
@@ -23,8 +25,8 @@ export function auditLogQuery(db: Kysely<Database>, tenantId: string, f: AuditLo
   if (f.action) qb = qb.where('a.action', 'like', `${f.action.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
   if (f.resourceType) qb = qb.where('a.resource_type', '=', f.resourceType);
   if (f.resourceId) qb = qb.where('a.resource_id', '=', f.resourceId);
-  if (f.from) qb = qb.where('a.created_at', '>=', new Date(`${f.from}T00:00:00Z`));
-  if (f.to) qb = qb.where('a.created_at', '<', new Date(new Date(`${f.to}T00:00:00Z`).getTime() + 86_400_000));
+  if (f.from) qb = qb.where('a.created_at', '>=', companyDayStart(f.from, timeZone));
+  if (f.to) qb = qb.where('a.created_at', '<', companyDayEnd(f.to, timeZone));
   return qb;
 }
 

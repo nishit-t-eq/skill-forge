@@ -167,11 +167,18 @@ async function main() {
     { directorySync: dirSettings.state, autoApply: dirSettings.autoApply, offboardMissing: dirSettings.offboardMissing, hourUtc: dirSettings.nightlyHourUtc },
     dirSettings.state === 'on' ? 'Google Directory sync on' : dirSettings.state === 'off' ? 'Google Directory sync off' : `Google Directory sync not set up: ${dirSettings.problems.join(' ')}`,
   );
-  // Leavers offboarded by the sync are signed out everywhere (ADR-030); Redis is only opened when the sync is on.
+  // Leavers offboarded by the sync are signed out everywhere (ADR-030): refresh tokens and, through the
+  // `authrev:` marker, access tokens already issued. Redis is only opened when the sync is on. If Redis cannot
+  // be reached the offboarding still stands (it is committed) and is logged: session renewal refuses anyone
+  // not active, so the person is out when their access token ends (at most ACCESS_TOKEN_TTL_SECONDS).
   const sessionRedis = dirSettings.state === 'on' ? createRedis(config.REDIS_URL, config.REDIS_KEY_PREFIX) : null;
   const sessions = sessionRedis ? new RefreshStore(sessionRedis, config) : null;
   const directory = new DirectorySync(db, new UnitOfWork(db), dirSettings, directorySourceFromConfig(config), async (userId) => {
-    await sessions?.revokeAllForUser(userId);
+    try {
+      await sessions?.revokeAllForUser(userId);
+    } catch (err) {
+      log.warn({ userId, error: err instanceof Error ? err.message : String(err) }, 'directory sync: could not end the sessions of a leaver (Redis unavailable); their access token ends on its own');
+    }
   });
   let syncing = false;
   const syncDirectory = async () => {

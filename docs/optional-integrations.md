@@ -184,7 +184,7 @@ After changing the settings file, restart: `systemctl restart skillforge-api ski
   **Review** queue for the manager, with L&D able to change a decision.
 - **Default**: built in; it applies only to courses an author marks **Proctored** (Quiz, and Descriptive Exam when
   it ships, where Proctored is ticked by default). The score rules are the master spec's; an L&D Admin can change
-  them on **Exam Integrity Settings**. Needs Redis, which SkillForge already uses: if Redis is down, proctored exams
+  them on **Company Settings**. Needs Redis, which SkillForge already uses: if Redis is down, proctored exams
   cannot start.
 - **Emails**: "Attempt needs your review" goes to the manager only when email is on.
 - **Limits**: it deters casual cheating and records evidence; it cannot see a second device.

@@ -2,6 +2,7 @@ import { auditLogFloor, type RetentionDataClass } from '@skillforge/shared';
 import { sql, type Kysely, type RawBuilder, type Transaction } from 'kysely';
 import type { Database } from '../../db/types';
 import { clock } from '../../common/clock';
+import { companyDayStart, todayInZone } from '../../common/company-time';
 
 /**
  * The data classes a retention purge may remove (ADR-022). Each one knows which rows are in scope for a
@@ -34,17 +35,16 @@ export interface DataClassSpec {
   skippedAttempts?(db: Kysely<Database>, tenantId: string, cutoff: Date): Promise<number>;
 }
 
-/** Start of a YYYY-MM-DD day in UTC. */
-export const startOfUtcDay = (ymd: string) => new Date(`${ymd}T00:00:00.000Z`);
-export const todayUtc = (now = clock.now()) => now.toISOString().slice(0, 10);
+/** Start of a YYYY-MM-DD company day (ADR-030: cut-offs are company dates, compared against UTC timestamps). */
+export const startOfCompanyDay = (ymd: string, timeZone: string) => companyDayStart(ymd, timeZone);
 
 /**
  * The cutoff a batch uses: the job's, and never newer than one year back for the audit log, checked
  * against today's date on every batch (hard floor).
  */
-export function effectiveCutoff(dataClass: RetentionDataClass, cutoff: Date, now = clock.now()): Date {
+export function effectiveCutoff(dataClass: RetentionDataClass, cutoff: Date, timeZone: string, now = clock.now()): Date {
   if (dataClass !== 'audit_logs') return cutoff;
-  const floor = startOfUtcDay(auditLogFloor(todayUtc(now)));
+  const floor = startOfCompanyDay(auditLogFloor(todayInZone(timeZone, now)), timeZone);
   return cutoff < floor ? cutoff : floor;
 }
 

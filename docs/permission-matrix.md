@@ -119,7 +119,7 @@ Roles that see the whole company when granted company-wide: Super Admin, L&D Adm
 | People | `/people` | `user:manage` |
 | Audit Log | `/audit` | `audit:read` |
 | Integrations & Retention | `/integrations` | `integration:manage` |
-| Exam Integrity Settings | `/settings/exam-integrity` | `integrity:configure` |
+| Company Settings | `/settings/exam-integrity` | `integrity:configure` |
 
 ### API routes by access rule
 
@@ -148,6 +148,7 @@ Every route of the API, grouped by what it needs. Paths start with `/api/v1` exc
 - `GET /api/v1/holidays`
 - `GET /api/v1/my/notification-settings`
 - `PUT /api/v1/my/notification-settings`
+- `GET /api/v1/settings/company`
 
 **`assignment:create`**
 
@@ -255,6 +256,7 @@ Every route of the API, grouped by what it needs. Paths start with `/api/v1` exc
 
 **`integrity:configure`**
 
+- `PUT /api/v1/settings/company`
 - `GET /api/v1/settings/integrity-policy`
 - `PUT /api/v1/settings/integrity-policy`
 - `POST /api/v1/settings/integrity-policy/reset`

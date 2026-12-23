@@ -3,6 +3,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import type Redis from 'ioredis';
 import { REDIS } from '../../common/redis';
 import { CONFIG, type AppConfig } from '../../config/config';
+import { accessRevocationTtlSeconds, markAccessRevoked } from './access-revocation';
 
 interface RefreshRecord {
   userId: string;
@@ -33,12 +34,14 @@ const hash = (token: string) => createHash('sha256').update(token).digest('hex')
 @Injectable()
 export class RefreshStore {
   private readonly ttlSeconds: number;
+  private readonly revocationTtlSeconds: number;
 
   constructor(
     @Inject(REDIS) private readonly redis: Redis,
     @Inject(CONFIG) config: AppConfig,
   ) {
     this.ttlSeconds = config.REFRESH_TOKEN_TTL_DAYS * 86400;
+    this.revocationTtlSeconds = accessRevocationTtlSeconds(config);
   }
 
   async issue(userId: string, tenantId: string, familyId?: string): Promise<string> {
@@ -99,8 +102,12 @@ export class RefreshStore {
     await pipeline.exec();
   }
 
-  /** Signs a user out everywhere (used when an account is suspended or offboarded). */
+  /**
+   * Signs a user out everywhere (offboarding, directory sync suspend, password reset or change): every
+   * refresh token, and every access token and file viewing cookie issued until now (AccessRevocation).
+   */
   async revokeAllForUser(userId: string): Promise<void> {
+    await markAccessRevoked(this.redis, userId, this.revocationTtlSeconds);
     const families = await this.redis.smembers(`rtu:${userId}`);
     for (const f of families) await this.revokeFamily(f);
     await this.redis.del(`rtu:${userId}`);

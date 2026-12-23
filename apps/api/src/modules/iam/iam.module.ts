@@ -1,4 +1,5 @@
 import { Global, Module } from '@nestjs/common';
+import { AccessRevocation } from './access-revocation';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { GoogleOidcService, googleProviders } from './google-oidc.service';
@@ -17,6 +18,7 @@ import { UserPasswordController } from './user-password.controller';
     AuthService,
     PasswordService,
     TokenService,
+    AccessRevocation,
     RefreshStore,
     ScopeService,
     GoogleOidcService,
@@ -26,6 +28,6 @@ import { UserPasswordController } from './user-password.controller';
     PolicyGuard,
     RateLimitGuard,
   ],
-  exports: [AuthService, PasswordService, TokenService, RefreshStore, ScopeService, ApiKeyAuthenticator, AuthGuard, PolicyGuard, RateLimitGuard],
+  exports: [AccessRevocation, AuthService, PasswordService, TokenService, RefreshStore, ScopeService, ApiKeyAuthenticator, AuthGuard, PolicyGuard, RateLimitGuard],
 })
 export class IamModule {}

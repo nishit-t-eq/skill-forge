@@ -22,6 +22,8 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
 import { ReportsModule } from './modules/reports/reports.module';
 import { RetentionModule } from './modules/retention/retention.module';
 import { ScormModule } from './modules/scorm/scorm.module';
+import { CompanySettingsController } from './modules/org/company-settings.controller';
+import { CompanySettingsService } from './modules/org/company-settings.service';
 import { OrgController } from './modules/org/org.controller';
 import { PeopleImportController } from './modules/org/people-import.controller';
 import { PeopleImportService } from './modules/org/people-import.service';
@@ -35,8 +37,9 @@ export class AppModule {
     return {
       module: AppModule,
       imports: [CoreModule.forConfig(config), IamModule, CalendarModule, MatrixModule, DeliveryModule, ContentModule, LearningModule, CertificatesModule, ReportsModule, NotificationsModule, RetentionModule, IntegrationsModule, IntegrityModule, ReviewModule, DirectoryModule, HomeworkModule, ScormModule],
-      controllers: [HealthController, OrgController, PeopleImportController, PeopleController, AuditController, OpenApiController],
+      controllers: [HealthController, CompanySettingsController, OrgController, PeopleImportController, PeopleController, AuditController, OpenApiController],
       providers: [
+        CompanySettingsService,
         PeopleImportService,
         PeopleService,
         { provide: APP_FILTER, useClass: AllExceptionsFilter },

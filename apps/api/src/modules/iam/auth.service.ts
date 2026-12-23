@@ -8,6 +8,7 @@ import { newId } from '../../db/ids';
 import type { User } from '../../db/types';
 import { loadRolesAndPermissions } from './role-permissions';
 import { clock } from '../../common/clock';
+import { companyTimeZone } from '../../common/company-time';
 
 export interface GoogleIdentity {
   sub: string;
@@ -53,6 +54,7 @@ export class AuthService {
       fullName: user.full_name,
       roles: [...new Set(actor.roles.map((r) => r.code))],
       permissions: actor.permissions,
+      companyTimeZone: await companyTimeZone(this.db, actor.tenantId),
     };
   }
 
