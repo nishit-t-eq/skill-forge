@@ -45,7 +45,12 @@ export function protectedRolesFor(targetRoles: readonly RoleCode[], permissions:
 
 /** Plain-English reason why the actor cannot change this person, or null when they can. */
 export function protectedReason(targetRoles: readonly RoleCode[], permissions: readonly string[]): string | null {
-  const locked = protectedRolesFor(targetRoles, permissions);
+  return protectedReasonForGrantable(targetRoles, grantableRoles(permissions));
+}
+
+/** The same rule, from the roles the actor may grant (the CSV import's context carries those). */
+export function protectedReasonForGrantable(targetRoles: readonly RoleCode[], grantable: readonly RoleCode[]): string | null {
+  const locked = targetRoles.filter((r) => !grantable.includes(r));
   if (locked.length === 0) return null;
   return `Only a Super Admin can change a person who is ${locked.map((r) => ROLE_NAMES[r]).join(' and ')}.`;
 }

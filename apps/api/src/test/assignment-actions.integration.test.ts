@@ -272,5 +272,67 @@ describe('assignment actions', () => {
 
       expect((await act('lnd', id, 'complete', { note: 'Again please' }).expect(409)).body.error.code).toBe('ASSIGNMENT_CLOSED');
     });
+
+    it('shows a hand-marked completion on the certificate register, the public check and the reports (review L5)', async () => {
+      const id = await assign('lnd', 'sofia', { startDate: '2027-01-04', hoursPerDay: 2, bundleId: bundle('ENG-ONBOARD-01').id });
+      await act('lnd', id, 'complete', { note: 'Completed the same course with a partner' }).expect(200);
+      const certs = await db
+        .selectFrom('certificates as cert')
+        .innerJoin('enrollments as e', 'e.id', 'cert.enrollment_id')
+        .select(['cert.id', 'cert.credential_uuid'])
+        .where('e.assignment_id', '=', id)
+        .execute();
+      expect(certs.length).toBeGreaterThan(0);
+      const cert = certs[0]!;
+      const manualIds = new Set(certs.map((c) => c.id));
+
+      const register = (await http().get('/api/v1/certificates').query({ q: 'SOFIA', limit: '100' }).set(as('auditor')).expect(200)).body as {
+        items: { id: string; completedByHand: boolean }[];
+      };
+      for (const c of register.items) expect(c.completedByHand).toBe(manualIds.has(c.id));
+      expect(register.items.filter((c) => c.completedByHand)).toHaveLength(certs.length);
+      const pub = (await http().get(`/api/v1/public/certificates/${cert.credential_uuid}`).expect(200)).body as { completedByHand: boolean };
+      expect(pub.completedByHand).toBe(true);
+
+      const reg = (await http().get('/api/v1/reports/certificate-register').query({ q: 'SOFIA' }).set(as('lnd')).expect(200)).body as {
+        columns: { key: string }[];
+        rows: Record<string, unknown>[];
+      };
+      expect(reg.columns.map((c) => c.key)).toContain('completedByHand');
+      expect(reg.rows.filter((r) => r.completedByHand === 'Yes').length).toBeGreaterThanOrEqual(1);
+
+      const progress = (await http().get('/api/v1/reports/employee-progress').query({ status: 'PASSED', dueFrom: '2027-01-29', dueTo: '2027-01-29', managerId: users.mgrSales! }).set(as('lnd')).expect(200)).body as {
+        rows: { employee: string; completedByHand: string | null }[];
+      };
+      const sofiaRows = progress.rows.filter((r) => r.employee.startsWith('SOFIA'));
+      expect(sofiaRows.some((r) => r.completedByHand === 'Yes')).toBe(true);
+
+      const eff = (await http().get('/api/v1/reports/course-effectiveness').set(as('lnd')).expect(200)).body as {
+        rows: { course: string; completed: number; completedByHand: number }[];
+      };
+      const security = eff.rows.find((r) => r.course === 'Security Awareness')!;
+      expect(security.completedByHand).toBeGreaterThanOrEqual(1);
+      expect(security.completedByHand).toBeLessThanOrEqual(security.completed);
+    });
+  });
+
+  describe('names across scopes (review I1)', () => {
+    it('names the other side of a reassignment only when that person is in the viewer’s scope', async () => {
+      const id = await assign('lnd', 'kiran', { startDate: '2027-01-11', hoursPerDay: 1 });
+      const res = (await act('lnd', id, 'reassign', { assigneeId: users.sofia, reason: 'Sofia needs it more' }).expect(200)).body as AssignmentActionResult;
+      const newId = res.newAssignmentId!;
+
+      // L&D sees everyone: both names.
+      expect(res.assignment.replacedBy).toMatchObject({ id: newId, person: { id: users.sofia } });
+      const all = await list('lnd', { personId: users.sofia! });
+      expect(all.items.find((i) => i.id === newId)!.replaces).toMatchObject({ id, person: { id: users.kiran } });
+
+      // Kiran's manager does not manage Sofia: "another person".
+      const eng = await list('manager.eng', { personId: users.kiran!, status: 'CANCELLED' });
+      expect(eng.items.find((i) => i.id === id)!.replacedBy).toEqual({ id: newId, person: null });
+      // Sofia's manager does not manage Kiran.
+      const sales = await list('manager.sales', { personId: users.sofia! });
+      expect(sales.items.find((i) => i.id === newId)!.replaces).toEqual({ id, person: null });
+    });
   });
 });

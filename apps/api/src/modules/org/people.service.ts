@@ -34,6 +34,7 @@ import { passwordStatusOf } from '../iam/password.service';
 import { AccessRevocation } from '../iam/access-revocation';
 import { RefreshStore } from '../iam/refresh-store';
 import { ScopeService } from '../iam/scope.service';
+import { loadRolesAndPermissions } from '../iam/role-permissions';
 import { companyToday } from '../../common/company-time';
 import { offboardInTransaction } from './offboarding';
 
@@ -167,16 +168,21 @@ export class PeopleService {
   async create(actor: Actor, input: CreatePersonInput, meta: RequestMeta): Promise<PersonWithPassword> {
     this.assertMayWrite(actor);
     const roles = sortRoles([BASELINE_ROLE, ...input.roles]);
-    const allowed = grantableRoles(actor.permissions);
-    for (const r of roles) {
-      if (!allowed.includes(r)) throw AppError.forbidden(`Only a Super Admin can give the ${ROLE_NAMES[r]} role.`);
-    }
+    const assertMayGrant = (permissions: readonly string[]) => {
+      const allowed = grantableRoles(permissions);
+      for (const r of roles) {
+        if (!allowed.includes(r)) throw AppError.forbidden(`Only a Super Admin can give the ${ROLE_NAMES[r]} role.`);
+      }
+    };
+    assertMayGrant(actor.permissions);
     const temporaryPassword = generateTemporaryPassword();
     const hash = await hashPassword(temporaryPassword);
     const expiresAt = new Date(clock.ms() + TEMPORARY_PASSWORD_HOURS * 3600 * 1000);
     const id = newId();
 
     await this.uow.run(toUowActor(actor), meta, async (ctx) => {
+      await this.lockCompany(ctx.tx, actor.tenantId);
+      assertMayGrant((await this.currentActor(ctx.tx, actor)).permissions);
       await this.assertEmailFree(ctx.tx, actor.tenantId, input.email, null);
       const department = input.departmentId ? await this.department(ctx.tx, actor.tenantId, input.departmentId) : null;
       const manager = input.managerId ? await this.manager(ctx.tx, actor.tenantId, input.managerId) : null;
@@ -233,16 +239,24 @@ export class PeopleService {
   async update(actor: Actor, id: string, input: UpdatePersonInput, meta: RequestMeta): Promise<PersonDetail> {
     this.assertMayWrite(actor);
     await this.loadTarget(actor, id);
+    let emailChanged = false;
     const changed = await this.uow.run(toUowActor(actor), meta, async (ctx) => {
+      await this.lockCompany(ctx.tx, actor.tenantId);
+      const current = await this.currentActor(ctx.tx, actor);
       const target = await this.lockTarget(ctx.tx, actor.tenantId, id);
-      await this.assertNotProtected(ctx.tx, actor, id);
-      const set: Partial<{ email: string; full_name: string; job_title: string | null; department_id: string | null; manager_id: string | null }> = {};
+      await this.assertNotProtected(ctx.tx, current, id);
+      const set: Partial<{ email: string; full_name: string; job_title: string | null; department_id: string | null; manager_id: string | null; google_sub: null }> = {};
       const changes: Record<string, { from: unknown; to: unknown }> = {};
 
       if (input.email !== undefined && input.email !== target.email.toLowerCase()) {
         await this.assertEmailFree(ctx.tx, actor.tenantId, input.email, id);
         set.email = input.email;
         changes.email = { from: target.email, to: input.email };
+        // Google sign-in finds the account by its Google link or by its email (AuthService). The account
+        // now belongs to the new address, so the link to the old address's Google account is cleared;
+        // the new address's Google account links at its first sign-in (review I2).
+        set.google_sub = null;
+        emailChanged = true;
       }
       if (input.fullName !== undefined && input.fullName !== target.full_name) {
         set.full_name = input.fullName;
@@ -274,10 +288,18 @@ export class PeopleService {
 
       if (Object.keys(set).length === 0) return false;
       await ctx.tx.updateTable('users').set(set).where('id', '=', id).execute();
-      await ctx.audit({ action: 'user.update', resourceType: 'user', resourceId: id, details: { source: SOURCE, employeeName: target.full_name, changes } });
+      await ctx.audit({
+        action: 'user.update',
+        resourceType: 'user',
+        resourceId: id,
+        details: { source: SOURCE, employeeName: target.full_name, changes, ...(emailChanged ? { sessionsEnded: true, googleLinkCleared: true } : {}) },
+      });
+      // A new email ends the person's sessions (their tokens carry the old address), before the commit.
+      if (emailChanged) await this.refresh.revokeAllForUser(id);
       return true;
     });
     if (!changed) markNothingToAudit();
+    else if (emailChanged) await this.refresh.revokeAllForUserAfterCommit(id);
     return this.detail(actor, id);
   }
 
@@ -291,17 +313,19 @@ export class PeopleService {
       async (ctx) => {
         // One role or deactivation change at a time per company, so two Super Admins cannot remove each other.
         await this.lockCompany(ctx.tx, actor.tenantId);
+        // Decided with the actor's roles as they are now, not as their token says (security review L2).
+        const me = await this.currentActor(ctx.tx, actor);
         const target = await this.lockTarget(ctx.tx, actor.tenantId, id);
         if (target.status !== 'ACTIVE') {
           throw AppError.conflict('PERSON_NOT_ACTIVE', 'This person is not active. Reactivate them before changing their roles.');
         }
         const current = (await this.rolesOf([id], actor.tenantId, ctx.tx)).get(id) ?? [];
-        const reason = protectedReason(current, actor.permissions);
+        const reason = protectedReason(current, me.permissions);
         if (reason) throw AppError.forbidden(reason);
         const desired = sortRoles([BASELINE_ROLE, ...input.roles]);
         const grant = desired.filter((r) => !current.includes(r));
         const revoke = current.filter((r) => !desired.includes(r));
-        const allowed = grantableRoles(actor.permissions);
+        const allowed = grantableRoles(me.permissions);
         for (const r of grant) if (!allowed.includes(r)) throw AppError.forbidden(`Only a Super Admin can give the ${ROLE_NAMES[r]} role.`);
         for (const r of revoke) if (!allowed.includes(r)) throw AppError.forbidden(`Only a Super Admin can take away the ${ROLE_NAMES[r]} role.`);
         if (revoke.includes('SUPER_ADMIN')) await this.assertAnotherSuperAdmin(ctx.tx, actor.tenantId, id);
@@ -328,14 +352,17 @@ export class PeopleService {
         for (const r of revoke) {
           await ctx.audit({ action: 'user.role_revoke', resourceType: 'user', resourceId: id, details: { source: SOURCE, employeeName: target.full_name, role: r, before: current, after } });
         }
+        // Tokens already issued carry the old permissions: end them, before the commit, so the change is
+        // not saved if they cannot be ended (503; security review L1). The session (refresh token) stays,
+        // so the person's browser renews at once and gets the new roles.
+        await this.revocation.revoke(id);
         return true;
       },
       { readCommitted: true },
     );
     if (!changed) markNothingToAudit();
-    // Tokens already issued carry the old permissions: end them now. The session (refresh token) stays,
-    // so the person's browser renews at once and gets the new roles.
-    else await this.revocation.revoke(id);
+    // Second pass: tokens renewed while the transaction ran still carried the old roles.
+    else await this.revocation.revokeAfterCommit(id);
     return this.detail(actor, id);
   }
 
@@ -348,19 +375,23 @@ export class PeopleService {
       meta,
       async (ctx) => {
         await this.lockCompany(ctx.tx, actor.tenantId);
+        const me = await this.currentActor(ctx.tx, actor);
         const target = await this.lockTarget(ctx.tx, actor.tenantId, id);
         if (target.status === 'OFFBOARDED') throw AppError.conflict('ALREADY_OFFBOARDED', 'This person is already deactivated.');
         const current = (await this.rolesOf([id], actor.tenantId, ctx.tx)).get(id) ?? [];
-        const reason = protectedReason(current, actor.permissions);
+        const reason = protectedReason(current, me.permissions);
         if (reason) throw AppError.forbidden(reason);
         if (current.includes('SUPER_ADMIN')) await this.assertAnotherSuperAdmin(ctx.tx, actor.tenantId, id);
-        return offboardInTransaction(ctx, { tenantId: actor.tenantId, userId: id, actorUserId: actor.userId, auditDetails: { source: SOURCE } });
+        const result = await offboardInTransaction(ctx, { tenantId: actor.tenantId, userId: id, actorUserId: actor.userId, auditDetails: { source: SOURCE } });
+        // Signed out everywhere, access tokens included, before the commit (security review L1).
+        await this.refresh.revokeAllForUser(id);
+        return result;
       },
       { readCommitted: true },
     );
-    // Signed out everywhere at once, access tokens included (AccessRevocation); renewing a session also
-    // refuses anyone who is not active.
-    await this.refresh.revokeAllForUser(id);
+    // Second pass for anything issued while the transaction ran; renewing a session also refuses anyone
+    // who is not active.
+    await this.refresh.revokeAllForUserAfterCommit(id);
     return {
       person: await this.detail(actor, id),
       cancelledAssignments: outcome.cancelledAssignmentIds.length,
@@ -376,9 +407,11 @@ export class PeopleService {
     const hash = await hashPassword(temporaryPassword);
     const expiresAt = new Date(clock.ms() + TEMPORARY_PASSWORD_HOURS * 3600 * 1000);
     await this.uow.run(toUowActor(actor), meta, async (ctx) => {
+      await this.lockCompany(ctx.tx, actor.tenantId);
+      const me = await this.currentActor(ctx.tx, actor);
       const target = await this.lockTarget(ctx.tx, actor.tenantId, id);
       if (target.status === 'ACTIVE') throw AppError.conflict('ALREADY_ACTIVE', 'This person is already active.');
-      await this.assertNotProtected(ctx.tx, actor, id);
+      await this.assertNotProtected(ctx.tx, me, id);
       await ctx.tx
         .updateTable('users')
         .set({ status: 'ACTIVE', offboarded_at: null, password_hash: hash, password_temporary: 1, password_expires_at: expiresAt, failed_sign_ins: 0, locked_until: null })
@@ -429,6 +462,27 @@ export class PeopleService {
 
   private async lockCompany(tx: Transaction<Database>, tenantId: string): Promise<void> {
     await tx.selectFrom('tenants').select('id').where('id', '=', tenantId).forUpdate().executeTakeFirstOrThrow();
+  }
+
+  /**
+   * The actor as the database says now, read after the company lock (security review L2): a request that
+   * passed the guard just before its sender was demoted or deactivated is decided with the new roles.
+   */
+  private async currentActor(tx: Transaction<Database>, actor: Actor): Promise<Actor> {
+    const me = await tx
+      .selectFrom('users')
+      .select('status')
+      .where('id', '=', actor.userId)
+      .where('tenant_id', '=', actor.tenantId)
+      .where('deleted_at', 'is', null)
+      .executeTakeFirst();
+    if (!me || me.status !== 'ACTIVE') throw AppError.forbidden('Your account is no longer active.');
+    const { roles, permissions } = await loadRolesAndPermissions(tx, actor.userId, actor.tenantId);
+    const current: Actor = { ...actor, roles, permissions };
+    if (!permissions.includes('user:manage') || !this.scope.hasTenantScope(current, WRITER_ROLES)) {
+      throw AppError.forbidden('Your roles have changed and no longer allow this. Reload the page.');
+    }
+    return current;
   }
 
   private async assertNotProtected(tx: Transaction<Database>, actor: Actor, id: string): Promise<void> {

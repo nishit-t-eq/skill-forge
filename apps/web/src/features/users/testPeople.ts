@@ -1,7 +1,7 @@
-import type { PeoplePage, PersonListItem, UserListItem } from '@skillforge/shared';
+import type { PeoplePage, PersonListItem, RoleCode, UserListItem } from '@skillforge/shared';
 
 /** Test helper: the People screen's page answer for a plain list of people. */
-export function asPeoplePage(list: readonly UserListItem[]): PeoplePage {
+export function asPeoplePage(list: readonly (UserListItem & { roles?: RoleCode[] })[]): PeoplePage {
   const items = list.map(
     (u): PersonListItem => ({
       id: u.id,
@@ -10,7 +10,7 @@ export function asPeoplePage(list: readonly UserListItem[]): PeoplePage {
       jobTitle: u.jobTitle,
       department: u.department ? { id: `d-${u.department}`, name: u.department } : null,
       manager: u.managerName ? { id: `m-${u.managerName}`, fullName: u.managerName } : null,
-      roles: ['EMPLOYEE'],
+      roles: u.roles ?? ['EMPLOYEE'],
       status: u.status as PersonListItem['status'],
       passwordStatus: u.passwordStatus!,
       lastLoginAt: null,

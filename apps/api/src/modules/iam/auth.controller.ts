@@ -18,7 +18,7 @@ import { CONFIG, type AppConfig } from '../../config/config';
 import { AuthService, LoginError } from './auth.service';
 import { GoogleOidcService } from './google-oidc.service';
 import { PasswordService } from './password.service';
-import { RefreshStore } from './refresh-store';
+import { clientFingerprint, RefreshStore } from './refresh-store';
 import { TokenService } from './token.service';
 
 export const REFRESH_COOKIE = 'sf_rt';
@@ -150,11 +150,11 @@ export class AuthController {
   @NoAuditNeeded('Token renewal every few minutes; covered by the sign-in entry (ADR-014)')
   @Post('refresh')
   @HttpCode(200)
-  async refreshSession(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+  async refreshSession(@Req() req: Request, @ReqMeta() meta: RequestMeta, @Res({ passthrough: true }) res: Response) {
     this.assertSameOrigin(req);
     const token = req.cookies?.[REFRESH_COOKIE] as string | undefined;
     if (!token) throw AppError.unauthorized('Please sign in.', 'NO_SESSION');
-    const outcome = await this.refresh.rotate(token);
+    const outcome = await this.refresh.rotate(token, clientFingerprint(meta.ip, meta.userAgent));
     if (!outcome.ok) {
       if (outcome.reason === 'concurrent') {
         // The old token was already used several times within the grace window (many tabs or reloads at once).
@@ -163,17 +163,26 @@ export class AuthController {
       res.clearCookie(REFRESH_COOKIE, this.cookieOptions());
       throw AppError.unauthorized('Your session has ended. Please sign in again.', 'SESSION_ENDED');
     }
+    const ended = async (err: unknown): Promise<never> => {
+      await this.refresh.revokeFamily(outcome.record.familyId);
+      res.clearCookie(REFRESH_COOKIE, this.cookieOptions());
+      throw err;
+    };
     let user;
     try {
       user = await this.auth.activeUserById(outcome.record.userId, outcome.record.tenantId);
     } catch (err) {
-      await this.refresh.revokeFamily(outcome.record.familyId);
-      res.clearCookie(REFRESH_COOKIE, this.cookieOptions());
-      throw err;
+      return ended(err);
+    }
+    const actor = await this.auth.buildActor(user);
+    const accessToken = await this.tokens.sign(actor);
+    // Signing may have waited out the revocation clock margin: if the person was signed out everywhere
+    // meanwhile, this session is no longer valid and the new tokens must not be handed out (review L3).
+    if (!(await this.refresh.familyStillValid(outcome.record))) {
+      return ended(AppError.unauthorized('Your session has ended. Please sign in again.', 'SESSION_ENDED'));
     }
     res.cookie(REFRESH_COOKIE, outcome.token, this.cookieOptions());
-    const actor = await this.auth.buildActor(user);
-    return { accessToken: await this.tokens.sign(actor), user: await this.auth.sessionUser(actor) };
+    return { accessToken, user: await this.auth.sessionUser(actor) };
   }
 
   @Public()

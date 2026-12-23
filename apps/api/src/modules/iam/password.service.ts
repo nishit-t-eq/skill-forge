@@ -3,6 +3,7 @@ import {
   LOCK_MINUTES,
   MAX_FAILED_SIGN_INS,
   passwordProblems,
+  protectedReason,
   TEMPORARY_PASSWORD_HOURS,
   type PasswordStatus,
   type TemporaryPasswordResult,
@@ -17,6 +18,7 @@ import type { User } from '../../db/types';
 import { AuthService } from './auth.service';
 import { generateTemporaryPassword, hashPassword, spendVerifyTime, verifyPassword } from './password-hash';
 import { RefreshStore } from './refresh-store';
+import { loadRolesAndPermissions } from './role-permissions';
 import { ScopeService } from './scope.service';
 import { TokenService } from './token.service';
 import { clock } from '../../common/clock';
@@ -189,8 +191,10 @@ export class PasswordService {
         resourceId: target.id,
         details: { employeeName: target.full_name, expiresAt: expiresAt.toISOString(), statusBefore: passwordStatusOf(target) },
       });
+      // Before the commit: if sessions cannot be ended, the reset is not saved (503; security review L1).
+      await this.refresh.revokeAllForUser(target.id);
     });
-    await this.refresh.revokeAllForUser(target.id);
+    await this.refresh.revokeAllForUserAfterCommit(target.id);
     return { temporaryPassword, expiresAt: expiresAt.toISOString() };
   }
 
@@ -216,17 +220,11 @@ export class PasswordService {
       .where('deleted_at', 'is', null)
       .executeTakeFirst();
     if (!target || !(await this.scope.canActOnUser(actor, target.id))) throw AppError.notFound('User');
-    // Otherwise an L&D Admin could take over a Super Admin account and gain its rights.
-    const targetIsSuper = await this.db
-      .selectFrom('user_roles as ur')
-      .innerJoin('roles as r', 'r.id', 'ur.role_id')
-      .select('r.code')
-      .where('ur.user_id', '=', target.id)
-      .where('r.code', '=', 'SUPER_ADMIN')
-      .executeTakeFirst();
-    if (targetIsSuper && !actor.roles.some((r) => r.code === 'SUPER_ADMIN')) {
-      throw AppError.forbidden('Only a Super Admin can set a password for a Super Admin.');
-    }
+    // The same "protected person" rule as the People screen (ADR-030): an L&D Admin cannot set a password
+    // for, or unlock, a Super Admin, another L&D Admin or an Auditor (account takeover; security review M2).
+    const { roles } = await loadRolesAndPermissions(this.db, target.id, actor.tenantId);
+    const reason = protectedReason([...new Set(roles.map((r) => r.code))], actor.permissions);
+    if (reason) throw AppError.forbidden(reason);
     return target;
   }
 
@@ -247,9 +245,11 @@ export class PasswordService {
         .where('id', '=', user.id)
         .execute();
       await ctx.audit({ action: 'user.password.changed', resourceType: 'user', resourceId: user.id, details: { reason } });
+      // Sessions opened with the old password end, before the commit (security review L1); the caller
+      // starts a new one for this browser.
+      await this.refresh.revokeAllForUser(user.id);
     });
-    // Sessions opened with the old password end; the caller starts a new one for this browser.
-    await this.refresh.revokeAllForUser(user.id);
+    await this.refresh.revokeAllForUserAfterCommit(user.id);
   }
 
   /** Counts a wrong password; locks the account on the fifth in a row. Returns the lock end when it locked. */

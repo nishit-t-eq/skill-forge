@@ -116,6 +116,8 @@ export interface CertificateItem {
   revokeReason: string | null;
   /** Path of the public verification page, e.g. /verify/<uuid>. */
   verifyPath: string;
+  /** The course was marked complete by hand by L&D (completion source MANUAL), not passed by the learner. */
+  completedByHand: boolean;
 }
 
 export interface CertificateListResponse {
@@ -137,4 +139,12 @@ export interface PublicCertificate {
   revokedAt: string | null;
   issuerName: string;
   signature: SignatureCheck;
+  /** The course was marked complete by L&D rather than through the course's own assessment. */
+  completedByHand: boolean;
 }
+
+/** How a hand-marked completion is described: on the register (short) and on the certificate pages. */
+export const COMPLETED_BY_HAND_LABEL = 'Completed by hand';
+export const MARKED_COMPLETE_BY_LND = 'Marked complete by L&D';
+export const MARKED_COMPLETE_BY_LND_DETAIL =
+  "The company's Learning & Development team recorded this course as complete, rather than it being completed through the course's own assessment.";

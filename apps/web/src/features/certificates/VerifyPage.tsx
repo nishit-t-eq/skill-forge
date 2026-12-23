@@ -1,4 +1,4 @@
-import type { PublicCertificate, SignatureCheck } from '@skillforge/shared';
+import { MARKED_COMPLETE_BY_LND, MARKED_COMPLETE_BY_LND_DETAIL, type PublicCertificate, type SignatureCheck } from '@skillforge/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Award, CircleCheck, CircleSlash, Clock, SearchX, ShieldAlert, ShieldCheck, TriangleAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
@@ -90,7 +90,7 @@ export function VerifyPage() {
         <Card className="p-6">
           <p className="text-sm font-semibold uppercase tracking-wide text-fg-secondary">{c.issuerName}</p>
           <h1 className="mt-1 text-xl font-semibold text-fg">{c.fullName}</h1>
-          <p className="mt-1 text-base text-fg-secondary">has passed the course</p>
+          <p className="mt-1 text-base text-fg-secondary">{c.completedByHand ? 'has completed the course' : 'has passed the course'}</p>
           <p className="mt-1 text-lg font-semibold text-fg">
             {c.courseTitle} <span className="text-base font-normal text-fg-muted">· version {c.courseVersion}</span>
           </p>
@@ -103,6 +103,15 @@ export function VerifyPage() {
               <>
                 <dt className="text-fg-muted">Revoked on</dt>
                 <dd className="text-fg">{certificateDate(c.revokedAt)}</dd>
+              </>
+            )}
+            {c.completedByHand && (
+              <>
+                <dt className="text-fg-muted">Completion</dt>
+                <dd className="text-fg">
+                  {MARKED_COMPLETE_BY_LND}
+                  <span className="block text-xs text-fg-muted">{MARKED_COMPLETE_BY_LND_DETAIL}</span>
+                </dd>
               </>
             )}
             <dt className="text-fg-muted">Issued by</dt>

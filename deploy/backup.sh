@@ -18,13 +18,18 @@
 # .env.prod with Docker, otherwise /var/lib/skillforge/files). Needs rsync.
 # A dump is written as <name>.partial and renamed only when mysqldump and gzip both succeeded, so a failed
 # run never leaves a file that looks like a good backup; the script then exits non-zero.
+# The dumps hold the whole database (password hashes, personal data, results): the backup folder is kept
+# mode 700 and every file in it (dumps, .partial, .sha256) is created mode 600, for Docker and host mode
+# alike, so other accounts on the server cannot read them.
 set -euo pipefail
+umask 077
 BACKUP_MODE="${BACKUP_MODE:-docker}"
 BACKUP_DIR="${BACKUP_DIR:-/var/backups/skillforge}"
 KEEP_DAYS="${KEEP_DAYS:-30}"
 SETTINGS_FILE="${SETTINGS_FILE:-/etc/skillforge/skillforge.env}"
 DUMP_FLAGS='--single-transaction --routines --triggers --source-data=2 --flush-logs'
-mkdir -p "$BACKUP_DIR"
+install -d -m 700 "$BACKUP_DIR"
+chmod 700 "$BACKUP_DIR"   # also for a folder made by an older version of this script
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 name="skillforge-$stamp.sql.gz"
 file="$BACKUP_DIR/$name"
@@ -74,8 +79,10 @@ else
   . ./.env.prod
   set +a
   db="${DB_NAME:-skillforge}"
+  # The database name is passed as an argument, not placed inside the shell command.
+  # shellcheck disable=SC2016
   docker compose -f docker-compose.prod.yml --env-file .env.prod exec -T mysql \
-    sh -c "exec mysqldump -uroot -p\"\$MYSQL_ROOT_PASSWORD\" $DUMP_FLAGS -- \"$db\"" \
+    sh -c 'exec mysqldump -uroot -p"$MYSQL_ROOT_PASSWORD" '"$DUMP_FLAGS"' -- "$1"' sh "$db" \
     | gzip -9 > "$partial" \
     || fail "mysqldump of \"$db\" in the mysql container did not finish (see its message above)."
 fi
@@ -85,6 +92,7 @@ mv -f "$partial" "$file"
 # Written from inside the backup folder so the file names only the dump: 'sha256sum -c' works wherever
 # both files are copied together.
 (cd "$BACKUP_DIR" && sha256sum "$name" > "$name.sha256")
+chmod 600 "$file" "$file.sha256"
 find "$BACKUP_DIR" -maxdepth 1 -name 'skillforge-*.sql.gz*' -mtime +"$KEEP_DAYS" -delete
 echo "backup written: $file"
 
@@ -93,6 +101,7 @@ echo "backup written: $file"
 # points at a missing file. Unfinished uploads (.tmp) are skipped.
 files_dir="${FILES_DIR:-${FILE_STORAGE_HOST_DIR:-/var/lib/skillforge/files}}"
 if [[ -d "$files_dir" ]]; then
+  install -d -m 700 "$BACKUP_DIR/files"
   rsync -a --exclude='/.tmp/' "$files_dir/" "$BACKUP_DIR/files/"
   echo "files copied: $files_dir -> $BACKUP_DIR/files/"
 else

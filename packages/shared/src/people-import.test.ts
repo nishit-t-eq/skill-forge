@@ -251,3 +251,39 @@ describe('the optional role column (ADR-030)', () => {
     expect(p.rows[0]!.errors[0]).toBe('Only a Super Admin can give the Manager role.');
   });
 });
+
+describe('people the importer cannot change (ADR-030, security review L4)', () => {
+  const LND: PeopleImportContext['grantableRoles'] = ['MANAGER', 'EMPLOYEE'];
+  const ALL: PeopleImportContext['grantableRoles'] = ['SUPER_ADMIN', 'LND_ADMIN', 'MANAGER', 'EMPLOYEE', 'AUDITOR'];
+  const people = [
+    user('boss', { employeeCode: 'E1', roles: ['SUPER_ADMIN', 'EMPLOYEE'] }),
+    user('peer', { roles: ['LND_ADMIN', 'EMPLOYEE'] }),
+    user('auditor', { roles: ['AUDITOR', 'EMPLOYEE'] }),
+    user('mgr', { roles: ['MANAGER', 'EMPLOYEE'] }),
+    user('ravi', { roles: ['EMPLOYEE'] }),
+  ];
+
+  it('refuses any change to a Super Admin, an L&D Admin or an Auditor for an L&D Admin, with the reason', () => {
+    const p = plan(
+      [
+        'boss@skillforge.test,,,,,,mgr@skillforge.test,',
+        'peer@skillforge.test,,,Lead,,,,',
+        'auditor@skillforge.test,AUDITOR X,,,,,,',
+        'mgr@skillforge.test,,,Team lead,,,,',
+        'ravi@skillforge.test,RAVI K,,,,,,',
+      ],
+      ctx({ users: people, grantableRoles: LND }),
+    );
+    expect(p.rows.map((r) => r.action)).toEqual(['ERROR', 'ERROR', 'ERROR', 'UPDATE', 'UPDATE']);
+    expect(p.rows[0]!.errors[0]).toMatch(/^Only a Super Admin can change a person who is Super Admin\./);
+    expect(p.rows[1]!.errors[0]).toMatch(/^Only a Super Admin can change a person who is L&D Admin\./);
+    expect(p.rows[2]!.errors[0]).toMatch(/^Only a Super Admin can change a person who is Auditor\./);
+  });
+
+  it('lets an unchanged row of a protected person through, and lets a Super Admin change anyone', () => {
+    const unchanged = plan(['boss@skillforge.test,,,,,,,'], ctx({ users: people, grantableRoles: LND }));
+    expect(unchanged.rows[0]!.action).toBe('UNCHANGED');
+    const bySuper = plan(['boss@skillforge.test,,,CEO,,,,', 'peer@skillforge.test,,,Lead,,,,'], ctx({ users: people, grantableRoles: ALL }));
+    expect(bySuper.rows.map((r) => r.action)).toEqual(['UPDATE', 'UPDATE']);
+  });
+});

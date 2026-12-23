@@ -1,4 +1,10 @@
-import { CERTIFICATE_STATUS_LABELS, type CertificateItem, type CertificateStatus } from '@skillforge/shared';
+import {
+  CERTIFICATE_STATUS_LABELS,
+  COMPLETED_BY_HAND_LABEL,
+  MARKED_COMPLETE_BY_LND_DETAIL,
+  type CertificateItem,
+  type CertificateStatus,
+} from '@skillforge/shared';
 import { Download, ExternalLink } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -17,6 +23,16 @@ export const certificateDate = (iso: string) => dateFmt.format(new Date(iso));
 
 export function CertificateStatusPill({ status }: { status: CertificateStatus }) {
   return <Pill tone={TONES[status]}>{CERTIFICATE_STATUS_LABELS[status]}</Pill>;
+}
+
+/** Shown next to the status when L&D marked the course complete by hand (completion source MANUAL). */
+export function CompletedByHandPill({ certificate }: { certificate: Pick<CertificateItem, 'completedByHand'> }) {
+  if (!certificate.completedByHand) return null;
+  return (
+    <span title={MARKED_COMPLETE_BY_LND_DETAIL}>
+      <Pill tone="neutral">{COMPLETED_BY_HAND_LABEL}</Pill>
+    </span>
+  );
 }
 
 /** "Valid until Dec 4, 2027", "Does not expire", "Expired on …" or "Revoked on …". */

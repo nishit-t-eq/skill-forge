@@ -248,11 +248,14 @@ export class PeopleImportService {
           stacksCreated: plan.newStacks.length,
         },
       });
+      // People already signed in get the new role at once: their current access tokens end and the browser
+      // renews the session (AccessRevocation). Before the commit, so the import is not saved when the
+      // tokens cannot be ended (503; security review L1).
+      for (const id of rolesChanged) await this.revocation.revoke(id);
       return result;
     });
-    // People already signed in get the new role at once: their current access tokens end and the browser
-    // renews the session (AccessRevocation).
-    for (const id of rolesChanged) await this.revocation.revoke(id);
+    // Second pass after the commit, for tokens renewed while the import ran.
+    for (const id of rolesChanged) await this.revocation.revokeAfterCommit(id);
     return applied;
   }
 

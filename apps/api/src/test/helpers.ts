@@ -21,7 +21,7 @@ const TEST_REDIS_PREFIX = 'sftest:';
  * file's uploads, sign-ins and role changes do not count against the next file run in the same minute.
  */
 async function resetRedisCounters(): Promise<void> {
-  await deleteRedisKeys([`${TEST_REDIS_PREFIX}rl:*`, `${TEST_REDIS_PREFIX}uploads:*`, `${TEST_REDIS_PREFIX}authrev:*`]);
+  await deleteRedisKeys([`${TEST_REDIS_PREFIX}rl:*`, `${TEST_REDIS_PREFIX}uploads:*`, `${TEST_REDIS_PREFIX}authrev:*`, `${TEST_REDIS_PREFIX}rtnb:*`]);
 }
 
 /**

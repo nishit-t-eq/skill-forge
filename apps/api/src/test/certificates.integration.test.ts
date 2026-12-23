@@ -174,8 +174,8 @@ describe('certificates (ADR-018)', () => {
     it('shows only the public facts, without sign-in', async () => {
       const res = await http().get(`/api/v1/public/certificates/${cert.credentialUuid}`).expect(200);
       const body = res.body as PublicCertificate;
-      expect(Object.keys(body).sort()).toEqual(['courseTitle', 'courseVersion', 'credentialUuid', 'expiresAt', 'fullName', 'issuedAt', 'issuerName', 'revokedAt', 'signature', 'status']);
-      expect(body).toMatchObject({ fullName: 'RAVI KUMAR SHAH', courseTitle: 'Clean Desk Quiz', courseVersion: 2, status: 'VALID', revokedAt: null, issuerName: 'SkillForge Demo', signature: 'VALID' });
+      expect(Object.keys(body).sort()).toEqual(['completedByHand', 'courseTitle', 'courseVersion', 'credentialUuid', 'expiresAt', 'fullName', 'issuedAt', 'issuerName', 'revokedAt', 'signature', 'status']);
+      expect(body).toMatchObject({ fullName: 'RAVI KUMAR SHAH', courseTitle: 'Clean Desk Quiz', courseVersion: 2, status: 'VALID', revokedAt: null, issuerName: 'SkillForge Demo', signature: 'VALID', completedByHand: false });
       expect(JSON.stringify(body)).not.toMatch(/E101|@skillforge|score|user/i);
       expect(res.headers['ratelimit-limit']).toBeDefined();
     });

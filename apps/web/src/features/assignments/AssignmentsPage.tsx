@@ -343,8 +343,8 @@ function Row({ item: i, onAction }: { item: AssignmentListItem; onAction: (kind:
       <td className="px-3 py-2">
         <AssignmentStatus item={i} />
         {i.cancelled && <span className="mt-1 block text-xs text-fg-secondary">Reason: {i.cancelled.reason}</span>}
-        {i.replacedBy && <span className="block text-xs text-fg-secondary">Reassigned to {i.replacedBy.person.fullName}</span>}
-        {i.replaces && <span className="block text-xs text-fg-secondary">Reassigned from {i.replaces.person.fullName}</span>}
+        {i.replacedBy && <span className="block text-xs text-fg-secondary">Reassigned to {i.replacedBy.person?.fullName ?? 'another person'}</span>}
+        {i.replaces && <span className="block text-xs text-fg-secondary">Reassigned from {i.replaces.person?.fullName ?? 'another person'}</span>}
       </td>
       <td className="px-3 py-2 text-fg">
         {i.progress.passed}/{i.progress.courses} passed

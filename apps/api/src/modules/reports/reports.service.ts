@@ -295,6 +295,7 @@ export class ReportsService {
         'att.used',
         'e.allowed_attempts',
         'a.due_date',
+        'e.completion_source',
       ])
       .orderBy('u.full_name')
       .orderBy('a.due_date')
@@ -320,6 +321,7 @@ export class ReportsService {
         attemptsAllowed: noTest ? null : r.allowed_attempts == null ? 'Unlimited' : String(r.allowed_attempts),
         dueDate: r.due_date,
         daysOverdue: daysOverdue(r.due_date, today, r.status),
+        completedByHand: r.completion_source === 'MANUAL' ? 'Yes' : null,
       };
     };
 
@@ -345,6 +347,7 @@ export class ReportsService {
         col('attemptsAllowed', 'Attempts allowed'),
         pdf(col('dueDate', 'Due date', 'date')),
         pdf(col('daysOverdue', 'Days overdue', 'number')),
+        pdf(col('completedByHand', 'Completed by hand')),
       ],
       total: Number(count?.n ?? 0),
       rows: (limit) =>
@@ -360,6 +363,7 @@ export class ReportsService {
         'Best score is the highest score of any attempt that counts; attempts used counts every attempt started, except voided ones.',
         'Attempts are left blank for Flashcards and Guided Learning, which have no test.',
         'Days overdue counts calendar days after the due date for courses not passed yet.',
+        'Completed by hand = Yes when an L&D Admin marked the course complete on the Assignments page, rather than the employee passing it.',
       ],
       filterLabels: labels,
       filters: q,
@@ -459,7 +463,10 @@ export class ReportsService {
     if (q.from) base = base.where('a.start_date', '>=', q.from);
     if (q.to) base = base.where('a.start_date', '<=', q.to);
     if (q.courseId) base = base.where('e.course_id', '=', q.courseId);
-    const enrollments = await base.select(['e.id', 'e.course_id', 'c.title', 'cv.module_type', 'e.status', 'e.started_at']).orderBy('c.title').execute();
+    const enrollments = await base
+      .select(['e.id', 'e.course_id', 'c.title', 'cv.module_type', 'e.status', 'e.started_at', 'e.completion_source'])
+      .orderBy('c.title')
+      .execute();
     const attempts =
       enrollments.length === 0
         ? []
@@ -500,9 +507,10 @@ export class ReportsService {
       list.push({ number: a.attempt_number, status: a.status, score: a.score == null ? null : Number(a.score) });
       byEnrollment.set(a.enrollment_id, list);
     }
-    const byCourse = new Map<string, { id: string; title: string; moduleType: string; rows: Parameters<typeof courseStats>[0][number][] }>();
+    const byCourse = new Map<string, { id: string; title: string; moduleType: string; byHand: number; rows: Parameters<typeof courseStats>[0][number][] }>();
     for (const e of enrollments) {
-      const entry = byCourse.get(e.course_id) ?? { id: e.course_id, title: e.title, moduleType: e.module_type, rows: [] };
+      const entry = byCourse.get(e.course_id) ?? { id: e.course_id, title: e.title, moduleType: e.module_type, byHand: 0, rows: [] };
+      if (e.status === 'PASSED' && e.completion_source === 'MANUAL') entry.byHand += 1;
       entry.rows.push({ status: e.status, started: !!e.started_at, attempts: byEnrollment.get(e.id) ?? [] });
       byCourse.set(e.course_id, entry);
     }
@@ -515,6 +523,7 @@ export class ReportsService {
         enrollments: s.enrollments,
         started: s.started,
         completed: s.completed,
+        completedByHand: c.byHand,
         completionRatePct: s.completionRatePct,
         averageAttempts: s.averageAttempts,
         firstAttemptPassRatePct: s.firstAttemptPassRatePct,
@@ -536,6 +545,7 @@ export class ReportsService {
         pdf(col('enrollments', 'Enrollments', 'number')),
         col('started', 'Started', 'number'),
         pdf(col('completed', 'Completed', 'number')),
+        pdf(col('completedByHand', 'Of which by hand', 'number')),
         pdf(col('completionRatePct', 'Completion rate %', 'percent')),
         pdf(col('averageAttempts', 'Average attempts', 'number')),
         pdf(col('firstAttemptPassRatePct', 'First-attempt pass rate %', 'percent')),
@@ -548,6 +558,7 @@ export class ReportsService {
       help: [
         'One row for each course, counting enrollments of assignments that start in the range. Cancelled assignments are left out.',
         'Started = opened or attempted at least once. Completed = passed. Completion rate = completed ÷ enrollments.',
+        'Of which by hand = completed courses that an L&D Admin marked complete on the Assignments page, rather than the employee passing them. They count as completed.',
         'Average attempts counts only enrollments with at least one attempt. Voided attempts are not counted.',
         'First-attempt pass rate = first attempts passed ÷ first attempts finished. Average best score = the average of each person’s best score.',
         'A dash on screen, or an empty cell in a download, means there is no data yet (for example, a course without a test).',
@@ -577,6 +588,7 @@ export class ReportsService {
       status: CERTIFICATE_STATUS_LABELS[c.status],
       revokedOn: dateOnly(c.revokedAt),
       revokeReason: c.revokeReason,
+      completedByHand: c.completedByHand ? 'Yes' : null,
       verifyUrl: c.verifyUrl,
     });
     const labels: { label: string; value: string }[] = [];
@@ -596,6 +608,7 @@ export class ReportsService {
         pdf(col('status', 'Status')),
         pdf(col('revokedOn', 'Revoked on', 'date')),
         col('revokeReason', 'Revoke reason'),
+        pdf(col('completedByHand', 'Completed by hand')),
         col('verifyUrl', 'Verification link'),
       ],
       total: head.total,
@@ -610,6 +623,7 @@ export class ReportsService {
         'The same certificates as the Certificates page, newest first. Status is worked out when the report runs.',
         'Expiring soon = valid now and expiring within the chosen number of days. A blank expiry date means the certificate never expires.',
         'The verification link opens the public check page for the certificate.',
+        'Completed by hand = Yes when an L&D Admin marked the course complete on the Assignments page; the public check page says "Marked complete by L&D".',
       ],
       filterLabels: labels,
       filters: q,

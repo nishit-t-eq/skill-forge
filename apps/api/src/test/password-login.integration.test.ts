@@ -118,7 +118,7 @@ describe('password sign-in (ADR-015)', () => {
     const self = await http().post(`/api/v1/users/${users.lnd}/temporary-password`).set(as('lnd')).expect(403);
     expect(self.body.error.message).toBe('Use "Change password" for your own account.');
     const superTarget = await http().post(`/api/v1/users/${users.admin}/temporary-password`).set(as('lnd')).expect(403);
-    expect(superTarget.body.error.message).toBe('Only a Super Admin can set a password for a Super Admin.');
+    expect(superTarget.body.error.message).toBe('Only a Super Admin can change a person who is Super Admin.');
     await setTemporary('admin', users.lnd!);
   });
 

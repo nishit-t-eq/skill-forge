@@ -71,13 +71,15 @@ export class TokenService {
   }
 
   private async signFor(actor: Actor, audience: string, ttlSeconds: number): Promise<string> {
+    // Real time, as the marker: token lifetimes never follow the pinned test clock. Right after a marker
+    // this waits out the clock-skew margin (at most 2 s), so the new token is not refused by it.
+    const ims = await this.revocation.issueTimeFor(actor.userId);
     return new SignJWT({
       tid: actor.tenantId,
       email: actor.email,
       roles: actor.roles.map((r) => [r.code, r.scopeType, r.scopeId]),
       perms: actor.permissions,
-      // Real time, as the marker: token lifetimes never follow the pinned test clock.
-      ims: Date.now(),
+      ims,
     })
       .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
       .setSubject(actor.userId)

@@ -1,4 +1,4 @@
-import type { PasswordStatus, TemporaryPasswordResult, UserListItem } from '@skillforge/shared';
+import { protectedReason, type PasswordStatus, type RoleCode, type TemporaryPasswordResult, type UserListItem } from '@skillforge/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Copy, KeyRound, LockOpen } from 'lucide-react';
 import { useState } from 'react';
@@ -26,7 +26,7 @@ export function PasswordStatusCell({ status }: { status?: PasswordStatus }) {
 const errorMessage = (e: unknown) => (e instanceof ApiError && e.message ? e.message : 'Something went wrong. Please try again.');
 
 /** Set a temporary password or unlock an account (ADR-015). The password is shown once and never stored here. */
-export function PasswordActions({ user }: { user: Pick<UserListItem, 'id' | 'fullName' | 'email' | 'passwordStatus'> }) {
+export function PasswordActions({ user }: { user: Pick<UserListItem, 'id' | 'fullName' | 'email' | 'passwordStatus'> & { roles?: readonly RoleCode[] } }) {
   const me = useAuthStore((s) => s.user);
   const queryClient = useQueryClient();
   const [confirming, setConfirming] = useState(false);
@@ -55,6 +55,10 @@ export function PasswordActions({ user }: { user: Pick<UserListItem, 'id' | 'ful
   });
 
   if (!user.passwordStatus || user.id === me?.id) return null;
+  // The same rule as the API and the People screen: an L&D Admin cannot reset or unlock a Super Admin,
+  // another L&D Admin or an Auditor.
+  const locked = user.roles && me ? protectedReason(user.roles, me.permissions) : null;
+  if (locked) return <span className="text-xs text-fg-muted">{locked}</span>;
 
   const copy = async () => {
     if (!issued) return;

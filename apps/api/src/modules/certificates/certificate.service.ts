@@ -40,6 +40,14 @@ const COLUMNS = [
   'cert.signing_key_id',
 ] as const;
 
+/**
+ * Whether the course behind the certificate was marked complete by hand by L&D (ADR-030, completion source
+ * MANUAL), shown on the register, the certificate and the public check (security review L5). Fixed text.
+ */
+const COMPLETED_BY_HAND = sql<number>`EXISTS (SELECT 1 FROM enrollments en WHERE en.id = cert.enrollment_id AND en.completion_source = 'MANUAL')`.as(
+  'completed_by_hand',
+);
+
 interface Row {
   id: string;
   tenant_id: string;
@@ -53,8 +61,10 @@ interface Row {
   payload_json: Record<string, unknown>;
   signature_hash: string;
   signing_key_id: string;
+  completed_by_hand: number | string | boolean;
 }
 
+const byHand = (row: Row) => Number(row.completed_by_hand) === 1 || row.completed_by_hand === true;
 const iso = (d: Date | string | null) => (d ? new Date(d).toISOString() : null);
 
 /** The certificate register, the owner's list, the PDF, revoking and the public check (ADR-018). */
@@ -78,7 +88,7 @@ export class CertificateService {
       scoped.courses(),
       scoped.filtered.select((eb) => eb.fn.countAll<number>().as('n')).executeTakeFirst(),
       scoped.filtered
-        .select([...COLUMNS])
+        .select([...COLUMNS, COMPLETED_BY_HAND])
         .orderBy('cert.issued_at', 'desc')
         .orderBy('cert.id', 'desc')
         .limit(query.limit)
@@ -101,7 +111,7 @@ export class CertificateService {
     const scoped = await this.registerQuery(actor, query, now);
     if (!scoped) return { total: 0, courses: [], items: [] };
     let rowsQ = scoped.filtered
-      .select([...COLUMNS, 'u.employee_code'])
+      .select([...COLUMNS, COMPLETED_BY_HAND, 'u.employee_code'])
       .orderBy('cert.issued_at', 'desc')
       .orderBy('cert.id', 'desc');
     if (limit !== undefined) rowsQ = rowsQ.limit(limit);
@@ -158,7 +168,7 @@ export class CertificateService {
   async mine(actor: Actor): Promise<CertificateItem[]> {
     const rows = await this.db
       .selectFrom('certificates as cert')
-      .select([...COLUMNS])
+      .select([...COLUMNS, COMPLETED_BY_HAND])
       .where('cert.tenant_id', '=', actor.tenantId)
       .where('cert.user_id', '=', actor.userId)
       .orderBy('cert.issued_at', 'desc')
@@ -172,7 +182,7 @@ export class CertificateService {
     // The one in force, else the latest revoked one (a re-issue after a review decision leaves both).
     const row = await db
       .selectFrom('certificates as cert')
-      .select([...COLUMNS])
+      .select([...COLUMNS, COMPLETED_BY_HAND])
       .where('cert.enrollment_id', '=', enrollmentId)
       .orderBy(sql`cert.revoked_at IS NULL`, 'desc')
       .orderBy('cert.issued_at', 'desc')
@@ -204,7 +214,7 @@ export class CertificateService {
    * approved pass, ADR-024): audited, an outbox event, and null when it was already revoked.
    */
   async revokeWithin(ctx: UowContext, actorUserId: string, id: string, reason: string): Promise<CertificateItem | null> {
-    const row = (await ctx.tx.selectFrom('certificates as cert').select([...COLUMNS]).where('cert.id', '=', id).forUpdate().executeTakeFirstOrThrow()) as Row;
+    const row = (await ctx.tx.selectFrom('certificates as cert').select([...COLUMNS, COMPLETED_BY_HAND]).where('cert.id', '=', id).forUpdate().executeTakeFirstOrThrow()) as Row;
     if (row.revoked_at) return null;
     const now = clock.now();
     await ctx.tx.updateTable('certificates').set({ revoked_at: now, revoked_by: actorUserId, revoke_reason: reason }).where('id', '=', id).execute();
@@ -239,7 +249,7 @@ export class CertificateService {
     if (!UUID.test(credentialUuid)) throw AppError.notFound('Certificate');
     const row = (await this.db
       .selectFrom('certificates as cert')
-      .select([...COLUMNS])
+      .select([...COLUMNS, COMPLETED_BY_HAND])
       .where('cert.credential_uuid', '=', credentialUuid.toLowerCase())
       .executeTakeFirst()) as Row | undefined;
     if (!row) throw AppError.notFound('Certificate');
@@ -255,6 +265,7 @@ export class CertificateService {
       revokedAt: iso(row.revoked_at),
       issuerName: p.issuer.name,
       signature: this.signatureOf(row),
+      completedByHand: byHand(row),
     };
   }
 
@@ -275,7 +286,7 @@ export class CertificateService {
   private async accessible(actor: Actor, id: string): Promise<Row> {
     const row = (await this.db
       .selectFrom('certificates as cert')
-      .select([...COLUMNS])
+      .select([...COLUMNS, COMPLETED_BY_HAND])
       .where('cert.id', '=', id)
       .where('cert.tenant_id', '=', actor.tenantId)
       .executeTakeFirst()) as Row | undefined;
@@ -311,6 +322,7 @@ export class CertificateService {
       revokedAt: iso(row.revoked_at),
       revokeReason: row.revoke_reason,
       verifyPath: verifyPathFor(row.credential_uuid),
+      completedByHand: byHand(row),
     };
   }
 }

@@ -253,11 +253,12 @@ describe('People screen: people, roles and leavers', () => {
       expect(await roleCodes(users.admin!)).toEqual(['EMPLOYEE:SELF']);
       // The first one's access token, which still says Super Admin, stops working at once.
       expect(errorCode(await http().get('/api/v1/people').set(auth('admin')).expect(401)).code).toBe('SESSION_REVOKED');
-      // Even with a stale token (marker lost, for example Redis emptied), the second is now the last one.
+      // Even with a stale token (marker lost, for example Redis emptied), the demoted admin is refused: decisions
+      // use the roles the database has now (security review L2), so the second stays the last Super Admin.
       await forgetAccessRevocations();
-      const last = await http().put(`/api/v1/people/${users.second}/roles`).set(auth('admin')).send({ roles: [] }).expect(409);
-      expect(errorCode(last).code).toBe('LAST_SUPER_ADMIN');
-      expect(errorCode(await http().post(`/api/v1/people/${users.second}/offboard`).set(auth('admin')).expect(409)).code).toBe('LAST_SUPER_ADMIN');
+      const stale = await http().put(`/api/v1/people/${users.second}/roles`).set(auth('admin')).send({ roles: [] }).expect(403);
+      expect(errorCode(stale).message).toMatch(/no longer allow/);
+      await http().post(`/api/v1/people/${users.second}/offboard`).set(auth('admin')).expect(403);
       expect(await roleCodes(users.second!)).toEqual(['EMPLOYEE:SELF', 'SUPER_ADMIN:TENANT']);
       // Put things back.
       await http().put(`/api/v1/people/${users.admin}/roles`).set(auth('second')).send({ roles: ['SUPER_ADMIN'] }).expect(200);

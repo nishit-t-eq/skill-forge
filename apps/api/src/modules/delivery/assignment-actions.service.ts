@@ -220,6 +220,10 @@ export class AssignmentActionsService {
     ]);
     const prog = new Map(progress.map((p) => [p.assignment_id, p]));
     const prev = new Map(replaces.map((r) => [r.replaced_by_id!, r]));
+    // The other side of a reassignment is named only when that person is in the viewer's scope; otherwise
+    // the screen says "another person" (security review I1).
+    const vis = await this.scope.visibility(actor);
+    const visible = (personId: string, fullName: string) => (vis.all || vis.userIds.includes(personId) ? { id: personId, fullName } : null);
     const mayManage = actor.permissions.includes('assignment:create');
     const mayComplete = mayManage && this.scope.hasTenantScope(actor, LND_ROLES);
     const byId = new Map(
@@ -250,8 +254,8 @@ export class AssignmentActionsService {
               r.status === 'CANCELLED' && r.cancelled_at
                 ? { reason: r.cancel_reason ?? '', by: r.cancelled_by_id ? { id: r.cancelled_by_id, fullName: r.cancelled_by_name! } : null, at: iso(r.cancelled_at)! }
                 : null,
-            replacedBy: r.replaced_by_id ? { id: r.replaced_by_id, person: { id: r.replaced_by_person_id!, fullName: r.replaced_by_person_name! } } : null,
-            replaces: o ? { id: o.id, person: { id: o.person_id, fullName: o.full_name } } : null,
+            replacedBy: r.replaced_by_id ? { id: r.replaced_by_id, person: visible(r.replaced_by_person_id!, r.replaced_by_person_name!) } : null,
+            replaces: o ? { id: o.id, person: visible(o.person_id, o.full_name) } : null,
             completedManually: r.completed_manually_at
               ? { note: r.completion_note ?? '', by: r.completed_by_id ? { id: r.completed_by_id, fullName: r.completed_by_name! } : null, at: iso(r.completed_manually_at)! }
               : null,

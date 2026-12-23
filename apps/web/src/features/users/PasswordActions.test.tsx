@@ -1,4 +1,4 @@
-import type { UserListItem } from '@skillforge/shared';
+import type { RoleCode, UserListItem } from '@skillforge/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -28,7 +28,7 @@ function Harness() {
   );
 }
 
-function setup(list: UserListItem[] = people) {
+function setup(list: (UserListItem & { roles?: RoleCode[] })[] = people) {
   const posts: string[] = [];
   vi.stubGlobal(
     'fetch',
@@ -58,6 +58,14 @@ describe('People page password actions', () => {
     const me = screen.getByRole('rowheader', { name: /HELENA BROOKS/ }).closest('tr')!;
     expect(within(me).getByText('Password set')).toBeInTheDocument();
     expect(within(me).queryByRole('button', { name: /temporary password/i })).not.toBeInTheDocument();
+  });
+
+  it('offers no password actions for a person an L&D Admin cannot change, and says why', async () => {
+    setup([...people, { ...base, id: 'u3', email: 'ada@skillforge.test', fullName: 'ADA AUDITOR', passwordStatus: 'LOCKED', roles: ['EMPLOYEE', 'AUDITOR'] }]);
+    const row = (await screen.findByRole('rowheader', { name: /ADA AUDITOR/ })).closest('tr')!;
+    expect(within(row).queryByRole('button', { name: /temporary password/i })).not.toBeInTheDocument();
+    expect(within(row).queryByRole('button', { name: /unlock/i })).not.toBeInTheDocument();
+    expect(within(row).getByText('Only a Super Admin can change a person who is Auditor.')).toBeInTheDocument();
   });
 
   it('unlocks a locked account', async () => {

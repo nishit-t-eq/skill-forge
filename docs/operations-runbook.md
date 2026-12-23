@@ -94,6 +94,13 @@ still works with the newer schema. Never edit an applied migration (the runner r
   (files deleted in the app stay in that copy, so an older dump never points at a missing file). The copy includes the
   purge archives in `retention-archives/` (section 18). **Copy backups off the server**, files folder included (rsync
   line at the end of the script).
+- **Permissions** (security review 2026-12-23, M3): the dumps hold the whole database (password hashes, personal
+  data, results, audit log). The script runs with `umask 077`, keeps `/var/backups/skillforge` (and `files/`) at mode
+  700 and writes every dump, `.partial` and `.sha256` file at mode 600, in Docker and host mode alike. **Upgrading an
+  existing install** (folders and dumps made by an older script are readable by every local account), once, as root:
+  `chmod 700 /var/backups/skillforge /var/backups/skillforge/files && chmod 600 /var/backups/skillforge/skillforge-*`.
+  Check: `stat -c '%a %n' /var/backups/skillforge /var/backups/skillforge/skillforge-* | sort | uniq -c` shows only 700
+  and 600. Keep the same modes on the off-server copy (`rsync -a` keeps them).
 - Every 5 minutes: copy new MySQL binary logs off the server (for point-in-time recovery).
 - Restore drill (quarterly): start a scratch MySQL, load the latest dump, replay binary logs up to a chosen time with `mysqlbinlog --stop-datetime`, run `migrate`, copy `files/` from the backup into the files folder (owned by the service user), start the API against it,
   sign in, open the matrix and one course file. Record time taken.
@@ -1291,6 +1298,9 @@ setting; migration `0024_assignment_actions.sql` adds the columns below.
 | Reassign | same, and the new person in scope | new assignment (audited `assignment.create` with `reassignedFrom`); old one cancelled with `replaced_by_id` set to the new one | `assignment.reassign` (before/after person and assignment) plus `assignment.cancel` |
 | Mark complete | `assignment:create` and a tenant-wide Super Admin or L&D Admin role | open enrollments `PASSED`, `progress_pct` 100, `completion_source = 'MANUAL'`; certificates through the normal completion path (only courses that issue one); assignment `COMPLETED` with `completion_note`, `completed_manually_by/at`; `PLANNED` blocks from today on deleted | `assignment.complete_manual` (note, before/after per course, `certificatesIssued`) plus the usual `enrollment.completed` and `assignment.completed` |
 
+On a reassigned assignment the list says "Reassigned to / from <name>" only when that person is in the viewer's scope;
+otherwise "another person" (a manager does not learn who in another team received the work).
+
 Outbox events: `assignment.cancelled`, `assignment.updated` (not sent to webhooks or as email), and the existing
 `assignment.created` (email to the new person on reassign) and `assignment.completed` (webhooks). Errors: 404 for an
 assignment outside the person's scope or company, 403 on one's own, 409 `ASSIGNMENT_CLOSED` when it is not active,
@@ -1302,6 +1312,13 @@ or to find who cancelled what:
 `SELECT created_at, actor_email, resource_id, JSON_EXTRACT(details, '$.note') AS note, JSON_EXTRACT(details, '$.certificatesIssued') AS certs FROM audit_logs WHERE action = 'assignment.complete_manual' ORDER BY created_at DESC LIMIT 50;`
 `SELECT e.id, c.title, e.completed_at FROM enrollments e JOIN courses c ON c.id = e.course_id WHERE e.completion_source = 'MANUAL' ORDER BY e.completed_at DESC LIMIT 50;`
 `SELECT id, assignee_id, cancel_reason, cancelled_by, cancelled_at, replaced_by_id FROM assignments WHERE status = 'CANCELLED' AND cancelled_at IS NOT NULL ORDER BY cancelled_at DESC LIMIT 50;`
+
+**Where a manual completion shows** (security review L5): the Certificates page and the owner's certificate list
+show a **Completed by hand** tag; the public verification page says "has completed the course" (not "has passed")
+and **Completion: Marked complete by L&D**, with one plain sentence; the employee progress report has a **Completed by
+hand** column (Yes), course effectiveness an **Of which by hand** count, and the certificate register report a
+**Completed by hand** column. The certificate PDF and its signed record are unchanged. The Assignments page shows
+**Marked complete by hand** on the assignment.
 
 A manual completion cannot be undone in the app. If one was made by mistake, revoke any certificate it issued on the
 Certificates page and assign the bundle again. "Today" for removing future blocks is today in the company time zone
@@ -1330,6 +1347,19 @@ answer 404.
 - A role change takes effect at once: the person's current access token is refused (401 `SESSION_REVOKED`), the
   browser renews the session once and gets a token with the new roles (the session itself is kept). Roles added by
   the CSV import work the same way.
+- The same "protected person" rule applies to **Temporary password** and **Unlock** (`POST /api/v1/users/{id}/
+  temporary-password`, `/unlock`): an L&D Admin gets 403 for a Super Admin, another L&D Admin or an Auditor, and the
+  People screen shows the reason instead of the buttons. In the **CSV import**, a row that would change anything about
+  such a person (name, job title, department, manager, hours, role) is an error in the preview with the reason; an
+  unchanged row is fine.
+- Role, deactivation, reactivation, add and edit decisions are made with the actor's roles **as the database has them
+  after the company lock**, not as their access token says: a request from an admin demoted a moment earlier is
+  refused (403 "Your roles have changed and no longer allow this").
+- **Changing a person's email** ends their sessions (refresh and access tokens, as a password reset does) and clears
+  their Google link. Google sign-in finds an account by its Google link *or* its email, so the old link would keep
+  letting the old address's Google account in (and a reused old address would belong to someone else); after the
+  change the Google account of the new address links at its first sign-in. Audited in `user.update` with
+  `sessionsEnded: true, googleLinkCleared: true`.
 
 **Leavers procedure**
 1. HR tells L&D the last working day. On or after it, an L&D Admin (or a Super Admin for an admin or auditor)
@@ -1338,14 +1368,20 @@ answer 404.
    cancelled through the Assignments page's cancel step (section 27) with reason `Person left` (future planned blocks
    deleted, unfinished courses closed, `assignment.cancel` audit entry and `assignment.cancelled` event each);
    active direct reports move to the leaver's own manager, or to no manager when that manager is not active.
-   After the commit, every refresh token of the person is revoked and every access token and file viewing cookie
+   Before the commit, every refresh token of the person is revoked and every access token and file viewing cookie
    already issued is refused at once (401 `SESSION_REVOKED`); the browser's renewal then fails and they land on the
-   sign-in page. Session renewal refuses anyone not active.
+   sign-in page. Session renewal refuses anyone not active. If Redis cannot be reached at that moment, nothing is
+   saved and the screen shows 503 `AUTH_UNAVAILABLE`: try again when Redis is back.
 3. Kept: certificates (still verifiable), attempts, results, audit history and reports.
 4. Check direct reports landed with the right manager (filter **Manager** on People) and fix any by hand.
-5. The Google Directory sync's offboarding (`GOOGLE_DIRECTORY_OFFBOARD_MISSING=true`, section 24) uses the same steps;
+5. **Integration API keys** belong to the company, not to a person: deactivating someone does not end a key they
+   created or saw. If the leaver was a Super Admin or worked on an integration, a Super Admin opens **Integrations &
+   Retention → API keys**, creates a replacement for every key the leaver knew, gives it to the system that uses it,
+   checks **Last used** moves to the new key, then **Revoke**s the old one (section 19). Give every webhook the leaver
+   saw a **New secret** too. Audited `api_key.revoke` and `webhook.rotate_secret`.
+6. The Google Directory sync's offboarding (`GOOGLE_DIRECTORY_OFFBOARD_MISSING=true`, section 24) uses the same steps;
    its audit entries carry `source: google_directory` and the run ID, and `actor_id` is empty for the nightly run.
-6. Someone who comes back: **Reactivate** → active with a new temporary password, shown once. Cancelled assignments
+7. Someone who comes back: **Reactivate** → active with a new temporary password, shown once. Cancelled assignments
    stay cancelled; assign again on the Assignments page.
 
 **Errors**: 403 for self-changes, escalation (`Only a Super Admin can give the … role`) and protected people; 404
@@ -1366,12 +1402,29 @@ outside the scope or company; 409 `EMAIL_TAKEN`, `LAST_SUPER_ADMIN`, `ALREADY_OF
 **Security: ending access at once** (`apps/api/src/modules/iam/access-revocation.ts`). Access tokens are stateless
 and live up to `ACCESS_TOKEN_TTL_SECONDS` (15 minutes); the file viewing cookie up to 1 hour. When a person is
 deactivated (People screen or directory sync), their roles change (People screen or CSV import), or their password is
-reset or changed, the API writes the Redis key `authrev:<user id>` (with `REDIS_KEY_PREFIX`) = the time in
-milliseconds, kept 61 minutes. Every signed-in request reads it (one Redis GET) and refuses a token issued before it.
+reset or changed, or their email changes, the API writes the Redis key `authrev:<user id>` (with `REDIS_KEY_PREFIX`)
+= the time in milliseconds, kept 61 minutes. Every signed-in request reads it (one Redis GET) and refuses a token
+issued before it, or up to **2 seconds after** it (clock-skew margin, review L6). A token issued right after a marker is
+dated past that margin (sign-in or renewal waits up to 2 seconds), so it is not refused.
+- **Order** (review L1): the marker is written **before** the database change commits, and again after it (to catch
+  tokens renewed while the transaction ran). If the first write fails, the change is not saved and the admin sees
+  503 `AUTH_UNAVAILABLE`; a failure of the second write is only logged (`AccessRevocation` / `RefreshStore` warning).
+- **Sessions valid from** (review L3): signing someone out everywhere (deactivation, password reset or change, email
+  change, directory sync suspend) also writes `rtnb:<user id>` = the time in milliseconds, kept as long as refresh
+  tokens (`REFRESH_TOKEN_TTL_DAYS` + 1 minute). Each refresh token records when its session (sign-in) started; a token
+  of a session started before `rtnb` is refused (401 `SESSION_ENDED`), including one written by a renewal that ran at
+  the same moment as the reset. A new sign-in afterwards works as usual. Check: `redis-cli GET sf:rtnb:<user id>`.
+- **Refresh token reuse** (ADR-031 as amended, review M1): within the 10-second grace window a just-used refresh token
+  works again only from the **same browser** (same User-Agent and client address as its first use; stored hashed in
+  `rtused:`). From another browser it is treated as theft: the whole session ends (401 `SESSION_ENDED`). Every
+  renewed token records its parent; if two different children of one parent are ever renewed (a session split into
+  two chains), the session ends. A real browser keeps one cookie, so this does not affect reloads or several tabs. The
+  grace counter (`rtgrace:`, at most 5 uses) is created with its expiry in one Redis transaction.
+- **Clocks**: API and worker hosts must keep their clocks synchronised (NTP: `chrony` or `systemd-timesyncd`;
+  `timedatectl` shows "System clock synchronized: yes"). The 2-second margin covers small drift between hosts; a host
+  more than 2 seconds ahead could issue a token just before a revocation that still passes.
 - Redis down at that check: **fail closed**, 503 `AUTH_UNAVAILABLE` ("Sign-in checks are unavailable for a moment"),
   the same as session renewal and the rate limits, which need Redis too. The web shows the error and does not sign out.
-- Tokens issued by an API process whose clock is behind the one that wrote the marker can be refused for that
-  difference: keep server clocks in time (`timedatectl`), as for sign-in.
 - To end someone's access by hand (for example a stolen laptop) without deactivating them, set a temporary password
   for them on People: refresh tokens and access tokens end at once. To check a marker:
   `redis-cli GET sf:authrev:<user id>` (prefix as in `REDIS_KEY_PREFIX`; empty = no recent revocation).

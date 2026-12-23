@@ -114,10 +114,10 @@ export interface AssignmentListItem {
   createdAt: string;
   progress: { courses: number; passed: number; pct: number };
   cancelled: { reason: string; by: AssignmentPersonRef | null; at: string } | null;
-  /** Reassigned: the assignment that took its place. */
-  replacedBy: { id: string; person: AssignmentPersonRef } | null;
-  /** This assignment was created by reassigning that one. */
-  replaces: { id: string; person: AssignmentPersonRef } | null;
+  /** Reassigned: the assignment that took its place. `person` is null when that person is outside the viewer's scope. */
+  replacedBy: { id: string; person: AssignmentPersonRef | null } | null;
+  /** This assignment was created by reassigning that one. `person` is null when outside the viewer's scope. */
+  replaces: { id: string; person: AssignmentPersonRef | null } | null;
   completedManually: { note: string; by: AssignmentPersonRef | null; at: string } | null;
   /** What the viewer may do with this row. */
   can: { cancel: boolean; change: boolean; reassign: boolean; complete: boolean };

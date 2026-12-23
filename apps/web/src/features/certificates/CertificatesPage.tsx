@@ -10,7 +10,7 @@ import { toast } from '@/components/ui/Toast';
 import { ApiError } from '@/lib/apiClient';
 import { useCan } from '@/lib/permissions';
 import { certificateKeys, certificatesApi, REGISTER_PAGE_SIZE, type RegisterFilters } from './certificatesApi';
-import { CertificateActions, certificateDate, CertificateStatusPill, validityText } from './CertificateParts';
+import { CertificateActions, certificateDate, CertificateStatusPill, CompletedByHandPill, validityText } from './CertificateParts';
 
 const EMPTY: RegisterFilters = { status: '', courseId: '', q: '' };
 const inputClass = 'h-9 w-full rounded-md border border-border-strong bg-surface px-3 text-base text-fg';
@@ -157,6 +157,9 @@ export function CertificatesPage() {
                       </td>
                       <td className="px-3 py-2">
                         <CertificateStatusPill status={c.status} />
+                        <span className="mt-1 block">
+                          <CompletedByHandPill certificate={c} />
+                        </span>
                       </td>
                       <td className="px-3 py-2">
                         <div className="flex flex-wrap items-center gap-2">

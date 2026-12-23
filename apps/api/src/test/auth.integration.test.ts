@@ -65,7 +65,11 @@ describe('authentication', () => {
     // it fails and kills the newer token in the same family too.
     const redis = app.get<Redis>(REDIS);
     const usedKeys = await redis.keys('sftest:rtused:*');
-    for (const k of usedKeys) await redis.set(k.replace(/^sftest:/, ''), String(Date.now() - 60_000), 'KEEPTTL');
+    for (const k of usedKeys) {
+      const key = k.replace(/^sftest:/, '');
+      const mark = JSON.parse((await redis.get(key))!) as { at: number; fp: string };
+      await redis.set(key, JSON.stringify({ ...mark, at: Date.now() - 60_000 }), 'KEEPTTL');
+    }
     const replay = await request(app.getHttpServer()).post('/api/v1/auth/refresh').set('cookie', cookie).expect(401);
     expect(replay.body.error.code).toBe('SESSION_ENDED');
     await request(app.getHttpServer()).post('/api/v1/auth/refresh').set('cookie', rotated).expect(401);
@@ -98,17 +102,18 @@ describe('authentication', () => {
     expect(statuses[REUSE_GRACE_MAX + 1]).toBe(409);
   });
 
-  it('survives two tabs refreshing at the same moment', async () => {
+  it('survives two tabs refreshing at the same moment; the cookie the browser keeps goes on working', async () => {
     const { cookie } = await login(app, 'omar');
     const [a, b] = await Promise.all([
       request(app.getHttpServer()).post('/api/v1/auth/refresh').set('cookie', cookie),
       request(app.getHttpServer()).post('/api/v1/auth/refresh').set('cookie', cookie),
     ]);
     expect([a.status, b.status]).toEqual([200, 200]);
-    for (const r of [a, b]) {
-      const next = (r.headers['set-cookie'] as unknown as string[])[0]!.split(';')[0]!;
-      await request(app.getHttpServer()).post('/api/v1/auth/refresh').set('cookie', next).expect(200);
-    }
+    // Both tabs share one cookie store: the browser keeps one of the two new cookies, and that one renews.
+    const kept = (b.headers['set-cookie'] as unknown as string[])[0]!.split(';')[0]!;
+    const next = await request(app.getHttpServer()).post('/api/v1/auth/refresh').set('cookie', kept).expect(200);
+    const nextCookie = (next.headers['set-cookie'] as unknown as string[])[0]!.split(';')[0]!;
+    await request(app.getHttpServer()).post('/api/v1/auth/refresh').set('cookie', nextCookie).expect(200);
   });
 
   it('binds Google sign-in to the browser that started it', async () => {

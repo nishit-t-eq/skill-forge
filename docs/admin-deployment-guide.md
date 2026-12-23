@@ -133,8 +133,11 @@ No database edits are needed to make someone an L&D Admin, Manager or Auditor. S
    to them.
 
 Only a Super Admin can give the Super Admin, L&D Admin and Auditor roles; L&D Admins can give Manager. Nobody can
-change their own roles, and the last active Super Admin cannot be demoted or deactivated. When someone leaves, open
-them on **People** and choose **Deactivate** ([runbook section 28](operations-runbook.md#28-people-roles-and-leavers)).
+change their own roles, and the last active Super Admin cannot be demoted or deactivated. An L&D Admin cannot change,
+set a temporary password for, or unlock a Super Admin, another L&D Admin or an Auditor (on the screen or through the
+CSV file). Changing someone's email signs them out and unlinks their old Google account; they sign in again with the
+Google account of the new address. When someone leaves, open them on **People** and choose **Deactivate**, and
+replace any integration API key they knew ([runbook section 28](operations-runbook.md#28-people-roles-and-leavers)).
 
 ### 7. Set up Google sign-in
 Can be done on the same day or later; people use passwords until then. The company has decided to go live with
@@ -152,7 +155,11 @@ temporary password from a Super Admin. When Google sign-in is wanted, follow the
 ### 8. Backups and monitoring
 - Backups: [README, Backups](../README.md#deploy-without-docker) (nightly cron line, database and uploaded files),
   using the backup user from step 2. Run it once by hand and check it prints `backup written:`; a failed run
-  prints `BACKUP FAILED` and keeps no dump.
+  prints `BACKUP FAILED` and keeps no dump. The backup folder is mode 700 and the dumps mode 600 (only root can read
+  them); a server set up before this was in place needs one command, see
+  [runbook section 6](operations-runbook.md#6-backups-and-restore) ("Permissions").
+- Clock: keep the server clock synchronised (`timedatectl` shows "System clock synchronized: yes"; install `chrony`
+  if not). Ending someone's access at once relies on it, more so when the API and worker run on separate servers.
   Archives of data purges are written to the same files folder (`retention-archives/`) and are copied by the same
   backup; there is nothing extra to set up ([runbook section 18](operations-runbook.md#18-data-retention-and-purge)).
 - Monitoring and alerts: [runbook section 3](operations-runbook.md#3-monitoring-and-alerts).
@@ -180,6 +187,8 @@ temporary password from a Super Admin. When Google sign-in is wanted, follow the
    If a setting is missing or wrong, it says which one and stops before changing anything; add it and run the command again.
    If the new version does not start, it says so: roll back (below) and send the output of `journalctl -u skillforge-api -n 100` to the developers.
 4. Check `/health` and sign in once.
+5. **Once, with the update of 23 December 2026** (security fixes): make old backups private:
+   `chmod 700 /var/backups/skillforge /var/backups/skillforge/files && chmod 600 /var/backups/skillforge/skillforge-*`.
 
 ### Roll back an update
 ```bash

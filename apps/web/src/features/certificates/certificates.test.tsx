@@ -27,6 +27,7 @@ const item = (over: Partial<CertificateItem> = {}): CertificateItem => ({
   revokedAt: null,
   revokeReason: null,
   verifyPath: `/verify/${UUID}`,
+  completedByHand: false,
   ...over,
 });
 
@@ -102,6 +103,13 @@ describe('Certificates register', () => {
     );
   });
 
+  it('flags certificates whose course L&D marked complete by hand', async () => {
+    useAuthStore.getState().setSession('tok', makeUser('AUDITOR'));
+    renderWith(<CertificatesPage />, () => json(register([item({ completedByHand: true }), item({ id: 'cert-2', recipient: { id: 'u2', fullName: 'NINA PATEL' } })])));
+    await screen.findByText('LIAM OCONNOR');
+    expect(screen.getAllByText('Completed by hand')).toHaveLength(1);
+  });
+
   it('does not offer Revoke to an Auditor', async () => {
     useAuthStore.getState().setSession('tok', makeUser('AUDITOR'));
     renderWith(<CertificatesPage />, () => json(register([item()])));
@@ -149,6 +157,7 @@ describe('Verification page', () => {
     revokedAt: null,
     issuerName: 'SkillForge Demo',
     signature: 'VALID',
+    completedByHand: false,
     ...over,
   });
 
@@ -167,6 +176,19 @@ describe('Verification page', () => {
     renderWith(null, () => json(pub({ status: 'REVOKED', revokedAt: '2026-12-07T09:30:00.000Z', signature: 'UNKNOWN_KEY' })), `/verify/${UUID}`);
     expect(await screen.findByText(/Revoked on Dec 7, 2026/)).toBeInTheDocument();
     expect(screen.getByText(/signature cannot be checked/)).toBeInTheDocument();
+  });
+
+  it('says plainly when L&D marked the course complete by hand', async () => {
+    renderWith(null, () => json(pub({ completedByHand: true })), `/verify/${UUID}`);
+    expect(await screen.findByText('Marked complete by L&D')).toBeInTheDocument();
+    expect(screen.getByText('has completed the course')).toBeInTheDocument();
+    expect(screen.queryByText('has passed the course')).not.toBeInTheDocument();
+  });
+
+  it('says "has passed the course" for an earned certificate', async () => {
+    renderWith(null, () => json(pub()), `/verify/${UUID}`);
+    expect(await screen.findByText('has passed the course')).toBeInTheDocument();
+    expect(screen.queryByText('Marked complete by L&D')).not.toBeInTheDocument();
   });
 
   it('shows an expired certificate', async () => {

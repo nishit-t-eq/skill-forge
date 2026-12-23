@@ -200,10 +200,14 @@ managers their own team, L&D Admins, Super Admins and Auditors the whole company
     If they no longer fit in the next 26 weeks, nothing changes and the message says how much fits.
   - **Reassign**: a new assignment of the same bundle for another person you may see, planned for them, and the old
     one cancelled with your reason and a link both ways. The new person gets the usual "training assigned" email.
+    The link names the other person only if you may see them; otherwise it says "another person".
   - **Cancel**: a reason is required. Planned training from today on is removed and courses not finished are closed.
     The learner no longer sees it in My Learning.
   - **Mark complete** (L&D Admins and Super Admins with company-wide scope): a note is required. Every course not yet
     passed is marked passed by hand; a certificate is issued only for a course that issues one on completion.
+    It stays visible as such: **Completed by hand** on the Certificates page and in the employee progress,
+    course effectiveness and certificate register reports, and **Marked complete by L&D** on the public
+    verification page.
 - Every action is in the audit log with the values before and after. Auditors see the page without the buttons.
 - Bundles themselves are built in **Content Studio → Bundles**; the page links there for people who can build them.
   New assignments are still made with **Assign Bundle** on the Weekly Matrix. The old address `/bundles` opens this
@@ -228,7 +232,9 @@ Passing a course can give the employee a certificate (ADR-018).
 - **Manager view**: the course details drawer on the Weekly Matrix shows the certificate of a passed course.
 - **Public check**: `https://<SERVER_NAME>/verify/<certificate number>` works without signing in. It shows the
   name, course and version, issue date, expiry date, status (Valid, Expired or Revoked, with the revoke date),
-  the company name and whether the signature checks out. It never shows the email, employee code or score.
+  the company name and whether the signature checks out. It never shows the email, employee code or score. When L&D
+  marked the course complete by hand (Assignments page), it says "has completed the course" and **Completion: Marked
+  complete by L&D** instead of "has passed the course".
 
 New setting: `CERT_SIGNING_SECRET` (at least 32 characters, `openssl rand -base64 48`). The API and worker do not
 start in production without it. Do not change it later: certificates signed with the old value then show "The
@@ -305,10 +311,10 @@ download CSV or Excel instead).
 
 | Report | One row per | Filters |
 |---|---|---|
-| Employee progress | employee and course: bundle, status, progress, best score, attempts used and allowed, due date, days overdue | due date range, tech stack, department, manager, status (including Overdue) |
+| Employee progress | employee and course: bundle, status, progress, best score, attempts used and allowed, due date, days overdue, completed by hand | due date range, tech stack, department, manager, status (including Overdue) |
 | Bench utilization | employee: working hours, project hours, bench hours available, training hours scheduled and completed, unused bench hours, utilization %; plus the list of people with bench time and nothing assigned | date range (this week by default), tech stack, department, manager, only people with nothing assigned |
-| Course effectiveness | course: enrollments, started, completed, completion rate, average attempts, first-attempt pass rate, average best score, average time spent, integrity flag rate | assignment start range, tech stack, department, manager, course |
-| Certificate register | certificate: person, course, issue and expiry dates, status, revoke date and reason, verification link (same list as the Certificates page) | person, course, status (Valid, Expiring soon within N days, Expired, Revoked) |
+| Course effectiveness | course: enrollments, started, completed (and how many of those by hand), completion rate, average attempts, first-attempt pass rate, average best score, average time spent, integrity flag rate | assignment start range, tech stack, department, manager, course |
+| Certificate register | certificate: person, course, issue and expiry dates, status, revoke date and reason, completed by hand, verification link (same list as the Certificates page) | person, course, status (Valid, Expiring soon within N days, Expired, Revoked) |
 | Audit log | audit entry (L&D Admins, Super Admins and Auditors only) | dates, action, record type |
 | Integrity review | proctored attempt flagged for review or voided by the integrity check: person, course, attempt, handed in, verdict, integrity score, main reasons, review outcome, who decided and as what (Manager or L&D), working days to the first decision, given back; counts by verdict and by outcome under the table; Auditors see decided items only, as in the review queue | hand-in date range (last 30 days by default), tech stack, department, manager, course, verdict, outcome |
 | Activity over time | day, week or month: active learners, attempts started, completions, passes, certificates issued, time spent in hours (where measured) | date range (last 12 weeks by default, at most 366 days), group by, tech stack, department, manager, course |
@@ -345,7 +351,8 @@ department, manager, role and status (Active, Deactivated, Everyone).
 - **Open** a person to change their name, email, job title, department or manager (a manager chain cannot loop),
   and their roles. Working hours and temporary passwords stay on the row (**Edit hours**, **Temporary password**).
 - **Roles**: everyone keeps **Employee**. A Super Admin (`role:manage`) gives and takes away any role. An L&D Admin
-  gives and takes away only **Manager**, and cannot change a Super Admin, another L&D Admin or an Auditor.
+  gives and takes away only **Manager**, and cannot change, set a temporary password for or unlock a Super Admin,
+  another L&D Admin or an Auditor (the row says why).
   Nobody changes their own roles, and the last active Super Admin cannot lose that role. A role change reaches the
   person at once: their browser renews the session and gets the new roles; a deactivated person is refused on
   their very next request (access tokens already issued stop working, not after 15 minutes). Super Admin, L&D Admin, Auditor and Manager are given for the
@@ -355,6 +362,10 @@ department, manager, role and status (Active, Deactivated, Everyone).
   taken off the calendar); their direct reports move to their own manager (or to no manager); certificates, results
   and the audit history are kept. Nobody deactivates themselves or the last active Super Admin.
 - **Reactivate**: active again with a new temporary password, shown once. Cancelled assignments stay cancelled.
+- **Changing someone's email** signs them out everywhere and unlinks the Google account of the old address; at their
+  next Google sign-in the account of the new address is linked.
+- If the server cannot end someone's sessions at that moment (Redis unavailable), a role change, deactivation,
+  email change or password reset is not saved and the screen says to try again shortly.
 - Audited: `user.create`, `user.update`, `user.role_grant`, `user.role_revoke`, `user.offboard`, `user.reactivate`,
   with before and after values; never passwords. Details: [runbook section 28](docs/operations-runbook.md#28-people-roles-and-leavers).
 
@@ -387,7 +398,8 @@ uses the same rules when an admin turns it on.
 - **Role** (optional column): blank or `EMPLOYEE` gives only the Employee role. `MANAGER`, `LND_ADMIN`, `AUDITOR` or
   `SUPER_ADMIN` (or the names, such as `L&D Admin`) adds that role, under the same rules as the People screen: an
   L&D Admin may only add Manager, nobody changes their own roles, and people who are deactivated get no role. A
-  refused row shows the reason in the preview. The column only adds a role; it never takes one away.
+  refused row shows the reason in the preview. An L&D Admin's file cannot change anything about a Super Admin,
+  another L&D Admin or an Auditor: such a row is refused with the reason unless it changes nothing. The column only adds a role; it never takes one away.
 - **What it never does**: delete or offboard anyone, take roles away, change passwords or Google accounts. New people
   get the Employee role (plus the role in the `role` column) and can sign in with Google using their work email; for password sign-in, set a temporary password
   on their row.
@@ -592,10 +604,12 @@ made-up people and a year of activity). Steps and the latest result: [`loadtest/
 
 ## Sign-in
 - **Google** (production): set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `GOOGLE_HOSTED_DOMAIN`, and register `https://<SERVER_NAME>/api/v1/auth/google/callback` as a redirect address in the Google client. The redirect address is worked out from `SERVER_NAME`; set `GOOGLE_REDIRECT_URI` only to override it. Only accounts from the tenant's primary domain can sign in.
-- **Password** (fallback, ADR-015): on by default (`AUTH_PASSWORD_LOGIN=true`), so sign-in still works on a day Google is unavailable. Anyone can use it once an admin (Super Admin or L&D Admin) sets a temporary password for them on the **People** screen; it is shown once, works for 72 hours, and must be replaced at the first sign-in. Passwords need at least 12 characters. Five wrong passwords in a row lock the account for 15 minutes; an admin can unlock it sooner. Everyone can change their own password from the header. Every step is in the audit log; passwords never are. Set `AUTH_PASSWORD_LOGIN=false` to allow Google only.
+- **Password** (fallback, ADR-015): on by default (`AUTH_PASSWORD_LOGIN=true`), so sign-in still works on a day Google is unavailable. Anyone can use it once an admin (Super Admin or L&D Admin) sets a temporary password for them on the **People** screen; it is shown once, works for 72 hours, and must be replaced at the first sign-in. Passwords need at least 12 characters. Five wrong passwords in a row lock the account for 15 minutes; an admin can unlock it sooner. Everyone can change their own password from the header. An L&D Admin cannot set a temporary password for, or unlock, a Super Admin, another L&D Admin or an Auditor. Every step is in the audit log; passwords never are. Set `AUTH_PASSWORD_LOGIN=false` to allow Google only.
 - **Staying signed in**: the session renews itself on each page load and every few minutes. Reloading a page while
   it is still starting does not sign anyone out: for 10 seconds after a renewal the previous renewal still works
-  (a few times at most). Sign-in tries are limited to `AUTH_RATE_LIMIT_PER_MINUTE` (default 20) per network address
+  (a few times at most), from the same browser only. The same session used from another browser in that window, or
+  split into two copies that both keep renewing, is treated as stolen and ends; the person signs in again. An admin
+  password reset or a deactivation ends every session of the person, including a renewal running at that moment. Sign-in tries are limited to `AUTH_RATE_LIMIT_PER_MINUTE` (default 20) per network address
   a minute; renewals have their own limit, `REFRESH_RATE_LIMIT_PER_MINUTE` (default 120), and when it is reached the
   app waits and tries again instead of showing the sign-in page.
 - **Development login**: `AUTH_DEV_LOGIN=true`, accepted only when `NODE_ENV` is explicitly `development` or `test`. `NODE_ENV` defaults to `production`, so a missing setting fails closed.
@@ -743,7 +757,8 @@ GRANT SELECT, SHOW VIEW, TRIGGER, LOCK TABLES ON skillforge.* TO 'sf_backup'@'lo
 GRANT RELOAD, PROCESS, REPLICATION CLIENT, SHOW_ROUTINE ON *.* TO 'sf_backup'@'localhost';
 ```
 The script takes the database name from `DATABASE_URL` in the settings file, dumps it and copies the uploaded files
-to `/var/backups/skillforge/files/`. If the dump fails it keeps nothing, prints `BACKUP FAILED` and exits non-zero:
+to `/var/backups/skillforge/files/`. The folder is kept mode 700 and the dump files mode 600 (only root reads them). If
+the dump fails it keeps nothing, prints `BACKUP FAILED` and exits non-zero:
 ```
 15 1 * * *  BACKUP_MODE=host /opt/skillforge/current/deploy/backup.sh
 ```

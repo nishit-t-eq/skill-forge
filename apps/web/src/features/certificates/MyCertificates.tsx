@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Award } from 'lucide-react';
 import { Card } from '@/components/ui/Card';
 import { certificateKeys, certificatesApi } from './certificatesApi';
-import { CertificateActions, certificateDate, CertificateStatusPill, validityText } from './CertificateParts';
+import { CertificateActions, certificateDate, CertificateStatusPill, CompletedByHandPill, validityText } from './CertificateParts';
 
 /** "My certificates" in My Learning: every certificate the employee earned, newest first (ADR-018). */
 export function MyCertificates() {
@@ -34,6 +34,7 @@ export function MyCertificates() {
                   </p>
                 </div>
                 <CertificateStatusPill status={c.status} />
+                <CompletedByHandPill certificate={c} />
                 <CertificateActions certificate={c} compact />
               </li>
             ))}

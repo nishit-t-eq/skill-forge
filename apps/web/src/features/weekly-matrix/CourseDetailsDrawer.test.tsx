@@ -228,6 +228,7 @@ describe('CourseDetailsDrawer', () => {
         revokedAt: null,
         revokeReason: null,
         verifyPath: '/verify/6f1c1f5e-1c55-4a3e-9d55-0d1f3b1f2a11',
+        completedByHand: false,
       },
     };
     vi.stubGlobal(

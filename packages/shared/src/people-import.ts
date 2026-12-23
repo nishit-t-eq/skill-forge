@@ -1,5 +1,5 @@
 import { DEFAULT_WORK_WEEK, describeWeek, MAX_DAY_HOURS, roundHours, WORKING_DAYS } from './matrix';
-import { readRoleName } from './people';
+import { protectedReasonForGrantable, readRoleName } from './people';
 import { ROLE_CODES, ROLE_NAMES, type RoleCode } from './permissions';
 
 /**
@@ -589,6 +589,13 @@ export function planPeopleImport(file: PeopleImportFile, ctx: PeopleImportContex
           change('role', existing ? names(base) : null, names([...base, role]));
         }
       }
+    }
+
+    // A person the importer cannot change on the People screen (a Super Admin, L&D Admin or Auditor, for an
+    // L&D Admin) cannot be changed through the file either (ADR-030; security review L4).
+    if (existing && ctx.grantableRoles && changes.length > 0) {
+      const reason = protectedReasonForGrantable(existing.roles ?? [], ctx.grantableRoles);
+      if (reason) errors.push(`${reason} Remove this row, or leave it unchanged, or ask a Super Admin to import it.`);
     }
 
     if (existing && existing.status !== 'ACTIVE' && changes.length > 0) {
