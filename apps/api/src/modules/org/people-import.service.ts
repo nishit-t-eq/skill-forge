@@ -28,6 +28,7 @@ import type { Database } from '../../db/types';
 import { WorkPatternService } from '../calendar/work-pattern.service';
 import { ScopeService } from '../iam/scope.service';
 import { companyToday } from '../../common/company-time';
+import { AccessRevocation } from '../iam/access-revocation';
 
 export interface PeopleImportUpload {
   fileName: string;
@@ -49,6 +50,7 @@ export class PeopleImportService {
     private readonly uow: UnitOfWork,
     private readonly scope: ScopeService,
     private readonly patterns: WorkPatternService,
+    private readonly revocation: AccessRevocation,
   ) {}
 
   async preview(actor: Actor, upload: PeopleImportUpload): Promise<PeopleImportPreview> {
@@ -73,7 +75,8 @@ export class PeopleImportService {
     this.assertMayImport(actor);
     const file = readFile(upload.text);
     const today = await companyToday(this.db, actor.tenantId);
-    return this.uow.run(toUowActor(actor), meta, async (ctx) => {
+    let rolesChanged: string[] = [];
+    const applied = await this.uow.run(toUowActor(actor), meta, async (ctx) => {
       // Locks the company's people until the import commits, so nothing changes under it.
       const context = await this.loadContext(ctx.tx, actor, upload.createMissing, today, true);
       const plan = planPeopleImport(file, context);
@@ -160,6 +163,7 @@ export class PeopleImportService {
 
       // 6. Roles from the optional role column (ADR-030): added, never removed; the plan checked the rights.
       const granted = [...created, ...updated].filter((w) => w.role);
+      rolesChanged = updated.filter((w) => w.role).map((w) => w.userId!);
       if (granted.length > 0) {
         const roleRows = await ctx.tx.selectFrom('roles').select(['id', 'code']).where('tenant_id', '=', actor.tenantId).execute();
         const roleId = new Map(roleRows.map((r) => [r.code, r.id]));
@@ -246,6 +250,10 @@ export class PeopleImportService {
       });
       return result;
     });
+    // People already signed in get the new role at once: their current access tokens end and the browser
+    // renews the session (AccessRevocation).
+    for (const id of rolesChanged) await this.revocation.revoke(id);
+    return applied;
   }
 
   /** Only Super Admins and L&D Admins for the whole company: an import can touch anyone. */

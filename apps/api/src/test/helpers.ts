@@ -17,13 +17,25 @@ export const TEST_REDIS_URL = process.env.TEST_REDIS_URL ?? 'redis://127.0.0.1:6
 const TEST_REDIS_PREFIX = 'sftest:';
 
 /**
- * Clears per-minute rate-limit windows and upload counters, so one test file's uploads and sign-ins
- * do not count against the next file run in the same minute.
+ * Clears per-minute rate-limit windows, upload counters and access-token revocation markers, so one test
+ * file's uploads, sign-ins and role changes do not count against the next file run in the same minute.
  */
 async function resetRedisCounters(): Promise<void> {
+  await deleteRedisKeys([`${TEST_REDIS_PREFIX}rl:*`, `${TEST_REDIS_PREFIX}uploads:*`, `${TEST_REDIS_PREFIX}authrev:*`]);
+}
+
+/**
+ * Forgets every access-token revocation marker (`authrev:*`), as if they had expired: lets a test use a
+ * token issued before a role change, to check the rules that hold even then.
+ */
+export async function forgetAccessRevocations(): Promise<void> {
+  await deleteRedisKeys([`${TEST_REDIS_PREFIX}authrev:*`]);
+}
+
+async function deleteRedisKeys(patterns: string[]): Promise<void> {
   const redis = new Redis(TEST_REDIS_URL, { maxRetriesPerRequest: 2 });
   try {
-    for (const pattern of [`${TEST_REDIS_PREFIX}rl:*`, `${TEST_REDIS_PREFIX}uploads:*`]) {
+    for (const pattern of patterns) {
       const keys = await redis.keys(pattern);
       if (keys.length > 0) await redis.del(...keys);
     }

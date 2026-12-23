@@ -14,7 +14,9 @@ packages/shared  zod request schemas, response types, permissions and pure rules
 ```
 
 - **MySQL 8** holds all data, through Kysely with hand-written SQL migrations (`apps/api/migrations`, append-only,
-  ADR-002). **Redis** holds refresh tokens, rate limits and short-lived sign-in state.
+  ADR-002). **Redis** holds refresh tokens, rate limits, short-lived sign-in state and per-person
+  access-token revocation markers (`authrev:`, checked on every signed-in request; deactivation, role changes and
+  password resets end tokens already issued at once).
 - Uploaded files live on the server disk behind a storage interface (ADR-011).
 - Every request goes through three guards: rate limit, sign-in (access token or API key), then the permission rule on
   the route. A route with no rule is refused (ADR-004). Who may call what: [permission matrix](permission-matrix.md).

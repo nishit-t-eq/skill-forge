@@ -31,6 +31,7 @@ import type { Database } from '../../db/types';
 import { WorkPatternService } from '../calendar/work-pattern.service';
 import { generateTemporaryPassword, hashPassword } from '../iam/password-hash';
 import { passwordStatusOf } from '../iam/password.service';
+import { AccessRevocation } from '../iam/access-revocation';
 import { RefreshStore } from '../iam/refresh-store';
 import { ScopeService } from '../iam/scope.service';
 import { companyToday } from '../../common/company-time';
@@ -72,6 +73,7 @@ export class PeopleService {
     private readonly scope: ScopeService,
     private readonly patterns: WorkPatternService,
     private readonly refresh: RefreshStore,
+    private readonly revocation: AccessRevocation,
   ) {}
 
   async list(actor: Actor, query: ListPeopleQuery): Promise<PeoplePage> {
@@ -331,6 +333,9 @@ export class PeopleService {
       { readCommitted: true },
     );
     if (!changed) markNothingToAudit();
+    // Tokens already issued carry the old permissions: end them now. The session (refresh token) stays,
+    // so the person's browser renews at once and gets the new roles.
+    else await this.revocation.revoke(id);
     return this.detail(actor, id);
   }
 
@@ -353,7 +358,8 @@ export class PeopleService {
       },
       { readCommitted: true },
     );
-    // Signed out everywhere at once; renewing a session also refuses anyone who is not active.
+    // Signed out everywhere at once, access tokens included (AccessRevocation); renewing a session also
+    // refuses anyone who is not active.
     await this.refresh.revokeAllForUser(id);
     return {
       person: await this.detail(actor, id),

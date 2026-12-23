@@ -347,7 +347,8 @@ department, manager, role and status (Active, Deactivated, Everyone).
 - **Roles**: everyone keeps **Employee**. A Super Admin (`role:manage`) gives and takes away any role. An L&D Admin
   gives and takes away only **Manager**, and cannot change a Super Admin, another L&D Admin or an Auditor.
   Nobody changes their own roles, and the last active Super Admin cannot lose that role. A role change reaches the
-  person at their next sign-in or within 15 minutes. Super Admin, L&D Admin, Auditor and Manager are given for the
+  person at once: their browser renews the session and gets the new roles; a deactivated person is refused on
+  their very next request (access tokens already issued stop working, not after 15 minutes). Super Admin, L&D Admin, Auditor and Manager are given for the
   whole company (a Manager still sees only their direct reports).
 - **Deactivate** (leavers), after a confirmation that lists what happens: the person is signed out everywhere at
   once and cannot sign in; their open assignments are cancelled with the reason "Person left" (planned training is

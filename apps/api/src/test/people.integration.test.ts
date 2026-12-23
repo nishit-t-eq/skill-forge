@@ -5,7 +5,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DB } from '../db/database';
 import { newId } from '../db/ids';
-import { bootApp, login, resetDatabase, TEST_REDIS_URL } from './helpers';
+import { bootApp, forgetAccessRevocations, login, resetDatabase, TEST_REDIS_URL } from './helpers';
 
 const D = 'skillforge.test';
 
@@ -251,16 +251,23 @@ describe('People screen: people, roles and leavers', () => {
       // The second Super Admin takes the role from the first: allowed, one remains.
       await http().put(`/api/v1/people/${users.admin}/roles`).set(auth('second')).send({ roles: [] }).expect(200);
       expect(await roleCodes(users.admin!)).toEqual(['EMPLOYEE:SELF']);
-      // The first one's session still says Super Admin for a few minutes, but the second is now the last one.
+      // The first one's access token, which still says Super Admin, stops working at once.
+      expect(errorCode(await http().get('/api/v1/people').set(auth('admin')).expect(401)).code).toBe('SESSION_REVOKED');
+      // Even with a stale token (marker lost, for example Redis emptied), the second is now the last one.
+      await forgetAccessRevocations();
       const last = await http().put(`/api/v1/people/${users.second}/roles`).set(auth('admin')).send({ roles: [] }).expect(409);
       expect(errorCode(last).code).toBe('LAST_SUPER_ADMIN');
       expect(errorCode(await http().post(`/api/v1/people/${users.second}/offboard`).set(auth('admin')).expect(409)).code).toBe('LAST_SUPER_ADMIN');
       expect(await roleCodes(users.second!)).toEqual(['EMPLOYEE:SELF', 'SUPER_ADMIN:TENANT']);
       // Put things back.
       await http().put(`/api/v1/people/${users.admin}/roles`).set(auth('second')).send({ roles: ['SUPER_ADMIN'] }).expect(200);
+      // Roles changed again, so the old token ended: sign in again with Super Admin back.
+      tokens.admin = (await login(app, 'admin')).token;
       await http().put(`/api/v1/people/${users.lnd}/roles`).set(auth('admin')).send({ roles: ['LND_ADMIN', 'AUDITOR'] }).expect(200);
       expect(await roleCodes(users.lnd!)).toEqual(['AUDITOR:TENANT', 'EMPLOYEE:SELF', 'LND_ADMIN:TENANT']);
       await http().put(`/api/v1/people/${users.lnd}/roles`).set(auth('admin')).send({ roles: ['LND_ADMIN'] }).expect(200);
+      // L&D's roles changed too, so that token ended: sign in again for the next tests.
+      tokens.lnd = (await login(app, 'lnd')).token;
     });
   });
 
@@ -304,6 +311,8 @@ describe('People screen: people, roles and leavers', () => {
       expect(await redis.exists(`sftest:rtu:${leaver}`)).toBe(0);
       redis.disconnect();
       await http().post('/api/v1/auth/refresh').set('cookie', kiran.cookie).expect(401);
+      // The access token Kiran already holds stops working at once too (no 15-minute tail).
+      expect(errorCode(await http().get('/api/v1/auth/me').set('authorization', `Bearer ${kiran.token}`).expect(401)).code).toBe('SESSION_REVOKED');
       await http().post('/api/v1/auth/dev-login').send({ email: `kiran@${D}` }).expect((r) => expect(r.status).toBeGreaterThanOrEqual(400));
 
       const a = await db.selectFrom('assignments').select(['status', 'cancel_reason', 'cancelled_by', 'cancelled_at']).where('id', '=', assignmentId).executeTakeFirstOrThrow();

@@ -41,6 +41,29 @@ describe('apiClient', () => {
     expect(useAuthStore.getState().accessToken).toBe('new-token');
   });
 
+  it('renews the session once when access was revoked (roles changed) and keeps the person signed in with the new roles', async () => {
+    const demoted = makeUser('EMPLOYEE');
+    fetchMock
+      .mockResolvedValueOnce(json(401, { error: { code: 'SESSION_REVOKED', message: 'Your access has changed. Please sign in again.' } }))
+      .mockResolvedValueOnce(json(200, { accessToken: 'new-token', user: demoted }))
+      .mockResolvedValueOnce(json(403, { error: { code: 'FORBIDDEN', message: 'Forbidden' } }));
+
+    await expect(api.get('/matrix/weekly')).rejects.toMatchObject({ status: 403 });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/v1/auth/refresh');
+    expect(useAuthStore.getState()).toMatchObject({ status: 'authenticated', accessToken: 'new-token', user: { roles: ['EMPLOYEE'] } });
+  });
+
+  it('signs a leaver out: access revoked and the session cannot be renewed', async () => {
+    fetchMock
+      .mockResolvedValueOnce(json(401, { error: { code: 'SESSION_REVOKED', message: 'Your access has changed.' } }))
+      .mockResolvedValueOnce(json(401, { error: { code: 'ACCOUNT_INACTIVE', message: 'This account is not active.' } }));
+
+    await expect(api.get('/me/assignments')).rejects.toMatchObject({ status: 401 });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(useAuthStore.getState().status).toBe('anonymous');
+  });
+
   it('does not loop: a second 401 after refresh surfaces as an ApiError', async () => {
     fetchMock
       .mockResolvedValueOnce(json(401, { error: { code: 'UNAUTHORIZED', message: 'expired' } }))

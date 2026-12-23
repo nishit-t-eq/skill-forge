@@ -4,22 +4,30 @@ import { ROLE_CODES, type RoleCode } from '@skillforge/shared';
 import type { Actor, ActorRole } from '../../common/actor';
 import { AppError } from '../../common/errors';
 import { CONFIG, type AppConfig } from '../../config/config';
+import { AccessRevocation, FILE_SESSION_TTL_SECONDS } from './access-revocation';
 
 const ISSUER = 'skillforge';
 const AUDIENCE = 'skillforge-api';
 /** Viewing cookie for file downloads only (ADR-011): media elements cannot send the Bearer header. */
 const FILE_AUDIENCE = 'skillforge-files';
-export const FILE_SESSION_TTL_SECONDS = 60 * 60;
+export { FILE_SESSION_TTL_SECONDS };
 /** Choosing a password after signing in with a temporary one (ADR-015); never opens a session. */
 const PASSWORD_CHANGE_AUDIENCE = 'skillforge-password-change';
 const PASSWORD_CHANGE_TTL_SECONDS = 10 * 60;
 
-/** Short-lived HS256 access tokens carrying tenant, roles and permissions (ADR-003, spec 8.3). */
+/**
+ * Short-lived HS256 access tokens carrying tenant, roles and permissions (ADR-003, spec 8.3). Each token
+ * also carries its issue time in milliseconds (`ims`); verify refuses a token issued before the person's
+ * revocation marker (deactivated, roles changed, password reset; see AccessRevocation).
+ */
 @Injectable()
 export class TokenService {
   private readonly key: Uint8Array;
 
-  constructor(@Inject(CONFIG) private readonly config: AppConfig) {
+  constructor(
+    @Inject(CONFIG) private readonly config: AppConfig,
+    private readonly revocation: AccessRevocation,
+  ) {
     this.key = new TextEncoder().encode(config.JWT_SECRET);
   }
 
@@ -68,6 +76,8 @@ export class TokenService {
       email: actor.email,
       roles: actor.roles.map((r) => [r.code, r.scopeType, r.scopeId]),
       perms: actor.permissions,
+      // Real time, as the marker: token lifetimes never follow the pinned test clock.
+      ims: Date.now(),
     })
       .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
       .setSubject(actor.userId)
@@ -79,6 +89,13 @@ export class TokenService {
   }
 
   private async verifyFor(token: string, audience: string): Promise<Actor> {
+    const { actor, issuedAtMs } = await this.decode(token, audience);
+    // Outside the try below: a revoked token is 401 SESSION_REVOKED and Redis being down is 503, not "expired".
+    await this.revocation.assertNotRevoked(actor.userId, issuedAtMs);
+    return actor;
+  }
+
+  private async decode(token: string, audience: string): Promise<{ actor: Actor; issuedAtMs: number }> {
     try {
       const { payload } = await jwtVerify(token, this.key, {
         issuer: ISSUER,
@@ -100,12 +117,17 @@ export class TokenService {
         if (!(ROLE_CODES as readonly string[]).includes(code)) throw new Error('unknown role');
         return { code: code as RoleCode, scopeType, scopeId };
       });
+      // Tokens issued before `ims` existed fall back to `iat` (whole seconds).
+      const issuedAtMs = typeof payload.ims === 'number' ? payload.ims : (payload.iat ?? 0) * 1000;
       return {
-        userId: payload.sub,
-        tenantId: payload.tid,
-        email: payload.email,
-        roles,
-        permissions: payload.perms.filter((p): p is string => typeof p === 'string'),
+        actor: {
+          userId: payload.sub,
+          tenantId: payload.tid,
+          email: payload.email,
+          roles,
+          permissions: payload.perms.filter((p): p is string => typeof p === 'string'),
+        },
+        issuedAtMs,
       };
     } catch {
       throw AppError.unauthorized('Your session has expired. Please sign in again.', 'TOKEN_INVALID');
