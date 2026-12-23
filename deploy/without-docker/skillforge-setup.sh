@@ -5,8 +5,10 @@
 #   sudo /opt/skillforge/current/deploy/skillforge-setup.sh first-admin --domain yourcompany.com \
 #        --email first.admin@yourcompany.com --new-password
 # Run without arguments to see the help.
+# The settings file is /etc/skillforge/skillforge.env; ENV_FILE=<path> overrides it, as for the other scripts
+# (SKILLFORGE_ENV_FILE is still accepted).
 set -euo pipefail
-ENV_FILE=${SKILLFORGE_ENV_FILE:-/etc/skillforge/skillforge.env}
+ENV_FILE=${ENV_FILE:-${SKILLFORGE_ENV_FILE:-/etc/skillforge/skillforge.env}}
 API_DIR="$(cd "$(dirname "$0")/../api" && pwd)"
 
 [[ $EUID -eq 0 ]] || { echo "Run with sudo." >&2; exit 1; }

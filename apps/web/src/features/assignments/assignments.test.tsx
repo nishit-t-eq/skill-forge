@@ -41,6 +41,8 @@ const options: AssignmentFilterOptions = {
   people: [
     { id: 'p-nina', fullName: 'NINA PETROVA', email: 'nina@example.test' },
     { id: 'p-omar', fullName: 'OMAR FARUK', email: 'omar@example.test' },
+    // The signed-in manager (makeUser's id): in their own scope, but work cannot be reassigned to oneself.
+    { id: '00000000-0000-4000-8000-000000000001', fullName: 'TEST USER', email: 'user@skillforge.test' },
   ],
   managers: [{ id: 'm1', fullName: 'MARCUS REID' }],
   departments: [{ id: 'd1', name: 'Engineering' }],
@@ -164,6 +166,9 @@ describe('AssignmentsPage', () => {
     const drawer = screen.getByRole('dialog', { name: /Reassign · ENG-ONBOARD-01/ });
     // The current person is not offered.
     expect(within(drawer).queryByRole('option', { name: /NINA PETROVA/ })).not.toBeInTheDocument();
+    // Nor is the person doing the reassigning (the server refuses it).
+    expect(within(drawer).queryByRole('option', { name: /TEST USER/ })).not.toBeInTheDocument();
+    expect(within(drawer).getByRole('option', { name: /OMAR FARUK/ })).toBeInTheDocument();
     await userEvent.click(within(drawer).getByRole('button', { name: 'Reassign' }));
     expect(within(drawer).getByRole('alert')).toHaveTextContent('Choose the person');
     await userEvent.selectOptions(within(drawer).getByLabelText('New person'), 'p-omar');

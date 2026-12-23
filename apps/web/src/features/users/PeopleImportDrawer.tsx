@@ -171,7 +171,7 @@ export function PeopleImportDrawer({ onClose }: { onClose: () => void }) {
       onClose={onClose}
       size="wide"
       title="Import people from a CSV file"
-      description="Adds new people and updates details of people already here, matched by email. Nothing is deleted, and roles and passwords never change."
+      description="Adds new people and updates details of people already here, matched by email. Nothing is deleted. The optional role column can add a role, never take one away; passwords never change."
       footer={footer}
     >
       <div className="space-y-5">
@@ -249,7 +249,9 @@ function ImportSummary({ result }: { result: PeopleImportApplyResult }) {
         <CircleCheck size={18} aria-hidden="true" /> Import done
       </h3>
       <ul className="list-disc space-y-1 pl-5 text-sm text-fg-secondary">
-        <li>{result.created} new {result.created === 1 ? 'person' : 'people'} added as employees</li>
+        <li>
+          {result.created} new {result.created === 1 ? 'person' : 'people'} added (as employees, plus any role from the role column)
+        </li>
         <li>{result.updated} updated</li>
         <li>{result.unchanged} already up to date</li>
         {result.departmentsCreated.length > 0 && <li>New departments: {result.departmentsCreated.join(', ')}</li>}

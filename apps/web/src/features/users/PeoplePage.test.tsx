@@ -149,6 +149,8 @@ describe('People page (ADR-030)', () => {
     expect(sent[0]).toEqual({ url: '/api/v1/people/u-ravi', method: 'PATCH', body: { jobTitle: 'Senior Engineer' } });
 
     expect(within(panel).getByText(/You can give or take away the Manager role/)).toBeInTheDocument();
+    expect(within(panel).getByText('A changed role takes effect at once, also in sessions the person already has open.')).toBeInTheDocument();
+    expect(within(panel).queryByText(/within 15 minutes/)).not.toBeInTheDocument();
     expect(within(panel).getByRole('checkbox', { name: /Super Admin/ })).toBeDisabled();
     await userEvent.click(within(panel).getByRole('checkbox', { name: /^Manager/ }));
     await userEvent.click(within(panel).getByRole('button', { name: 'Save roles' }));

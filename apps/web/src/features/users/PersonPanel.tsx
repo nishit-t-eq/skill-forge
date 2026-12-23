@@ -225,7 +225,7 @@ function PersonBody({
             </Button>
           </div>
         )}
-        <p className="text-xs text-fg-muted">A changed role takes effect at the person’s next sign-in, or within 15 minutes.</p>
+        <p className="text-xs text-fg-muted">A changed role takes effect at once, also in sessions the person already has open.</p>
       </section>
 
       {person.canEdit && !isSelf && (

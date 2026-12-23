@@ -101,10 +101,21 @@ describe('people import from a CSV file', () => {
 
     await userEvent.click(within(dialog).getByRole('button', { name: 'Apply 2 changes' }));
     expect(await within(dialog).findByText('Import done')).toBeInTheDocument();
+    // New people may have got a role from the role column: the summary does not call them all employees.
+    expect(within(dialog).getByText(/new person added \(as employees, plus any role from the role column\)|new people added \(as employees, plus any role from the role column\)/)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/added as employees$/)).not.toBeInTheDocument();
     const apply = posts.find((p) => p.url.endsWith('/apply'))!;
     expect(apply.form.get('previewToken')).toBe('a'.repeat(64));
     expect(apply.form.get('createMissing')).toBe('false');
     expect(await screen.findByText('Import done: 1 added, 1 updated.')).toBeInTheDocument();
+  });
+
+  it('says the role column can add roles, and that passwords never change', async () => {
+    setup(preview());
+    await userEvent.click(await screen.findByRole('button', { name: /Import from CSV/ }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(/The optional role column can add a role, never take one away; passwords never change\./)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/roles and passwords never change/)).not.toBeInTheDocument();
   });
 
   it('keeps Apply off while rows have errors and starts on the errors', async () => {

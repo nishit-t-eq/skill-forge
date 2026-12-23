@@ -82,7 +82,9 @@ cd /root && sha256sum -c skillforge-<version>.tar.gz.sha256
 - Leave `AUTH_PASSWORD_LOGIN=true`.
 - Trial or local install on another port or on plain `http` (not for the live server): also set
   `APP_BASE_URL=http://<host>:<port>`, or sign-in is refused with "Request origin is not allowed"
-  ([README, step 4](../README.md#deploy-without-docker)). `set-server-name.sh` comments it out again.
+  ([README, step 4](../README.md#deploy-without-docker), which gives the order: `set-server-name.sh`, then edit the
+  `listen` lines (plain port, without `ssl http2`), then `APP_BASE_URL`, then restart). `set-server-name.sh` keeps an
+  `APP_BASE_URL` for the same host name but renders the nginx site again on every run: edit `listen` again each time.
 - `AUTH_RATE_LIMIT_PER_MINUTE` (default 20) limits sign-in tries per network address a minute;
   `REFRESH_RATE_LIMIT_PER_MINUTE` (default 120) limits session renewals, which every page load makes. Leave both
   at their defaults unless the runbook says otherwise ([runbook section 7](operations-runbook.md#7-incident-playbooks)).
@@ -234,7 +236,8 @@ The update that brings SCORM courses (ADR-026) changes the nginx site: package f
   /opt/skillforge/current/deploy/set-server-name.sh <current server name>
   ```
   It checks the nginx settings and puts the old file back if nginx rejects them. It also restarts SkillForge,
-  so run it in the same quiet hour as the update. If you keep your own nginx file
+  so run it in the same quiet hour as the update. On a trial install on another port, edit the `listen` lines again
+  afterwards (README step 4). If you keep your own nginx file
   instead of the rendered one, copy the two new `location` blocks (`scorm-package` and `/api/v1/scorm/play/`) from
   `deploy/nginx/default.conf.template`.
 

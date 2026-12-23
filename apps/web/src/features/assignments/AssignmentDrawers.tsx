@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/Button';
 import { Drawer } from '@/components/ui/Drawer';
 import { toast } from '@/components/ui/Toast';
 import { ApiError } from '@/lib/apiClient';
+import { useAuthStore } from '@/lib/authStore';
 import { formatLongDate, isIsoDate, todayIso } from '@/lib/formatters';
 import { assignmentsApi } from './assignmentsApi';
 
@@ -158,7 +159,9 @@ export function ReassignDrawer({ item, people, onClose, onDone }: DrawerProps & 
   const [error, setError] = useState<string | null>(null);
   const base = useId();
   const ids = { person: `${base}-person`, start: `${base}-start`, due: `${base}-due`, hours: `${base}-hours`, reason: `${base}-reason`, reasonHint: `${base}-reason-hint` };
-  const choices = people.filter((p) => p.id !== item.person.id);
+  const me = useAuthStore((s) => s.user);
+  // Not the current person, and not oneself: the server refuses reassigning work to the person doing it.
+  const choices = people.filter((p) => p.id !== item.person.id && p.id !== me?.id);
 
   const save = useMutation({
     mutationFn: () =>

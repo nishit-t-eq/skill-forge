@@ -101,6 +101,12 @@ still works with the newer schema. Never edit an applied migration (the runner r
   `chmod 700 /var/backups/skillforge /var/backups/skillforge/files && chmod 600 /var/backups/skillforge/skillforge-*`.
   Check: `stat -c '%a %n' /var/backups/skillforge /var/backups/skillforge/skillforge-* | sort | uniq -c` shows only 700
   and 600. Keep the same modes on the off-server copy (`rsync -a` keeps them).
+- **Overrides** (environment variables of `backup.sh`): `BACKUP_DIR` (default `/var/backups/skillforge`), `KEEP_DAYS`
+  (30), `BACKUP_MODE` (`docker` or `host`), `SETTINGS_FILE` (host mode, default `/etc/skillforge/skillforge.env`),
+  `DB_NAME` (overrides the name from `DATABASE_URL`), `MYSQL_DEFAULTS_FILE` (host mode, default
+  `/etc/skillforge/mysql-backup.cnf`), `FILES_DIR` (uploaded files; default `FILE_STORAGE_HOST_DIR` from `.env.prod`
+  with Docker, otherwise `/var/lib/skillforge/files`). For example a test run into a scratch folder:
+  `sudo BACKUP_MODE=host BACKUP_DIR=/tmp/sf-backup-test /opt/skillforge/current/deploy/backup.sh`.
 - Every 5 minutes: copy new MySQL binary logs off the server (for point-in-time recovery).
 - Restore drill (quarterly): start a scratch MySQL, load the latest dump, replay binary logs up to a chosen time with `mysqlbinlog --stop-datetime`, run `migrate`, copy `files/` from the backup into the files folder (owned by the service user), start the API against it,
   sign in, open the matrix and one course file. Record time taken.
@@ -199,7 +205,8 @@ The host name is one setting, `SERVER_NAME`. The app address, the Google redirec
 2. Point the new name at the server in DNS.
 3. If Google sign-in is on, add `https://<new name>/api/v1/auth/google/callback` to the redirect addresses of the Google client. Keep the old one until the move is done.
 4. Apply the name:
-   - Without Docker: `sudo /opt/skillforge/current/deploy/set-server-name.sh <new name>`. If nginx refuses the new site, the script puts the previous files back and changes nothing. Backups are kept next to the files with a time stamp.
+   - Without Docker: `sudo /opt/skillforge/current/deploy/set-server-name.sh <new name>` (overrides: `ENV_FILE`, `BASE`, `NGINX_CONF`, `TLS_CERT_PATH`). If nginx refuses the new site, the script puts the previous files back and changes nothing. The previous nginx site is kept as `skillforge.conf.<stamp>.bak` (only when there was one; delete old ones once the change is confirmed). The previous settings file, which holds secrets, is copied to a private temporary file (mode 600) and deleted when the change succeeded; it is never left in `/etc/skillforge`. Older versions of the script left `skillforge.env.<stamp>.bak` copies there: delete them (`sudo rm /etc/skillforge/skillforge.env.*.bak`).
+   - `APP_BASE_URL`: kept when its host is the new name (a trial on a port or plain http), commented out otherwise; `GOOGLE_REDIRECT_URI` is always commented out. The nginx site is rendered from the template on every run, so a trial install's changed `listen` lines must be edited again afterwards (README step 4, "Trial install").
    - Docker: change `SERVER_NAME` in `deploy/.env.prod`, then `docker compose --env-file deploy/.env.prod -f deploy/docker-compose.prod.yml up -d`.
 5. Check `https://<new name>/health` and sign in once.
 

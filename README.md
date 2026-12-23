@@ -699,9 +699,18 @@ Keep `NODE_ENV=production` and `HOST=127.0.0.1`: only nginx is reachable from th
 (for example `http://skillforge-trial:8088`), also set `APP_BASE_URL=http://<host>:<port>` (no trailing slash).
 SkillForge accepts sign-in only from that exact address and builds its links from it; with only `SERVER_NAME` set it
 assumes `https://<SERVER_NAME>` and sign-in is refused with "Request origin is not allowed". With an `http://` address
-the session cookie is sent without `Secure` (`COOKIE_SECURE` overrides this; leave it unset). Change the `listen`
-lines of the rendered nginx site to the port you use. `set-server-name.sh` comments `APP_BASE_URL` out again when it
-runs, because a real server name means a real https site.
+the session cookie is sent without `Secure` (`COOKIE_SECURE` overrides this; leave it unset). Order for a trial install
+(SERVER_NAME is the host part of that address, for example `skillforge-trial`):
+1. Run `set-server-name.sh <host>` (step 8); it renders the nginx site for https on port 443.
+2. Edit the rendered site (`/etc/nginx/conf.d/skillforge.conf`): change `listen 443 ssl http2;` to the plain port, for
+   example `listen 8088;` (drop `ssl` and `http2`: plain http has neither). Delete the first `server` block (port 80,
+   it redirects to https) when the trial uses port 80 or should not redirect.
+3. Add `APP_BASE_URL=http://<host>:<port>` to the settings file.
+4. `nginx -t && systemctl reload nginx && systemctl restart skillforge-api skillforge-worker`.
+
+`set-server-name.sh` keeps an `APP_BASE_URL` whose host is the `SERVER_NAME` you give it (and comments out one for any
+other name), but it renders the nginx site again on every run, after updates too: repeat step 2 and the reload each
+time. A live server uses the real name over https and needs none of this.
 
 **5. Build a release** (on a build machine, or on the server itself if it has internet access: Linux, same CPU type as the server, Node.js 22, pnpm 10)
 ```bash

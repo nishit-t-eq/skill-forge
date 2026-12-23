@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { REDIS } from '../common/redis';
 import type { DB } from '../db/database';
 import { REUSE_GRACE_MAX, RefreshStore } from '../modules/iam/refresh-store';
+import { DEFAULT_ROLE_PERMISSIONS } from '@skillforge/shared';
 import { bootApp, login, resetDatabase } from './helpers';
 
 /**
@@ -232,6 +233,40 @@ describe('session and people security fixes (review 2026-12-23)', () => {
       const kiran = await login(app, 'kiran');
       await http().patch(`/api/v1/people/${users.kiran}`).set(as('lnd')).send({ jobTitle: 'Senior Engineer' }).expect(200);
       await http().get('/api/v1/auth/me').set(bearer(kiran.token)).expect(200);
+    });
+  });
+
+  describe('last active Super Admin', () => {
+    it('cannot be demoted or deactivated, even by someone allowed to change Super Admins', async () => {
+      // Through the app the rule is normally shadowed: only a Super Admin can change a Super Admin, and nobody
+      // changes themselves, so another one always remains. A company that gives L&D Admins role:manage (role
+      // permissions are stored per company) can reach it: one L&D Admin, one Super Admin, sequential requests.
+      const lndRole = await db.selectFrom('roles').select(['id', 'permissions']).where('code', '=', 'LND_ADMIN').executeTakeFirstOrThrow();
+      await db
+        .updateTable('roles')
+        .set({ permissions: JSON.stringify([...DEFAULT_ROLE_PERMISSIONS.LND_ADMIN, 'role:manage']) as never })
+        .where('id', '=', lndRole.id)
+        .execute();
+      try {
+        const lnd = (await login(app, 'lnd')).token;
+        const supers = await db
+          .selectFrom('user_roles as ur')
+          .innerJoin('roles as r', 'r.id', 'ur.role_id')
+          .innerJoin('users as u', 'u.id', 'ur.user_id')
+          .select('u.id')
+          .where('r.code', '=', 'SUPER_ADMIN')
+          .where('u.status', '=', 'ACTIVE')
+          .execute();
+        expect(supers.map((r) => r.id)).toEqual([users.admin]);
+        const before = await rolesOf(users.admin!);
+        const demote = await http().put(`/api/v1/people/${users.admin}/roles`).set(bearer(lnd)).send({ roles: [] }).expect(409);
+        expect(code(demote)).toBe('LAST_SUPER_ADMIN');
+        expect(code(await http().post(`/api/v1/people/${users.admin}/offboard`).set(bearer(lnd)).expect(409))).toBe('LAST_SUPER_ADMIN');
+        expect(await rolesOf(users.admin!)).toEqual(before);
+        expect(before).toContain('SUPER_ADMIN');
+      } finally {
+        await db.updateTable('roles').set({ permissions: (lndRole.permissions == null ? null : JSON.stringify(lndRole.permissions)) as never }).where('id', '=', lndRole.id).execute();
+      }
     });
   });
 });
