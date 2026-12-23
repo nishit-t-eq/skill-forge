@@ -33,7 +33,7 @@ import { generateTemporaryPassword, hashPassword } from '../iam/password-hash';
 import { passwordStatusOf } from '../iam/password.service';
 import { RefreshStore } from '../iam/refresh-store';
 import { ScopeService } from '../iam/scope.service';
-import { todayUtc } from '../matrix/matrix.service';
+import { companyToday } from '../../common/company-time';
 import { offboardInTransaction } from './offboarding';
 
 /** Same people as the CSV import (ADR-020): Super Admins and L&D Admins for the whole company. */
@@ -134,7 +134,7 @@ export class PeopleService {
       .offset((query.page - 1) * query.pageSize)
       .execute();
     const ids = rows.map((r) => r.id);
-    const [roles, weeks] = await Promise.all([this.rolesOf(ids, actor.tenantId), this.patterns.weeksOn(actor.tenantId, ids, todayUtc())]);
+    const [roles, weeks] = await Promise.all([this.rolesOf(ids, actor.tenantId), this.patterns.weeksOn(actor.tenantId, ids, await companyToday(this.db, actor.tenantId))]);
     return {
       items: rows.map(
         (r): PersonListItem => ({
@@ -579,7 +579,7 @@ export class PeopleService {
         .where('status', '=', 'ACTIVE')
         .where('deleted_at', 'is', null)
         .executeTakeFirstOrThrow(),
-      this.patterns.weeksOn(actor.tenantId, [id], todayUtc()),
+      this.patterns.weeksOn(actor.tenantId, [id], await companyToday(this.db, actor.tenantId)),
     ]);
     const roles = roleMap.get(id) ?? [];
     const writer = this.scope.hasTenantScope(actor, WRITER_ROLES);

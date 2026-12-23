@@ -27,7 +27,7 @@ import { newId } from '../../db/ids';
 import type { Database } from '../../db/types';
 import { WorkPatternService } from '../calendar/work-pattern.service';
 import { ScopeService } from '../iam/scope.service';
-import { todayUtc } from '../matrix/matrix.service';
+import { companyToday } from '../../common/company-time';
 
 export interface PeopleImportUpload {
   fileName: string;
@@ -54,7 +54,7 @@ export class PeopleImportService {
   async preview(actor: Actor, upload: PeopleImportUpload): Promise<PeopleImportPreview> {
     this.assertMayImport(actor);
     const file = readFile(upload.text);
-    const today = todayUtc();
+    const today = await companyToday(this.db, actor.tenantId);
     const context = await this.loadContext(this.db, actor, upload.createMissing, today, false);
     const plan = planPeopleImport(file, context);
     return {
@@ -72,7 +72,7 @@ export class PeopleImportService {
   async apply(actor: Actor, upload: PeopleImportUpload, token: string, meta: RequestMeta): Promise<PeopleImportApplyResult> {
     this.assertMayImport(actor);
     const file = readFile(upload.text);
-    const today = todayUtc();
+    const today = await companyToday(this.db, actor.tenantId);
     return this.uow.run(toUowActor(actor), meta, async (ctx) => {
       // Locks the company's people until the import commits, so nothing changes under it.
       const context = await this.loadContext(ctx.tx, actor, upload.createMissing, today, true);

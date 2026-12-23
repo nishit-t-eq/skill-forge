@@ -73,6 +73,6 @@ describe('useCan and the icon rail', () => {
     useAuthStore.getState().setSession('t', makeUser('AUDITOR'));
     renderRail();
     expect(screen.getByRole('link', { name: 'Review' })).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Exam Integrity Settings' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Company Settings' })).not.toBeInTheDocument();
   });
 });

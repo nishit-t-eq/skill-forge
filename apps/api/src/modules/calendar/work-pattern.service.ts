@@ -17,6 +17,7 @@ import type { Database } from '../../db/types';
 import { ScopeService } from '../iam/scope.service';
 import { HolidayService } from './holiday.service';
 import { clock } from '../../common/clock';
+import { companyToday } from '../../common/company-time';
 
 interface PatternRow {
   user_id: string;
@@ -96,7 +97,9 @@ export class WorkPatternService {
     return out;
   }
 
-  async list(actor: Actor, userId: string, today: string): Promise<WorkPatternsResponse> {
+  /** `today` defaults to today in the company time zone (ADR-030). */
+  async list(actor: Actor, userId: string, today?: string): Promise<WorkPatternsResponse> {
+    today ??= await companyToday(this.db, actor.tenantId);
     await this.assertVisible(actor, userId);
     const rows = await this.db
       .selectFrom('work_patterns')

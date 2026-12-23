@@ -7,7 +7,7 @@ import { Card } from '@/components/ui/Card';
 import { StateMessage } from '@/components/ui/StateMessage';
 import { toast } from '@/components/ui/Toast';
 import { api, ApiError } from '@/lib/apiClient';
-import { formatLongDate, formatWeekday } from '@/lib/formatters';
+import { formatLongDate, formatWeekday, todayIso } from '@/lib/formatters';
 
 export const holidayKeys = { year: (year: number) => ['holidays', year] as const };
 
@@ -22,7 +22,7 @@ const inputClass = 'h-9 w-full rounded-md border border-border-strong bg-surface
  */
 export function HolidaysPage() {
   const queryClient = useQueryClient();
-  const [year, setYear] = useState(() => new Date().getFullYear());
+  const [year, setYear] = useState(() => Number(todayIso().slice(0, 4)));
   const [date, setDate] = useState('');
   const [name, setName] = useState('');
   const [formError, setFormError] = useState<string | null>(null);

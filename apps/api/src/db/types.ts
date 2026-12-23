@@ -26,6 +26,8 @@ export interface TenantsTable {
   settings: Json<Record<string, unknown>>;
   /** A SCORM pass faster than this many minutes waits for review; 0 = off (ADR-029). */
   scorm_min_pass_minutes: ColumnType<number, number | undefined, number>;
+  /** IANA zone for business dates: today, due, overdue, matrix week, reports (ADR-030). Default Asia/Kolkata. */
+  time_zone: ColumnType<string, string | undefined, string>;
   created_at: CreatedAt;
   updated_at: UpdatedAt;
 }

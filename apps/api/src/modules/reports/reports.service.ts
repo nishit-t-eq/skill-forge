@@ -63,7 +63,8 @@ import { WorkPatternService } from '../calendar/work-pattern.service';
 import { CertificateService } from '../certificates/certificate.service';
 import { ScopeService } from '../iam/scope.service';
 import { LEARNER_ATTEMPT_STATUSES } from '../learning/attempt-count';
-import { MatrixService, todayUtc } from '../matrix/matrix.service';
+import { MatrixService } from '../matrix/matrix.service';
+import { companyDateOf, companyDayStart, companyTimeZone, companyToday } from '../../common/company-time';
 
 // Attempts counted below follow the one "attempts used" rule (learning/attempt-count.ts).
 const NO_TEST_TYPES: readonly string[] = ['FLASHCARDS', 'GUIDED_LEARNING'];
@@ -98,9 +99,9 @@ async function* fromArray<T>(items: readonly T[]): AsyncIterable<T> {
 const col = (key: string, label: string, kind: ReportColumn['kind'] = 'text'): ReportColumn => ({ key, label, kind });
 /** A column the PDF shows too (ADR-028). Reports with six columns or fewer need no marks. */
 const pdf = (c: ReportColumn): ReportColumn => ({ ...c, pdf: true });
-const startOfDay = (date: string) => new Date(`${date}T00:00:00Z`);
 const isoOrNull = (d: Date | string | null) => (d ? new Date(d).toISOString() : null);
-const dateOnly = (d: Date | string | null) => (d ? new Date(d).toISOString().slice(0, 10) : null);
+/** The company date (ADR-030) of a stored UTC timestamp, or null. */
+const dateIn = (zone: string) => (d: Date | string | null) => (d ? companyDateOf(d, zone) : null);
 
 /**
  * Reports and exports (master spec 10, ADR-019). Live queries on the operational tables. Managers see
@@ -135,7 +136,9 @@ export class ReportsService {
   }
 
   /** Checks the row limit and writes the audit entry (no row data), before the file is streamed. */
-  async startExport(actor: Actor, meta: RequestMeta, key: ExportKey, raw: unknown, format: ExportFormat, today = todayUtc()) {
+  /** `today` defaults to today in the company time zone (ADR-030). */
+  async startExport(actor: Actor, meta: RequestMeta, key: ExportKey, raw: unknown, format: ExportFormat, today?: string) {
+    today ??= await companyToday(this.db, actor.tenantId);
     const run = await this.run(actor, key, raw, today);
     if (format === 'pdf' && run.total > PDF_ROW_LIMIT) {
       throw AppError.unprocessable(
@@ -164,7 +167,8 @@ export class ReportsService {
     return { run, filename: exportFileName(key, format, run.range, today), runBy };
   }
 
-  async run(actor: Actor, key: ExportKey, raw: unknown, today = todayUtc()): Promise<ReportRun> {
+  async run(actor: Actor, key: ExportKey, raw: unknown, today?: string): Promise<ReportRun> {
+    today ??= await companyToday(this.db, actor.tenantId);
     switch (key) {
       case 'employee-progress':
         return this.employeeProgress(actor, parse(REPORT_QUERY_SCHEMAS[key], raw), today);
@@ -562,6 +566,7 @@ export class ReportsService {
   private async certificateRegister(actor: Actor, q: CertificateRegisterQuery): Promise<ReportRun> {
     if (!actor.permissions.includes('certificate:register')) throw AppError.notFound('Report');
     const head = await this.certificates.registerReport(actor, q, 0);
+    const dateOnly = dateIn(await companyTimeZone(this.db, actor.tenantId));
     const toRow = (c: Awaited<ReturnType<CertificateService['registerReport']>>['items'][number]): ReportRow => ({
       employee: c.recipient.fullName,
       employeeCode: c.employeeCode,
@@ -674,6 +679,8 @@ export class ReportsService {
   // ---------- Integrity review (ADR-028) ----------
 
   private async integrityReview(actor: Actor, q: IntegrityReviewQuery): Promise<ReportRun> {
+    const zone = await companyTimeZone(this.db, actor.tenantId);
+    const dateOnly = dateIn(zone);
     const [people, courses] = await Promise.all([this.people(actor, q), this.courseOptions(actor.tenantId)]);
     let base = this.db
       .selectFrom('attempts as t')
@@ -686,8 +693,8 @@ export class ReportsService {
       .where('a.assignee_id', 'in', people.filtered.select('u.id'))
       .where('t.integrity_verdict', 'in', q.verdict ? [q.verdict] : [...INTEGRITY_REPORT_VERDICTS])
       .where('t.status', '<>', 'IN_PROGRESS')
-      .where('t.submitted_at', '>=', startOfDay(q.from))
-      .where('t.submitted_at', '<', startOfDay(addDays(q.to, 1)));
+      .where('t.submitted_at', '>=', companyDayStart(q.from, zone))
+      .where('t.submitted_at', '<', companyDayStart(addDays(q.to, 1), zone));
     if (q.courseId) base = base.where('e.course_id', '=', q.courseId);
     const attempts = await base
       .select((eb) => [
@@ -743,7 +750,7 @@ export class ReportsService {
     for (const d of decisions) decisionsOf.set(d.attempt_id, [...(decisionsOf.get(d.attempt_id) ?? []), d]);
     const holidays = new Set(
       (await this.db.selectFrom('public_holidays').select('holiday_date').where('tenant_id', '=', actor.tenantId).where('holiday_date', '>=', q.from).execute()).map((h) =>
-        typeof h.holiday_date === 'string' ? h.holiday_date : dateOnly(h.holiday_date)!,
+        typeof h.holiday_date === 'string' ? h.holiday_date : new Date(h.holiday_date).toISOString().slice(0, 10),
       ),
     );
 
@@ -828,8 +835,9 @@ export class ReportsService {
 
   private async activity(actor: Actor, q: ActivityQuery): Promise<ReportRun> {
     const [people, courses] = await Promise.all([this.people(actor, q), this.courseOptions(actor.tenantId)]);
-    const fromAt = startOfDay(q.from);
-    const toAt = startOfDay(addDays(q.to, 1));
+    const zone = await companyTimeZone(this.db, actor.tenantId);
+    const fromAt = companyDayStart(q.from, zone);
+    const toAt = companyDayStart(addDays(q.to, 1), zone);
     const enrolled = () => {
       let qb = this.db
         .selectFrom('enrollments as e')
@@ -840,7 +848,7 @@ export class ReportsService {
       if (q.courseId) qb = qb.where('e.course_id', '=', q.courseId);
       return qb;
     };
-    const day = (d: Date | string) => new Date(d).toISOString().slice(0, 10);
+    const day = (d: Date | string) => companyDateOf(d, zone);
 
     const [started, eventDays, completions, passes, certificates] = await Promise.all([
       enrolled()

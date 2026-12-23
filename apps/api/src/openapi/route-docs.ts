@@ -565,6 +565,14 @@ export const ROUTE_DOCS: Record<string, RouteDoc> = {
     summary: 'Save the exam integrity rules as a new version',
     description: '409 `POLICY_UNCHANGED` when nothing changed. Attempts keep the version they started with.',
   },
+  'GET /api/v1/settings/company': {
+    summary: 'The company time zone and today’s company date',
+    description: 'Any signed-in user. `timeZone` (IANA name, default `Asia/Kolkata`) decides what "today" is for due dates, overdue, the Weekly Matrix week, report ranges, retention cut-offs and emails. Timestamps stay UTC.',
+  },
+  'PUT /api/v1/settings/company': {
+    summary: 'Change the company time zone',
+    description: '`timeZone`: an IANA name the server knows (for example `Europe/London`); anything else is 400 `VALIDATION_FAILED`. Audited as `company_settings.update` with the old and new zone.',
+  },
   'GET /api/v1/settings/scorm': { summary: 'The company minimum time for a SCORM pass' },
   'PUT /api/v1/settings/scorm': {
     summary: 'Change the company minimum time for a SCORM pass',

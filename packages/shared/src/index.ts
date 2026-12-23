@@ -22,3 +22,4 @@ export * from './scorm';
 export * from './scorm-runtime';
 export * from './assignments';
 export * from './people';
+export * from './company-time';

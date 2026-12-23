@@ -15,15 +15,11 @@ import { DB } from '../../db/database';
 import { HolidayService } from '../calendar/holiday.service';
 import { WorkPatternService } from '../calendar/work-pattern.service';
 import { ScopeService } from '../iam/scope.service';
-import { clock } from '../../common/clock';
+import { companyToday } from '../../common/company-time';
 
 /** A matrix block plus whether its training is done (for reports). */
 export type DayBlock = MatrixBlock & { completed: boolean };
 
-/** Today's date in UTC, from the server clock. */
-export function todayUtc(): string {
-  return clock.todayUtc();
-}
 
 /**
  * Weekly Matrix Grid (ADR-007, ADR-008, ADR-009). Rows are visible users who are resources
@@ -38,7 +34,9 @@ export class MatrixService {
     private readonly patterns: WorkPatternService,
   ) {}
 
-  async weekly(actor: Actor, query: MatrixQuery, today = todayUtc()): Promise<WeeklyMatrixResponse> {
+  /** `today` defaults to today's date in the company time zone (ADR-030). */
+  async weekly(actor: Actor, query: MatrixQuery, today?: string): Promise<WeeklyMatrixResponse> {
+    today ??= await companyToday(this.db, actor.tenantId);
     const weekStart = mondayOf(query.weekStart ?? today);
     const days = weekDays(weekStart);
     const firstDay = days[0]!;

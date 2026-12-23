@@ -1,20 +1,24 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Inject, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
 import { createHolidaySchema, holidayQuerySchema, type PublicHoliday } from '@skillforge/shared';
 import type { Actor, RequestMeta } from '../../common/actor';
 import { Authenticated, CurrentActor, ReqMeta, RequirePermission } from '../../common/decorators';
 import { parse } from '../../common/zod';
 import { HolidayService } from './holiday.service';
-import { clock } from '../../common/clock';
+import { companyToday } from '../../common/company-time';
+import { DB } from '../../db/database';
 
 @Controller('holidays')
 export class HolidayController {
-  constructor(private readonly holidays: HolidayService) {}
+  constructor(
+    private readonly holidays: HolidayService,
+    @Inject(DB) private readonly db: DB,
+  ) {}
 
-  /** Any signed-in user may read the company calendar. Defaults to the current year. */
+  /** Any signed-in user may read the company calendar. Defaults to the current year in the company time zone. */
   @Authenticated()
   @Get()
-  list(@CurrentActor() actor: Actor, @Query() query: unknown): Promise<PublicHoliday[]> {
-    const { year = clock.now().getUTCFullYear() } = parse(holidayQuerySchema, query);
+  async list(@CurrentActor() actor: Actor, @Query() query: unknown): Promise<PublicHoliday[]> {
+    const { year = Number((await companyToday(this.db, actor.tenantId)).slice(0, 4)) } = parse(holidayQuerySchema, query);
     return this.holidays.between(actor.tenantId, `${year}-01-01`, `${year}-12-31`);
   }
 

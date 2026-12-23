@@ -1,3 +1,4 @@
+import { companyTimeZone } from '../../common/company-time';
 import { Controller, Get, Inject, Query } from '@nestjs/common';
 import { auditQuerySchema, type AuditLogPage } from '@skillforge/shared';
 import type { Actor } from '../../common/actor';
@@ -22,7 +23,7 @@ export class AuditController {
     // The audit log is tenant-wide (IPs, all actors): department-scoped roles may not read it.
     if (!this.scope.hasTenantScope(actor)) throw AppError.forbidden('Reading the audit log needs tenant-wide access.');
     const q = parse(auditQuerySchema, raw);
-    let qb = auditLogQuery(this.db, actor.tenantId, q)
+    let qb = auditLogQuery(this.db, actor.tenantId, q, await companyTimeZone(this.db, actor.tenantId))
       .select([...AUDIT_LOG_COLUMNS])
       .orderBy('a.id', 'desc')
       .limit(q.limit + 1);

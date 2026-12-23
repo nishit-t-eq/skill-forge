@@ -259,7 +259,7 @@ export interface ResourceSyncResponse {
 
 export interface TrainingStatusResponse {
   employee: { email: string; fullName: string; status: string; resourceModel: string };
-  /** The date "today" refers to (UTC). */
+  /** The date "today" refers to, in the company time zone (ADR-030). */
   date: string;
   activeAssignments: {
     id: string;

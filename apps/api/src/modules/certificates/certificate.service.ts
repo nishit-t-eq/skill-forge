@@ -21,6 +21,7 @@ import { verifyPathFor } from './certificate-issuer';
 import { checkSignature } from './certificate-signing';
 import { InternalPdfExporter, type CertificateEntity, type CertificateExporter, type ExportedCertificate } from './exporters';
 import { clock } from '../../common/clock';
+import { companyTimeZone } from '../../common/company-time';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -182,7 +183,7 @@ export class CertificateService {
   /** The PDF, for the owner, managers in scope, L&D Admins, Super Admins and Auditors; anyone else gets 404. */
   async exportPdf(actor: Actor, id: string): Promise<ExportedCertificate & { filename: string }> {
     const row = await this.accessible(actor, id);
-    const entity = this.entity(row);
+    const entity = { ...this.entity(row), timeZone: await companyTimeZone(this.db, actor.tenantId) };
     const out = await this.pdf.generate(entity);
     const slug = entity.payload.achievement.course_title.replace(/[^\w]+/g, '-').replace(/^-|-$/g, '').toLowerCase() || 'course';
     return { ...out, filename: `certificate-${slug}-${row.credential_uuid.slice(0, 8)}.${out.extension}` };

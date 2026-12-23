@@ -12,6 +12,8 @@ export interface CertificateEntity {
   revokedAt: Date | null;
   /** Full address of the public verification page, on the current server name. */
   verificationUrl: string;
+  /** Company time zone for the dates printed on the PDF (ADR-030); UTC when not given. */
+  timeZone?: string;
 }
 
 export interface ExportedCertificate {
@@ -32,7 +34,7 @@ export interface CertificateExporter {
  */
 export const PDF_FONTS = { regular: 'Helvetica', bold: 'Helvetica-Bold', mono: 'Courier' } as const;
 
-const longDate = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+const longDate = (timeZone = 'UTC') => new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone });
 
 /** A4 landscape PDF with the name, course, date, issuer, certificate number and a QR code to the verification page. */
 export class InternalPdfExporter implements CertificateExporter {
@@ -78,7 +80,8 @@ export class InternalPdfExporter implements CertificateExporter {
     text(c.payload.achievement.course_title, 276, 22, PDF_FONTS.bold, ink);
     text(`Version ${c.payload.achievement.course_version}`, 308, 11, PDF_FONTS.regular, muted);
 
-    const details = [`Issued on ${longDate.format(c.issuedAt)}`, c.expiresAt ? `Valid until ${longDate.format(c.expiresAt)}` : 'Does not expire'];
+    const dates = longDate(c.timeZone);
+    const details = [`Issued on ${dates.format(c.issuedAt)}`, c.expiresAt ? `Valid until ${dates.format(c.expiresAt)}` : 'Does not expire'];
     text(details.join('   ·   '), 350, 12, PDF_FONTS.regular, ink);
 
     const qrSize = 110;

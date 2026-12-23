@@ -1,4 +1,5 @@
-import { addDays } from '@skillforge/shared';
+import { addDays, dateInZone, isValidTimeZone } from '@skillforge/shared';
+import { useAuthStore } from './authStore';
 
 const shortFmt = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 const longFmt = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
@@ -8,8 +9,16 @@ function utc(date: string): Date {
   return new Date(`${date}T00:00:00Z`);
 }
 
-/** Today's calendar date in the browser's time zone, as YYYY-MM-DD. */
-export function todayIso(now: Date = new Date()): string {
+/**
+ * Today's calendar date as YYYY-MM-DD in the company time zone (ADR-030), so "today", due, overdue and
+ * the matrix week match the server wherever the browser is. Before sign-in (no company zone known) it
+ * falls back to the browser's own time zone.
+ */
+export function todayIso(now: Date = new Date(), timeZone: string | undefined = useAuthStore.getState().user?.companyTimeZone): string {
+  return timeZone && isValidTimeZone(timeZone) ? dateInZone(now, timeZone) : browserDate(now);
+}
+
+function browserDate(now: Date): string {
   const y = now.getFullYear();
   const m = String(now.getMonth() + 1).padStart(2, '0');
   const d = String(now.getDate()).padStart(2, '0');
@@ -18,6 +27,11 @@ export function todayIso(now: Date = new Date()): string {
 
 export function isIsoDate(value: string | null | undefined): value is string {
   return !!value && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(utc(value).getTime());
+}
+
+/** The company date of a timestamp (ADR-030), as `Dec 23, 2026`. */
+export function formatInstantDate(iso: string, timeZone: string | undefined = useAuthStore.getState().user?.companyTimeZone): string {
+  return formatLongDate(timeZone && isValidTimeZone(timeZone) ? dateInZone(iso, timeZone) : browserDate(new Date(iso)));
 }
 
 export const formatShortDate = (date: string): string => shortFmt.format(utc(date));

@@ -2,7 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { certificateStatus, type TrainingStatusResponse } from '@skillforge/shared';
 import { AppError } from '../../common/errors';
 import { DB } from '../../db/database';
-import { todayUtc } from '../matrix/matrix.service';
+import { companyToday } from '../../common/company-time';
 import { clock } from '../../common/clock';
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
@@ -16,7 +16,8 @@ const round1 = (n: number) => Math.round(n * 10) / 10;
 export class TrainingStatusService {
   constructor(@Inject(DB) private readonly db: DB) {}
 
-  async forEmail(tenantId: string, rawEmail: string, today = todayUtc()): Promise<TrainingStatusResponse> {
+  async forEmail(tenantId: string, rawEmail: string, today?: string): Promise<TrainingStatusResponse> {
+    today ??= await companyToday(this.db, tenantId);
     const email = rawEmail.trim().toLowerCase();
     if (!email || email.length > 190) throw AppError.notFound('Person');
     const user = await this.db

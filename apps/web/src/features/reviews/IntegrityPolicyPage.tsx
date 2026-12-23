@@ -16,6 +16,7 @@ import { StateMessage } from '@/components/ui/StateMessage';
 import { toast } from '@/components/ui/Toast';
 import { ApiError } from '@/lib/apiClient';
 import { INTEGRITY_DISCLAIMER, reviewApi, reviewKeys } from './reviewApi';
+import { CompanyTimeZoneCard } from './CompanyTimeZoneCard';
 import { ScormMinTimeCard } from './ScormMinTimeCard';
 
 const dateTime = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short' });
@@ -471,6 +472,7 @@ function PolicyEditor({ view }: { view: IntegrityPolicyView }) {
       </form>
 
       <div className="space-y-4">
+        <CompanyTimeZoneCard />
         <ScormMinTimeCard />
         <Card className="h-fit p-4">
           <h2 className="flex items-center gap-2 pb-3 text-lg font-semibold text-fg">

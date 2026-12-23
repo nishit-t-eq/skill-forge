@@ -585,7 +585,7 @@ restored from **Content Studio → Archived / Deleted**.
 - Not for "tidying up": at about 200 people the tables stay small for many years. When in doubt, do not purge.
 
 **What can be purged** (one kind per purge; age: older than 5 years, 3 years, 1 year, 6 months or 3 months, counted
-from today in UTC dates; rows older than 00:00 UTC on the cutoff date go)
+from today in the company time zone (section 29); rows older than 00:00 company time on the cutoff date go)
 | Records (screen name) | Table | In scope | Never touched |
 |---|---|---|---|
 | Test attempt history | `attempt_events` | every event of an attempt that is PASSED, FAILED or VOIDED, ended before the cutoff (`reviewed_at`, else `submitted_at`, else `started_at`) and has no event on or after it. All events of an attempt go together, so a hash chain is never left half there (ADR-013) | the `attempts` row, its answers and score; attempts in progress, submitted, being graded (GRADING) or waiting for review; and, whatever their age, attempts still waiting in the review queue: integrity verdict REVIEW or INVALID (including a VOIDED one) with no decision yet (a note is not a decision). These are counted as `skippedAttempts` |
@@ -641,7 +641,7 @@ exist yet.
 |---|---|
 | `jobId`, `company` | the purge and the company |
 | `requestedBy`, `requestedAt` | the Super Admin who confirmed it, and when |
-| `dataClass`, `cutoffDate`, `rule` | what was purged: rows of that table older than 00:00 UTC on the cutoff date |
+| `dataClass`, `cutoffDate`, `rule` | what was purged: rows of that table older than 00:00 on the cutoff date in the company time zone (named in `rule`; receipts made before migration `0025` said UTC) |
 | `status`, `startedAt`, `finishedAt` | COMPLETED, FAILED (see `error`), RUNNING or QUEUED |
 | `counts.previewed`, `counts.deleted` | rows counted at confirmation, rows actually deleted (deleted can be lower if rows changed meanwhile, for example an email still waiting) |
 | `approxBytes` | the rough size at confirmation |
@@ -851,6 +851,8 @@ reminders, retention cutoffs, the timestamps the server writes) reads the time f
   why. Never put it in a production settings file.
 - When it is set, the API's start-up log line shows `fixedNow`.
 - Not affected: sign-in token lifetimes, per-minute rate limits and the age of files on disk always use the real time.
+- The clock gives the moment; which **date** that moment is for the business comes from the company time zone
+  (section 29).
 
 
 ## 22. Exam integrity and the review queue
@@ -1044,7 +1046,7 @@ working through the package; every system that plays SCORM has this limit. The s
 For a course where the result matters, add a Descriptive Exam or a proctored test after the package.
 
 **Minimum time for a pass** (migration `0022_scorm_min_pass_minutes.sql`, ADR-029, TD-SC8). Company setting
-`tenants.scorm_min_pass_minutes` (default 10, 0 = off, at most 240), changed by L&D in **Exam Integrity Settings →
+`tenants.scorm_min_pass_minutes` (default 10, 0 = off, at most 240), changed by L&D in **Company Settings →
 SCORM courses** (`GET`/`PUT /api/v1/settings/scorm`, permission `integrity:configure`; audited as
 `scorm_settings.update` with `oldMinPassMinutes` and `newMinPassMinutes`). Nothing to set on the server.
 - When a package reports a pass and `serverSeconds` (from the start of the attempt) is below the minimum, the
@@ -1299,8 +1301,8 @@ or to find who cancelled what:
 `SELECT id, assignee_id, cancel_reason, cancelled_by, cancelled_at, replaced_by_id FROM assignments WHERE status = 'CANCELLED' AND cancelled_at IS NOT NULL ORDER BY cancelled_at DESC LIMIT 50;`
 
 A manual completion cannot be undone in the app. If one was made by mistake, revoke any certificate it issued on the
-Certificates page and assign the bundle again. "Today" for removing future blocks is the server's UTC date until the
-company time zone (ADR-030 item 4) is in place.
+Certificates page and assign the bundle again. "Today" for removing future blocks is today in the company time zone
+(section 29).
 
 ## 28. People, roles and leavers
 
@@ -1359,3 +1361,37 @@ outside the scope or company; 409 `EMAIL_TAKEN`, `LAST_SUPER_ADMIN`, `ALREADY_OF
 To see recent role changes and leavers:
 `SELECT created_at, actor_email, action, resource_id, JSON_EXTRACT(details, '$.role') AS role FROM audit_logs WHERE action IN ('user.role_grant','user.role_revoke','user.offboard','user.reactivate') ORDER BY id DESC LIMIT 50;`
 `SELECT email, full_name, offboarded_at FROM users WHERE status = 'OFFBOARDED' ORDER BY offboarded_at DESC;`
+
+## 29. Company time zone
+
+Migration `0025_company_time_zone.sql` adds `tenants.time_zone` (IANA name, default `Asia/Kolkata`; ADR-030 item 4).
+L&D Admins and Super Admins change it in **Company Settings → Company time zone** (`GET /api/v1/settings/company` for
+everyone signed in, `PUT` with `{ "timeZone": "Europe/London" }` needs `integrity:configure`; a name the server's
+IANA list does not know is refused with 400 `VALIDATION_FAILED`). Audited as `company_settings.update` with
+`oldTimeZone` and `newTimeZone`; saving the same zone writes nothing. Nothing to set on the server, and the server's
+own clock and `TZ` stay as they are (UTC is fine).
+
+**Company dates** (one helper, `apps/api/src/common/company-time.ts`: `companyToday`, `companyDayStart`,
+`companyDayEnd`, `companyWeekStart`, `companyDateOf`)
+| Uses the company date | How |
+|---|---|
+| Overdue (Assignments page, Weekly Matrix, My Learning, employee progress report, training status API) | due date before today in the company zone |
+| Due-soon and overdue emails (worker, hourly) | today per company; a reminder goes once per assignment (dedupe key), so a zone change never sends twice |
+| Weekly Matrix default week, work hours in force, holidays year | week containing today in the company zone |
+| Assignment cancel, change, reassign, mark complete, leavers | planned blocks from today (company date) on are removed |
+| Review queue "overdue" (2 working days) | submission day and today as company dates |
+| Reports: date ranges (integrity review, activity, audit log), "as of" file names, certificate register dates | a range day runs 00:00 to 24:00 company time; the web's "this week" and "last 30 days" start from today in the company zone |
+| Retention cut-offs and the audit log's one-year floor | counted from today in the company zone; rows older than 00:00 company time on the cutoff date |
+| Certificate PDF and certificate email dates | issue and expiry shown as company dates |
+
+**Still UTC**: every stored timestamp (`created_at`, `submitted_at`, `issued_at` …), API timestamps (ISO with `Z`),
+times in CSV, Excel and PDF exports ("Generated (UTC)"), the directory sync's `GOOGLE_DIRECTORY_SYNC_HOUR_UTC`,
+token lifetimes and rate limits. Dates stored as dates (`due_date`, `start_date`, holidays, `schedule_date`) are
+company dates already and are not converted.
+
+**Changing the zone**: takes effect at once on the server that saved it and within a minute on other API
+processes and the worker (the zone is cached for 60 seconds). People already signed in see the new zone in the browser
+at their next session renewal (within 15 minutes) or reload. Between midnight and the old zone's midnight some
+items can flip between "due today" and "overdue"; nothing stored changes. To check:
+`SELECT id, name, time_zone FROM tenants;`
+`SELECT created_at, actor_email, details FROM audit_logs WHERE action = 'company_settings.update' ORDER BY id DESC LIMIT 10;`

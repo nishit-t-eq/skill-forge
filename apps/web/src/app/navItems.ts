@@ -121,8 +121,8 @@ export const NAV_ITEMS: NavItem[] = [
   {
     key: 'integrity-settings',
     path: '/settings/exam-integrity',
-    label: 'Exam Integrity Settings',
-    subtitle: 'The rules that score proctored exams, and the minimum time for a SCORM pass',
+    label: 'Company Settings',
+    subtitle: 'The company time zone, the rules that score proctored exams, and the minimum time for a SCORM pass',
     icon: ShieldCheck,
     permission: 'integrity:configure',
   },

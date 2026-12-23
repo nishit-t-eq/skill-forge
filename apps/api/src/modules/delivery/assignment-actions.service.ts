@@ -16,6 +16,7 @@ import {
 import { sql } from 'kysely';
 import type { Actor, RequestMeta } from '../../common/actor';
 import { clock } from '../../common/clock';
+import { companyToday } from '../../common/company-time';
 import { AppError } from '../../common/errors';
 import { toUowActor, UnitOfWork, type UowContext } from '../../common/unit-of-work';
 import { DB } from '../../db/database';
@@ -69,7 +70,7 @@ export class AssignmentActionsService {
     const empty = { items: [], total: 0, page: q.page, pageSize: q.pageSize, pageCount: 1 };
     const vis = await this.scope.visibility(actor);
     if (!vis.all && vis.userIds.length === 0) return empty;
-    const today = clock.todayUtc();
+    const today = await companyToday(this.db, actor.tenantId);
 
     let qb = this.db
       .selectFrom('assignments as a')
@@ -148,7 +149,7 @@ export class AssignmentActionsService {
   /** The rows for these ids, in the same order, with progress, links and what the viewer may do. */
   private async items(actor: Actor, ids: string[]): Promise<AssignmentListItem[]> {
     if (ids.length === 0) return [];
-    const today = clock.todayUtc();
+    const today = await companyToday(this.db, actor.tenantId);
     const [rows, progress, replaces] = await Promise.all([
       this.db
         .selectFrom('assignments as a')
@@ -289,7 +290,7 @@ export class AssignmentActionsService {
 
   /** Change the due date and/or hours per day (and the start, before it starts); re-plans the remaining hours. */
   async change(actor: Actor, id: string, input: ChangeAssignmentInput, meta: RequestMeta): Promise<AssignmentActionResult> {
-    const today = clock.todayUtc();
+    const today = await companyToday(this.db, actor.tenantId);
     const plan = await this.uow.run(toUowActor(actor), meta, async (ctx) => {
       const a = await this.lockForAction(ctx, actor, id);
       const user = await this.lockPerson(ctx, actor.tenantId, a.assignee_id);
@@ -345,7 +346,7 @@ export class AssignmentActionsService {
    * so rolls everything back, when they do not fit in the search window.
    */
   private async replan(ctx: UowContext, actor: Actor, a: LockedAssignment, fullName: string, from: string, hoursPerDay: number, dueDate: string | null) {
-    const today = clock.todayUtc();
+    const today = await companyToday(this.db, actor.tenantId);
     await ctx.tx
       .deleteFrom('learning_schedule_blocks')
       .where('assignment_id', '=', a.id)
@@ -413,7 +414,7 @@ export class AssignmentActionsService {
 
   /** Reassign: a new assignment for another person in scope, planned afresh; the old one is cancelled with a link. */
   async reassign(actor: Actor, id: string, input: ReassignAssignmentInput, meta: RequestMeta): Promise<AssignmentActionResult> {
-    const today = clock.todayUtc();
+    const today = await companyToday(this.db, actor.tenantId);
     if (input.assigneeId === actor.userId) throw AppError.forbidden('You cannot assign training to yourself here. Ask your manager or L&D.');
     await this.scope.assertCanActOnUser(actor, input.assigneeId);
     const head = await this.db.selectFrom('assignments').select(['bundle_id', 'start_date']).where('id', '=', id).where('tenant_id', '=', actor.tenantId).executeTakeFirst();
@@ -497,7 +498,7 @@ export class AssignmentActionsService {
         .deleteFrom('learning_schedule_blocks')
         .where('assignment_id', '=', a.id)
         .where('status', '=', 'PLANNED')
-        .where('schedule_date', '>=', clock.todayUtc())
+        .where('schedule_date', '>=', await companyToday(ctx.tx, actor.tenantId))
         .executeTakeFirst();
       await ctx.tx
         .updateTable('assignments')
@@ -567,7 +568,7 @@ export class AssignmentActionsService {
  * directory sync, through offboarding) cancels an assignment exactly the same way.
  */
 export async function cancelAssignmentInTx(ctx: UowContext, actorUserId: string | null, a: LockedAssignment, reason: string, replacedById: string | null): Promise<void> {
-  const today = clock.todayUtc();
+  const today = await companyToday(ctx.tx, a.tenant_id);
   const removed = await ctx.tx
     .deleteFrom('learning_schedule_blocks')
     .where('assignment_id', '=', a.id)

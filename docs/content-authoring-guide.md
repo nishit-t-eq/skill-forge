@@ -108,7 +108,7 @@ What learners get:
   They never see the integrity score or the recorded events.
 
 How the result is decided: each attempt starts at 100 integrity points and loses points for recorded events,
-using the company's rules on **Exam Integrity Settings** (L&D Admins). 80 or more keeps the result; 40 to 79 holds
+using the company's rules on **Company Settings** (L&D Admins). 80 or more keeps the result; 40 to 79 holds
 it for the person's manager to review; below 40, or a second tab, voids the attempt. A certificate is issued only
 when the attempt passes, so for a held attempt it waits for the manager's decision. How managers decide is in the
 [manager guide](manager-guide.md#5-review-flagged-exam-attempts).

@@ -3,7 +3,6 @@ import { workPatternSchema } from '@skillforge/shared';
 import type { Actor, RequestMeta } from '../../common/actor';
 import { CurrentActor, ReqMeta, RequirePermission } from '../../common/decorators';
 import { parse } from '../../common/zod';
-import { todayUtc } from '../matrix/matrix.service';
 import { WorkPatternService } from './work-pattern.service';
 
 /** Per-employee working hours (ADR-009). */
@@ -14,7 +13,7 @@ export class WorkPatternController {
   @RequirePermission('user:read')
   @Get('work-patterns')
   list(@CurrentActor() actor: Actor, @Param('id', new ParseUUIDPipe()) id: string) {
-    return this.patterns.list(actor, id, todayUtc());
+    return this.patterns.list(actor, id);
   }
 
   @RequirePermission('user:manage')

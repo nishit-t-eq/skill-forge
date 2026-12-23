@@ -221,6 +221,11 @@
         "description": "TypeScript type `CertificateListResponse` in `packages/shared/src/certificates.ts`. Its fields are listed there.",
         "x-typescript-type": "CertificateListResponse"
       },
+      "CompanySettingsView": {
+        "type": "object",
+        "description": "TypeScript type `CompanySettingsView` in `packages/shared/src/company-time.ts`. Its fields are listed there.",
+        "x-typescript-type": "CompanySettingsView"
+      },
       "CourseDetail": {
         "type": "object",
         "description": "TypeScript type `CourseDetail` in `packages/shared/src/content.ts`. Its fields are listed there.",
@@ -3194,6 +3199,19 @@
           "feedback"
         ],
         "additionalProperties": false
+      },
+      "CompanyTimeZone": {
+        "type": "object",
+        "properties": {
+          "timeZone": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "timeZone"
+        ]
       },
       "UpdateIntegrityPolicy": {
         "type": "object",
@@ -10522,6 +10540,88 @@
                 }
               }
             }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/settings/company": {
+      "get": {
+        "operationId": "CompanySettings_view",
+        "summary": "The company time zone and today’s company date",
+        "description": "Any signed-in user. `timeZone` (IANA name, default `Asia/Kolkata`) decides what \"today\" is for due dates, overdue, the Weekly Matrix week, report ranges, retention cut-offs and emails. Timestamps stay UTC.\n\n**Access:** any signed-in user.",
+        "tags": [
+          "People and departments"
+        ],
+        "security": [
+          {
+            "accessToken": []
+          }
+        ],
+        "x-access": "signed-in",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanySettingsView"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "put": {
+        "operationId": "CompanySettings_update",
+        "summary": "Change the company time zone",
+        "description": "`timeZone`: an IANA name the server knows (for example `Europe/London`); anything else is 400 `VALIDATION_FAILED`. Audited as `company_settings.update` with the old and new zone.\n\n**Access:** permission `integrity:configure` (by default: Super Admin, L&D Admin).",
+        "tags": [
+          "People and departments"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "integrity:configure"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "integrity:configure",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompanyTimeZone"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanySettingsView"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           },
           "default": {
             "$ref": "#/components/responses/Error"
