@@ -294,6 +294,7 @@ export class AssignmentService {
         .selectFrom('resource_allocations')
         .select(['allocation_date as date', 'hours'])
         .where('user_id', '=', userId)
+        .where('counts_as_work', '=', 1)
         .where('allocation_date', '>=', days[0]!)
         .where('allocation_date', '<=', days[days.length - 1]!)
         .execute(),

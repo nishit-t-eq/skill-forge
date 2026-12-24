@@ -52,6 +52,8 @@ export interface UsersTable {
   password_changed_at: NullableDt;
   failed_sign_ins: ColumnType<number, number | undefined, number>;
   locked_until: NullableDt;
+  /** Marked by a Super Admin as a local account: signs in with a SkillForge password while tracker sign-in is on (ADR-034). */
+  local_sign_in: ColumnType<number, number | undefined, number>;
   email: string;
   employee_code: string | null;
   full_name: string;
@@ -64,6 +66,8 @@ export interface UsersTable {
   status: ColumnType<'ACTIVE' | 'SUSPENDED' | 'OFFBOARDED', 'ACTIVE' | 'SUSPENDED' | 'OFFBOARDED' | undefined, 'ACTIVE' | 'SUSPENDED' | 'OFFBOARDED'>;
   /** When the person was deactivated (migration 0023); NULL while active. */
   offboarded_at: NullableDt;
+  /** When the tracker sync first saw the person inactive in the tracker (migration 0026); NULL otherwise. */
+  tracker_inactive_since: NullableDt;
   /** "Email me about my training" (ADR-021). 1 = on. */
   email_notifications: ColumnType<number, number | undefined, number>;
   last_login_at: NullableDt;
@@ -515,6 +519,11 @@ export interface ResourceAllocationsTable {
   allocation_date: string;
   project_name: string;
   hours: number;
+  /** 0: a marker (hold, or a project status that does not count) that leaves the time free (ADR-033). */
+  counts_as_work: ColumnType<number, number | undefined, number>;
+  note: ColumnType<string | null, string | null | undefined, string | null>;
+  external_ref: ColumnType<string | null, string | null | undefined, string | null>;
+  billable: ColumnType<number | null, number | null | undefined, number | null>;
   source: ColumnType<'MANUAL' | 'RESOURCE_SYNC', 'MANUAL' | 'RESOURCE_SYNC' | undefined, 'MANUAL' | 'RESOURCE_SYNC'>;
   created_at: CreatedAt;
   updated_at: UpdatedAt;
@@ -525,8 +534,64 @@ export interface PublicHolidaysTable {
   tenant_id: string;
   holiday_date: string;
   name: string;
+  source: ColumnType<'MANUAL' | 'RESOURCE_SYNC', 'MANUAL' | 'RESOURCE_SYNC' | undefined, 'MANUAL' | 'RESOURCE_SYNC'>;
   created_by: string | null;
   created_at: CreatedAt;
+}
+
+/** Leave from the tracker (ADR-033): approved FULL = no working hours, approved HALF = half; PENDING shown only. */
+export interface UserAbsencesTable {
+  id: string;
+  tenant_id: string;
+  user_id: string;
+  absence_date: string;
+  portion: 'FULL' | 'HALF';
+  status: 'APPROVED' | 'PENDING';
+  source: ColumnType<'RESOURCE_SYNC' | 'MANUAL', 'RESOURCE_SYNC' | 'MANUAL' | undefined, 'RESOURCE_SYNC' | 'MANUAL'>;
+  created_at: CreatedAt;
+  updated_at: UpdatedAt;
+}
+
+export type TrackerRunKind = 'NEAR' | 'FULL' | 'MANUAL' | 'BACKFILL';
+export type TrackerRunStatus = 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'BRAKED';
+
+export interface TrackerSyncRunsTable {
+  id: string;
+  tenant_id: string;
+  kind: ColumnType<TrackerRunKind, TrackerRunKind, never>;
+  window_from: ColumnType<string, string, never>;
+  window_to: ColumnType<string, string, never>;
+  status: TrackerRunStatus;
+  started_by: ColumnType<string | null, string | null, never>;
+  started_at: ColumnType<Date, Date | string, never>;
+  finished_at: NullableDt;
+  counts: NullableJson<Record<string, number>>;
+  problems: NullableJson<unknown[]>;
+  holiday_comparison: NullableJson<unknown>;
+  error_message: string | null;
+}
+
+export interface TrackerSyncFingerprintsTable {
+  tenant_id: string;
+  user_id: string;
+  week_start: string;
+  hash: string;
+  synced_at: ColumnType<Date, Date | string, Date | string>;
+}
+
+export interface TrackerSyncStateTable {
+  tenant_id: string;
+  paused: ColumnType<number, number | undefined, number>;
+  paused_at: NullableDt;
+  holidays_adopted_at: NullableDt;
+  key_refused_at: NullableDt;
+  retry_after: NullableDt;
+  brake_override: ColumnType<number, number | undefined, number>;
+  backfill_next: ColumnType<string | null, string | null | undefined, string | null>;
+  backfill_until: ColumnType<string | null, string | null | undefined, string | null>;
+  last_success_at: NullableDt;
+  consecutive_failures: ColumnType<number, number | undefined, number>;
+  updated_at: UpdatedAt;
 }
 
 export interface WorkPatternsTable {
@@ -712,6 +777,10 @@ export interface Database {
   webhook_subscriptions: WebhookSubscriptionsTable;
   webhook_deliveries: WebhookDeliveriesTable;
   directory_sync_runs: DirectorySyncRunsTable;
+  user_absences: UserAbsencesTable;
+  tracker_sync_runs: TrackerSyncRunsTable;
+  tracker_sync_fingerprints: TrackerSyncFingerprintsTable;
+  tracker_sync_state: TrackerSyncStateTable;
   schema_migrations: SchemaMigrationsTable;
 }
 

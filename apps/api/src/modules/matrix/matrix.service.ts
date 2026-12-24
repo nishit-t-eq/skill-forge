@@ -6,6 +6,7 @@ import {
   summarizeWeek,
   weekDays,
   type MatrixBlock,
+  type MatrixMarker,
   type MatrixQuery,
   type MatrixRow,
   type WeeklyMatrixResponse,
@@ -16,6 +17,9 @@ import { HolidayService } from '../calendar/holiday.service';
 import { WorkPatternService } from '../calendar/work-pattern.service';
 import { ScopeService } from '../iam/scope.service';
 import { companyToday } from '../../common/company-time';
+import { clock } from '../../common/clock';
+import { CONFIG, type AppConfig } from '../../config/config';
+import { trackerSettings } from '../integrations/tracker/tracker-settings';
 
 /** A matrix block plus whether its training is done (for reports). */
 export type DayBlock = MatrixBlock & { completed: boolean };
@@ -32,6 +36,7 @@ export class MatrixService {
     private readonly scope: ScopeService,
     private readonly holidays: HolidayService,
     private readonly patterns: WorkPatternService,
+    @Inject(CONFIG) private readonly config: AppConfig,
   ) {}
 
   /** `today` defaults to today's date in the company time zone (ADR-030). */
@@ -88,9 +93,11 @@ export class MatrixService {
     const userIds = users.map((u) => u.id);
     if (userIds.length === 0) return { weekStart, days, holidays, rows: [], filters: { stacks, managers } };
 
-    const [capacity, byUserDay, overdue] = await Promise.all([
+    const [capacity, byUserDay, extras, trackerData, overdue] = await Promise.all([
       this.patterns.capacityMap(actor.tenantId, userIds, days),
       this.dayBlocks(actor.tenantId, userIds, firstDay, lastDay),
+      this.dayExtras(actor.tenantId, userIds, firstDay, lastDay),
+      this.trackerDataAge(actor.tenantId),
       this.db
         .selectFrom('assignments as a')
         .innerJoin('enrollments as e', 'e.assignment_id', 'a.id')
@@ -111,6 +118,7 @@ export class MatrixService {
         const dayBlocks = (byUserDay.get(`${u.id}|${date}`) ?? []).map(({ completed: _completed, ...b }) => b);
         const holiday = holidayName.get(date) ?? null;
         const capacityHours = capacity.get(u.id)?.get(date) ?? 0;
+        const extra = extras.get(`${u.id}|${date}`);
         return {
           date,
           blocks: dayBlocks,
@@ -118,6 +126,8 @@ export class MatrixService {
           holiday,
           freeHours: freeHoursForDay(capacityHours, dayBlocks),
           overbookedHours: overbookedHoursForDay(capacityHours, dayBlocks),
+          ...(extra?.markers.length ? { markers: extra.markers } : {}),
+          ...(extra?.leave ? { leave: { portion: extra.leave } } : {}),
         };
       });
       return {
@@ -136,7 +146,69 @@ export class MatrixService {
     }
     if (query.status === 'OVERDUE') rows = rows.filter((r) => r.hasOverdue);
 
-    return { weekStart, days, holidays, rows, filters: { stacks, managers } };
+    return { weekStart, days, holidays, rows, filters: { stacks, managers }, ...(trackerData ? { trackerData } : {}) };
+  }
+
+  /**
+   * Markers and leave per `userId|date` (ADR-033): synced bookings that do not count as work (holds, project
+   * statuses outside the counted list), requested leave, and approved leave that lowered the day.
+   */
+  async dayExtras(
+    tenantId: string,
+    userIds: readonly string[],
+    firstDay: string,
+    lastDay: string,
+  ): Promise<Map<string, { markers: MatrixMarker[]; leave: 'FULL' | 'HALF' | null }>> {
+    const out = new Map<string, { markers: MatrixMarker[]; leave: 'FULL' | 'HALF' | null }>();
+    if (userIds.length === 0) return out;
+    const [markers, absences] = await Promise.all([
+      this.db
+        .selectFrom('resource_allocations')
+        .select(['user_id', 'allocation_date', 'project_name', 'hours', 'note'])
+        .where('tenant_id', '=', tenantId)
+        .where('user_id', 'in', [...userIds])
+        .where('allocation_date', '>=', firstDay)
+        .where('allocation_date', '<=', lastDay)
+        .where('counts_as_work', '=', 0)
+        .orderBy('project_name')
+        .execute(),
+      this.db
+        .selectFrom('user_absences')
+        .select(['user_id', 'absence_date', 'portion', 'status'])
+        .where('tenant_id', '=', tenantId)
+        .where('user_id', 'in', [...userIds])
+        .where('absence_date', '>=', firstDay)
+        .where('absence_date', '<=', lastDay)
+        .execute(),
+    ]);
+    const entry = (key: string) => {
+      let e = out.get(key);
+      if (!e) out.set(key, (e = { markers: [], leave: null }));
+      return e;
+    };
+    for (const m of markers) {
+      const held = (m.note ?? '').startsWith('Held');
+      entry(`${m.user_id}|${m.allocation_date}`).markers.push({ kind: held ? 'HELD' : 'NOT_COUNTED', title: m.project_name, hours: Number(m.hours), note: m.note });
+    }
+    for (const a of absences) {
+      const e = entry(`${a.user_id}|${a.absence_date}`);
+      if (a.status === 'APPROVED') {
+        if (e.leave !== 'FULL') e.leave = a.portion;
+      } else {
+        e.markers.push({ kind: 'LEAVE_REQUESTED', title: a.portion === 'HALF' ? 'Half-day leave requested' : 'Leave requested', hours: 0, note: 'Not approved yet; time not taken off' });
+      }
+    }
+    return out;
+  }
+
+  /** How old the tracker data is, while the sync is on; null otherwise. */
+  private async trackerDataAge(tenantId: string): Promise<{ asOf: string | null; stale: boolean } | null> {
+    const settings = trackerSettings(this.config);
+    if (settings.sync !== 'on') return null;
+    const state = await this.db.selectFrom('tracker_sync_state').select('last_success_at').where('tenant_id', '=', tenantId).executeTakeFirst();
+    const asOf = state?.last_success_at ? new Date(state.last_success_at) : null;
+    const staleAfterMs = 3 * settings.nearMinutes * 60_000;
+    return { asOf: asOf?.toISOString() ?? null, stale: !asOf || clock.ms() - asOf.getTime() > staleAfterMs };
   }
 
   /**
@@ -155,6 +227,8 @@ export class MatrixService {
         .where('user_id', 'in', [...userIds])
         .where('allocation_date', '>=', firstDay)
         .where('allocation_date', '<=', lastDay)
+        // Holds and bookings on statuses that do not count leave the time free (ADR-033); shown as markers.
+        .where('counts_as_work', '=', 1)
         .orderBy('project_name')
         .execute(),
       this.db

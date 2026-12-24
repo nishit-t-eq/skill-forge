@@ -42,17 +42,60 @@ export class WorkPatternService {
   ) {}
 
   /**
-   * Working hours for each user on each date: the pattern for that weekday (default 8),
-   * 0 on weekends and public holidays. Pass a transaction to read inside it.
+   * Working hours for each user on each date: the pattern for that weekday (default 8), 0 on weekends and
+   * public holidays, lowered by approved leave from the resource tracker (full day 0, half day half;
+   * ADR-033). Pass a transaction to read inside it.
    */
   async capacityMap(tenantId: string, userIds: readonly string[], dates: readonly string[], db: Kysely<Database> = this.db): Promise<CapacityMap> {
+    const out = await this.hoursMap(tenantId, userIds, dates, db, true);
+    if (out.size === 0) return out;
+    const sorted = [...dates].sort();
+    const leave = await this.approvedLeave(tenantId, userIds, sorted[0]!, sorted[sorted.length - 1]!, db);
+    for (const [key, portion] of leave) {
+      const [userId, date] = key.split('|') as [string, string];
+      const perDate = out.get(userId);
+      const hours = perDate?.get(date);
+      if (perDate && hours !== undefined) perDate.set(date, portion === 'FULL' ? 0 : roundHours(hours / 2));
+    }
+    return out;
+  }
+
+  /**
+   * The work pattern's hours for each user on each date (0 on weekends), ignoring public holidays and leave:
+   * the "SkillForge day" a tracker percentage is applied to (ADR-033).
+   */
+  patternMap(tenantId: string, userIds: readonly string[], dates: readonly string[], db: Kysely<Database> = this.db): Promise<CapacityMap> {
+    return this.hoursMap(tenantId, userIds, dates, db, false);
+  }
+
+  /** Approved leave per `userId|date`: FULL or HALF (FULL wins when both exist). */
+  async approvedLeave(tenantId: string, userIds: readonly string[], from: string, to: string, db: Kysely<Database> = this.db): Promise<Map<string, 'FULL' | 'HALF'>> {
+    const out = new Map<string, 'FULL' | 'HALF'>();
+    if (userIds.length === 0) return out;
+    const rows = await db
+      .selectFrom('user_absences')
+      .select(['user_id', 'absence_date', 'portion'])
+      .where('tenant_id', '=', tenantId)
+      .where('user_id', 'in', [...userIds])
+      .where('absence_date', '>=', from)
+      .where('absence_date', '<=', to)
+      .where('status', '=', 'APPROVED')
+      .execute();
+    for (const r of rows) {
+      const key = `${r.user_id}|${r.absence_date}`;
+      if (out.get(key) !== 'FULL') out.set(key, r.portion);
+    }
+    return out;
+  }
+
+  private async hoursMap(tenantId: string, userIds: readonly string[], dates: readonly string[], db: Kysely<Database>, withHolidays: boolean): Promise<CapacityMap> {
     const out: CapacityMap = new Map();
     if (userIds.length === 0 || dates.length === 0) return out;
     const sorted = [...dates].sort();
     const first = sorted[0]!;
     const last = sorted[sorted.length - 1]!;
     const [holidaySet, rows] = await Promise.all([
-      this.holidays.dateSet(tenantId, first, last),
+      withHolidays ? this.holidays.dateSet(tenantId, first, last) : Promise.resolve(new Set<string>()),
       db
         .selectFrom('work_patterns')
         .select(['user_id', 'effective_from', 'mon_hours', 'tue_hours', 'wed_hours', 'thu_hours', 'fri_hours'])

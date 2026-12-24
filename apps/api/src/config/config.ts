@@ -128,6 +128,30 @@ const schema = z.object({
   CLAMAV_PORT: z.coerce.number().int().min(1).max(65535).default(3310),
   // For one whole scan. A 25 MB file usually takes well under a second.
   CLAMAV_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000).default(15000),
+  // Resource tracker (ADR-033, ADR-034). Both parts are off by default; the app works the same without them.
+  // TRACKER_SYNC: pull bookings, leave and holidays. TRACKER_SIGN_IN: check passwords with the tracker.
+  TRACKER_SYNC: z.enum(['on', 'off']).default('off'),
+  TRACKER_SIGN_IN: z.enum(['on', 'off']).default('off'),
+  // The tracker backend's API address. Plain http only to 127.0.0.1, ::1 or localhost (same server).
+  TRACKER_BASE_URL: z.string().url('TRACKER_BASE_URL must be an address such as http://127.0.0.1:5000/api').max(500).optional(),
+  // The tracker's read-only integration key (from its scripts/new-integration-key.js). Never logged.
+  TRACKER_API_KEY: z
+    .string()
+    .regex(/^rtk_[0-9a-f]{8}_[A-Za-z0-9_-]{43}$/, 'TRACKER_API_KEY must be the key printed by the tracker, rtk_<8 hex>_<43 characters>')
+    .optional(),
+  // People are matched by email at this domain; tracker sign-in applies to the company with this primary domain.
+  TRACKER_EMAIL_DOMAIN: z.string().regex(HOST_NAME, 'TRACKER_EMAIL_DOMAIN must be a domain such as equestsolutions.net').default('equestsolutions.net'),
+  TRACKER_SYNC_NEAR_MINUTES: z.coerce.number().int().min(1).max(60).default(5),
+  TRACKER_SYNC_FULL_MINUTES: z.coerce.number().int().min(5).max(1440).default(60),
+  TRACKER_WEEKS_BACK: z.coerce.number().int().min(0).max(8).default(1),
+  TRACKER_WEEKS_AHEAD: z.coerce.number().int().min(1).max(15).default(8),
+  TRACKER_BACKFILL_FROM: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'TRACKER_BACKFILL_FROM must be a date such as 2026-01-01').default('2026-01-01'),
+  // Project statuses whose confirmed bookings count as work (Nishit's open decision; safe default).
+  TRACKER_COUNTED_PROJECT_STATUSES: z.string().max(500).default('Active,Pipeline'),
+  TRACKER_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000).default(15000),
+  TRACKER_SIGN_IN_TIMEOUT_MS: z.coerce.number().int().min(500).max(30000).default(5000),
+  TRACKER_RETRIES: z.coerce.number().int().min(0).max(5).default(2),
+  TRACKER_MAX_RESPONSE_MB: z.coerce.number().int().min(1).max(100).default(10),
   // Tests and local development only: pins the server clock to this moment (ISO 8601 with a time zone,
   // e.g. 2026-12-16T10:00:00Z), so date rules such as "overdue" give the same results every day.
   // Refused when NODE_ENV is production.
@@ -181,6 +205,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const emailEnabled = Boolean(c.SMTP_HOST);
   if (emailEnabled && !c.MAIL_FROM) {
     throw new Error('Invalid configuration: MAIL_FROM is required when SMTP_HOST is set (for example: SkillForge <skillforge@your-company.example>)');
+  }
+  if (c.TRACKER_WEEKS_BACK + c.TRACKER_WEEKS_AHEAD > 16) {
+    throw new Error('Invalid configuration: TRACKER_WEEKS_BACK plus TRACKER_WEEKS_AHEAD may be at most 16 (the tracker answers at most 120 days at a time)');
   }
   if (c.SMTP_PASSWORD && !c.SMTP_USER) {
     throw new Error('Invalid configuration: SMTP_PASSWORD is set but SMTP_USER is empty');
