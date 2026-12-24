@@ -18,7 +18,7 @@ Commands run as root (or with `sudo`) on the server unless a step says otherwise
 | A Linux server (Ubuntu 24.04 tested) with disk space for uploaded course files (up to 250 MB a file) | IT | Step 1 |
 | DNS record: `skillforge.equest.solutions` pointing at the server | Whoever manages the `equest.solutions` domain | Step 5 |
 | TLS certificate covering `skillforge.equest.solutions` (`fullchain.pem`, `privkey.pem`) | IT, or Let's Encrypt | Step 5 |
-| The company's Google Workspace domain (the part after `@` in work email addresses): `equest.solutions` | IT | Steps 4 and 6 |
+| The company's Google Workspace domain (the part after `@` in work email addresses): `equestsolutions.net`. Only needed if Google sign-in is turned on later | IT | Steps 4 and 6 |
 | Google sign-in client ID and secret | Google Workspace admin ([Google sign-in](#7-set-up-google-sign-in)) | Step 7; not needed to go live. **Decided 2026-12-21: go live with password sign-in only**; add Google sign-in later |
 | Optional: the Brevo SMTP login and SMTP key, and the sender address | The product owner ([Turn email on](#turn-email-on)) | Emails about training; SkillForge works without them, email simply stays off |
 | Optional: a Google service account key with read-only directory access, and an admin email it acts as | Google Workspace admin ([Turn on the Google Directory sync](#turn-on-the-google-directory-sync)) | Adding people from the Google directory; off by default, people come from the CSV import until then |
