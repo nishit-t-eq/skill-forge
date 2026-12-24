@@ -748,10 +748,13 @@ secrets; until then deliveries fail with "The signing secret cannot be read".
   short.
 - Keys act for one company. Writes are audited with `actor_id` empty and `actor_email` `api-key:sfk_<id>_ (<name>)`.
 
-**Inbound allocation sync** (`POST /api/v1/integrations/resource-sync`): updates `users.resource_model` and replaces the
-person's `resource_allocations` rows with `source = 'RESOURCE_SYNC'` for the week sent; manual rows stay. The Weekly
-Matrix and the bench report read the same rows. Each call is one `integration.resource_sync` audit entry with the
-counts. A record reported `invalid` or `unknown_employee` changed nothing.
+**Inbound allocation sync** (`POST /api/v1/integrations/resource-sync`): replaces the person's `resource_allocations`
+rows with `source = 'RESOURCE_SYNC'` for the week sent, and updates `users.resource_model` only from the week that
+contains today. Manual rows stay, except a manual row on the same day and project as a synced row, which is replaced
+(listed in the answer and in the audit entry as `replaced`). The Weekly Matrix and the bench report read the same
+rows. Each call is one `integration.resource_sync` audit entry with the counts. A record reported `invalid`,
+`unknown_employee` or `failed` changed nothing; each record runs in its own savepoint, so a `failed` record does not
+undo the others (before 2026-12-24 one clash undid the whole call).
 To see what a system sent for a person:
 `SELECT allocation_date, project_name, hours, updated_at FROM resource_allocations WHERE user_id = '<id>' AND source = 'RESOURCE_SYNC' ORDER BY allocation_date DESC LIMIT 20;`
 
@@ -813,7 +816,7 @@ Worker logs: `tried to send webhooks` with the count, or `sending webhooks faile
 |---|---|---|---|
 | API key created | `api_key.create` | the Super Admin | name, permissions, expiry, key prefix (never the key) |
 | API key revoked | `api_key.revoke` | the Super Admin | name, key prefix |
-| Allocations synced | `integration.resource_sync` | the API key (or the signed-in admin) | records, updated, unknown_employee, invalid, key id and name |
+| Allocations synced | `integration.resource_sync` | the API key (or the signed-in admin) | records, updated, unknown_employee, invalid, failed, replaced hand-typed rows (count and up to 50 listed), key id and name |
 | Endpoint added | `webhook.create` | the Super Admin | name, address, events (never the secret) |
 | Endpoint changed, turned off or on | `webhook.update` | the Super Admin | before and after of what changed |
 | New secret | `webhook.rotate_secret` | the Super Admin | name |

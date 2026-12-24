@@ -90,14 +90,22 @@ No other fields are accepted. Answer (`200`):
     { "index": 2, "employee_email": "kiran@skillforge.test", "week_start": "2026-12-15", "status": "invalid",
       "reasons": ["week_start 2026-12-15 is not a Monday"] }
   ],
-  "summary": { "updated": 1, "unknown_employee": 1, "invalid": 1 }
+  "summary": { "updated": 1, "unknown_employee": 1, "invalid": 1, "failed": 0 }
 }
 ```
 
-- One bad record does not stop the others. `index` is the record's position in your list.
+- One bad record does not stop the others. `index` is the record's position in your list. Each record is saved on
+  its own: a record that is well formed but cannot be saved (an unexpected database error) is reported as `failed`
+  with a short reason, nothing of it is kept, and the other records are still saved.
 - **Sending the same week again replaces** that person's synced allocations for that week; it never adds to them.
   To clear a week, send the record with `"daily_allocations": []`.
-- Allocations a manager typed in SkillForge by hand are left alone.
+- `model` is applied only from the record whose week contains today (company time zone). Records for other weeks
+  update their allocations but leave the model alone, so a call with several weeks does not let the last week win.
+- Allocations a manager typed in SkillForge by hand are left alone, except a hand-typed row on the **same day and
+  project** as a synced row: your system is the master for project time, so the synced row replaces it. Each
+  replaced row is listed in the record's `reasons` ("replaced the hand-typed row on 2026-12-21 for Atlas (3 h)") and
+  in the audit entry. Project names are compared as the database compares them: case, accents and trailing spaces
+  do not matter.
 - The call as a whole is refused with `400` when the body is not `{ "records": [...] }`, is empty, or has more than
   500 records.
 - Every call is one audit entry, `integration.resource_sync`, with the counts.

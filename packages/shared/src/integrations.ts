@@ -240,7 +240,8 @@ export function resourceSyncRecordWarnings(rec: ResourceSyncRecord): string[] {
   return warnings;
 }
 
-export type ResourceSyncRecordStatus = 'updated' | 'unknown_employee' | 'invalid';
+/** `failed`: the record was well formed but could not be saved (only that record is undone; the reason says why). */
+export type ResourceSyncRecordStatus = 'updated' | 'unknown_employee' | 'invalid' | 'failed';
 
 export interface ResourceSyncRecordResult {
   index: number;
