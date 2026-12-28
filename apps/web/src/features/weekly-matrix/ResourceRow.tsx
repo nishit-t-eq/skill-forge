@@ -1,4 +1,4 @@
-import type { MatrixRow } from '@skillforge/shared';
+import type { MatrixDay, MatrixRow } from '@skillforge/shared';
 import { AlertTriangle, Plus, UserRound } from 'lucide-react';
 import { cx } from '@/components/ui/cx';
 import { Pill } from '@/components/ui/Pill';
@@ -71,6 +71,7 @@ export function ResourceRow({ row, today, canAssign, onAssign }: ResourceRowProp
             freeHours={day.freeHours}
             overbookedHours={day.overbookedHours}
             capacityHours={day.capacityHours} />
+          <DayExtras day={day} />
         </td>
       ))}
       <td className="px-3 py-3">
@@ -82,5 +83,37 @@ export function ResourceRow({ row, today, canAssign, onAssign }: ResourceRowProp
         )}
       </td>
     </tr>
+  );
+}
+
+/**
+ * From the resource tracker (ADR-033): leave, and bookings that leave the time free (holds, project statuses
+ * that do not count, leave not approved yet). Shown muted, never counted.
+ */
+export function DayExtras({ day }: { day: MatrixDay }) {
+  const markers = day.markers ?? [];
+  if (!day.leave && markers.length === 0) return null;
+  return (
+    <ul className="mt-1 flex flex-col gap-1" aria-label="From the resource tracker">
+      {day.leave && (
+        <li data-variant="leave" className="rounded-sm border border-border-subtle px-2 py-0.5 text-xs text-fg-secondary">
+          {day.leave.portion === 'FULL' ? 'On leave' : 'Half-day leave'}
+        </li>
+      )}
+      {markers.map((m, i) => (
+        <li
+          key={`${m.kind}-${i}`}
+          data-variant="marker"
+          title={`${m.title}${m.note ? ` · ${m.note}` : ''} (not counted)`}
+          className="rounded-sm border border-dashed border-border-strong px-2 py-0.5 text-xs text-fg-secondary"
+        >
+          <span className="line-clamp-2 break-words">
+            {m.title}
+            {m.hours > 0 ? ` · ${m.hours} h` : ''}
+            {m.note ? ` · ${m.note}` : ''}
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }

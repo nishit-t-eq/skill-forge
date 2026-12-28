@@ -1,4 +1,4 @@
-import { createHolidaySchema, type PublicHoliday } from '@skillforge/shared';
+import { createHolidaySchema, type HolidaySourceResponse, type PublicHoliday } from '@skillforge/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CalendarDays, ChevronLeft, ChevronRight, Trash2, TriangleAlert } from 'lucide-react';
 import { useId, useState, type FormEvent } from 'react';
@@ -9,7 +9,7 @@ import { toast } from '@/components/ui/Toast';
 import { api, ApiError } from '@/lib/apiClient';
 import { formatLongDate, formatWeekday, todayIso } from '@/lib/formatters';
 
-export const holidayKeys = { year: (year: number) => ['holidays', year] as const };
+export const holidayKeys = { year: (year: number) => ['holidays', year] as const, source: ['holidays', 'source'] as const };
 
 const fetchHolidays = (year: number, signal?: AbortSignal) =>
   api.get<PublicHoliday[]>('/holidays', { year: String(year) }, signal);
@@ -18,7 +18,8 @@ const inputClass = 'h-9 w-full rounded-md border border-border-strong bg-surface
 
 /**
  * Company public holidays (ADR-008). A holiday has no working hours in the Weekly Matrix,
- * and training is never scheduled on it.
+ * and training is never scheduled on it. While the resource tracker sync is on, holidays come from the
+ * tracker and this screen is read-only (ADR-033).
  */
 export function HolidaysPage() {
   const queryClient = useQueryClient();
@@ -29,6 +30,8 @@ export function HolidaysPage() {
   const ids = { date: useId(), name: useId() };
 
   const list = useQuery({ queryKey: holidayKeys.year(year), queryFn: ({ signal }) => fetchHolidays(year, signal) });
+  const source = useQuery({ queryKey: holidayKeys.source, queryFn: ({ signal }) => api.get<HolidaySourceResponse>('/holidays/source', undefined, signal) });
+  const managedByTracker = source.data?.managedByTracker === true;
 
   const refresh = async () => {
     await queryClient.invalidateQueries({ queryKey: ['holidays'] });
@@ -109,21 +112,33 @@ export function HolidaysPage() {
                     {formatWeekday(h.date)}, {formatLongDate(h.date)}
                   </p>
                 </div>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  aria-label={`Remove ${h.name}`}
-                  disabled={remove.isPending}
-                  onClick={() => remove.mutate(h)}
-                >
-                  <Trash2 size={16} aria-hidden="true" />
-                </Button>
+                {!managedByTracker && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label={`Remove ${h.name}`}
+                    disabled={remove.isPending}
+                    onClick={() => remove.mutate(h)}
+                  >
+                    <Trash2 size={16} aria-hidden="true" />
+                  </Button>
+                )}
               </li>
             ))}
           </ul>
         )}
       </Card>
 
+      {managedByTracker ? (
+        <Card className="h-fit p-4">
+          <h2 className="text-lg font-semibold text-fg">Managed in the resource tracker</h2>
+          <p className="mt-2 text-sm text-fg-secondary">
+            {source.data?.adoptedAt
+              ? 'Holidays come from the resource tracker. Add, rename or remove them there; SkillForge follows within the hour.'
+              : 'Holidays will come from the resource tracker once a Super Admin takes them over on the Integrations page. Until then they are compared, and changes here are paused.'}
+          </p>
+        </Card>
+      ) : (
       <Card className="h-fit p-4">
         <form onSubmit={submit} className="space-y-3" noValidate>
           <h2 className="text-lg font-semibold text-fg">Add a holiday</h2>
@@ -160,6 +175,7 @@ export function HolidaysPage() {
           </p>
         </form>
       </Card>
+      )}
     </div>
   );
 }

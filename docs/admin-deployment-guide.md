@@ -218,6 +218,9 @@ For example, Google is down and every admin forgot their password or is locked o
 /opt/skillforge/current/deploy/skillforge-setup.sh first-admin --domain <google domain> --email <admin address> --new-password
 ```
 It prints a new temporary password for that admin and unlocks the account. The change is recorded in the audit log as done from the server console.
+With tracker sign-in on (`TRACKER_SIGN_IN=on`), a Super Admin can still sign in with this temporary password; if the
+tracker itself is down, Super Admins sign in with their SkillForge password, and turning `TRACKER_SIGN_IN=off` (then
+restarting) brings back normal password sign-in for everyone.
 
 ### Disk space and file limits
 Uploads stop with "The server is short of disk space" when the files disk would have less than
@@ -335,6 +338,32 @@ and `systemctl restart skillforge-api skillforge-worker`. The worker log shows `
 `GOOGLE_DIRECTORY_OFFBOARD_MISSING=true`; leave it off until a Super Admin has checked a few previews. Every step,
 check and failure message: [Optional integrations](optional-integrations.md#google-directory-sync) and
 [runbook section 24](operations-runbook.md#24-google-directory-sync-optional).
+
+### Turn on the resource tracker sync and tracker sign-in
+Optional, off by default (ADR-033, ADR-034). The resource tracker runs on the same server, so SkillForge talks to its
+backend over the local address and never through nginx. Before you start, the tracker owner must have merged the
+tracker changes in the [resource tracker contract](resource-tracker-contract.md) and given you the integration key
+(printed once by `node scripts/new-integration-key.js` on the tracker). Check the tracker backend's local port (the
+tracker's `PORT` setting; the example uses 5000):
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' -H "X-Integration-Key: $KEY" "http://127.0.0.1:5000/api/integration/v1/plan?from=2027-01-04&to=2027-01-10"
+# 200 = ready; 401 = wrong key; 404 = tracker changes not deployed yet
+```
+Then add to `/etc/skillforge/skillforge.env` (Docker: `deploy/.env.prod`; inside a container 127.0.0.1 is the container
+itself, and plain http is refused for any other host, so give the tracker an https address there), placeholders only:
+```
+TRACKER_BASE_URL=http://127.0.0.1:5000/api
+TRACKER_API_KEY=rtk_xxxxxxxx_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+TRACKER_EMAIL_DOMAIN=equestsolutions.net
+TRACKER_SYNC=on
+#TRACKER_SIGN_IN=on
+```
+and `systemctl restart skillforge-api skillforge-worker`. The worker log shows `resource tracker sync on`, and
+**Integrations → Resource tracker** shows **On** with a first run within a minute. Turn on `TRACKER_SIGN_IN` only after
+a Super Admin has checked the matched people and marked any admin without a tracker account as local. The tracker's
+nginx must not publish `/api/integration/` (the contract has the one-line rule). Every setting, failure message and
+how to turn it off: [Optional integrations](optional-integrations.md#resource-tracker-sync-and-sign-in) and
+[runbook section 30](operations-runbook.md#30-resource-tracker-sync-and-sign-in-optional).
 
 ### Let webhooks reach other company systems
 A Super Admin can make SkillForge send messages (webhooks) to other company systems, and give those systems API keys

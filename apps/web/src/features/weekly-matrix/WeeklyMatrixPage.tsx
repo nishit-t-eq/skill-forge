@@ -66,6 +66,12 @@ export function WeeklyMatrixPage() {
         onChange={update}
         onAssign={() => openDrawer([])}
       />
+      {data?.trackerData?.stale && (
+        <p role="status" className="rounded-md bg-pill-review-bg px-3 py-2 text-sm text-pill-review-fg">
+          Project bookings and leave were last read from the resource tracker {data.trackerData.asOf ? `on ${new Date(data.trackerData.asOf).toLocaleString()}` : 'a while ago'}.
+          The tracker may be unreachable, so recent changes may be missing.
+        </p>
+      )}
       <div aria-busy={query.isFetching} className={query.isPlaceholderData ? 'opacity-60 transition-opacity' : undefined}>
         {query.isPending ? (
           <MatrixGridSkeleton />

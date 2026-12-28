@@ -41,6 +41,10 @@ Errors always have this shape:
 Scope `resource-sync:write`. Up to **500 records** per call. Each record is one person's week. SkillForge updates the
 same data the Weekly Matrix uses: the person's resource model and their project allocations for that week.
 
+For the company resource tracker, SkillForge now pulls the data itself instead (the resource tracker sync, off by
+default: [Optional integrations](optional-integrations.md#resource-tracker-sync-and-sign-in)). Both write the same
+synced rows, so use one or the other, not both.
+
 ```bash
 curl -s https://skillforge.example.test/api/v1/integrations/resource-sync \
   -H "Authorization: Bearer $SKILLFORGE_KEY" -H "Content-Type: application/json" \

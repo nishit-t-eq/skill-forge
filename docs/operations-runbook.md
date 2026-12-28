@@ -1476,3 +1476,82 @@ at their next session renewal (within 15 minutes) or reload. Between midnight an
 items can flip between "due today" and "overdue"; nothing stored changes. To check:
 `SELECT id, name, time_zone FROM tenants;`
 `SELECT created_at, actor_email, details FROM audit_logs WHERE action = 'company_settings.update' ORDER BY id DESC LIMIT 10;`
+
+## 30. Resource tracker sync and sign-in (optional)
+
+Reads project bookings, leave and holidays from the company resource tracker, and (separately) lets people sign in
+with their tracker password (ADR-033, ADR-034). Both are off by default. What it is and who does what:
+[Optional integrations](optional-integrations.md#resource-tracker-sync-and-sign-in). The tracker's side (endpoints,
+JSON, errors, the change list for the tracker): [resource tracker contract](resource-tracker-contract.md).
+
+**Settings** (`/etc/skillforge/skillforge.env`; restart the API and the worker after a change)
+| Setting | Default | Meaning |
+|---|---|---|
+| `TRACKER_SYNC` | `off` | `on` runs the sync in the worker and shows the panel's controls |
+| `TRACKER_SIGN_IN` | `off` | `on`: people on `TRACKER_EMAIL_DOMAIN` sign in with the tracker password; needs `AUTH_PASSWORD_LOGIN=true` |
+| `TRACKER_BASE_URL` | empty | the tracker backend, for example `http://127.0.0.1:5000/api`. Plain http only for `127.0.0.1`, `::1` or `localhost` (passwords travel over it); https for any other host. No user name, password or query string |
+| `TRACKER_API_KEY` | empty | the integration key the tracker printed (`rtk_` + 8 hex + `_` + 43 characters). Never shown in the app or the logs |
+| `TRACKER_EMAIL_DOMAIN` | `equestsolutions.net` | people are matched by email on this domain; the company whose primary domain it is gets the sync and the sign-in |
+| `TRACKER_SYNC_NEAR_MINUTES` | `5` | this week and next, every N minutes (1–60) |
+| `TRACKER_SYNC_FULL_MINUTES` | `60` | the full window, every N minutes (5–1440) |
+| `TRACKER_WEEKS_BACK` / `TRACKER_WEEKS_AHEAD` | `1` / `8` | the full window; together at most 16 weeks |
+| `TRACKER_BACKFILL_FROM` | `2026-01-01` | the one-off backfill starts here |
+| `TRACKER_COUNTED_PROJECT_STATUSES` | `Active,Pipeline` | project statuses whose confirmed bookings count as work |
+| `TRACKER_TIMEOUT_MS` / `TRACKER_RETRIES` | `15000` / `2` | export call timeout; retries with 1 s and 3 s waits, only when the tracker is unreachable or answers 5xx |
+| `TRACKER_SIGN_IN_TIMEOUT_MS` | `5000` | password check timeout; never retried |
+| `TRACKER_MAX_RESPONSE_MB` | `10` | larger export answers are refused (password check: 16 KB) |
+
+A setting that is `on` but missing the address or key shows **Not set up** with the reason on the panel and in the
+worker log line `resource tracker sync not set up: …`; nothing runs and no password is sent.
+
+**How it runs**: the worker checks every minute. One run at a time per company, across all processes, through a
+Redis lock (`<REDIS_KEY_PREFIX>lock:tracker-sync:<tenant id>`, renewed while the run is alive, gone 2 minutes after a
+crash). **Sync now** starts a run of the full window in the background and returns at once; the panel refreshes
+until it ends. Each person-week is written in its own transaction; unchanged weeks are skipped by a fingerprint. Each
+run is one row in `tracker_sync_runs` and one audit entry `tracker_sync.run` with counts (never one per row). The
+backfill runs four weeks a minute until it reaches the regular window; weeks synced before are left alone.
+
+**Safety brake**: a run is held back (status **Held back**, nothing applied) when the tracker answers with no active
+people, when fewer than half of SkillForge's resources on the domain are found (with at least 5), or when bookings
+drop to less than half of the last run (with at least 20). Read the reason; if the change is real, a Super Admin
+presses **Apply next Sync now anyway** (audited `tracker_sync.brake_override`, used once) and then **Sync now**.
+
+**Failure modes**
+| What you see | Cause | What to do |
+|---|---|---|
+| Run **Failed**: "did not answer within …" or "answered with an error (5xx)" | tracker down or slow | check the tracker service on the same server; runs resume by themselves. Bookings stay as last read; the Weekly Matrix shows a banner when data is more than 3 near-intervals old |
+| "The tracker refused the integration key"; runs stop | key wrong, revoked or rotated | fix `TRACKER_API_KEY`, restart, press **Resume** |
+| Waiting after "rate limited" | the tracker answered 429 | nothing; the worker waits for its `Retry-After` (at most an hour), or press **Resume** |
+| "does not match the contract" / "is not JSON" | tracker version or proxy page in between | compare with the [contract](resource-tracker-contract.md); check `TRACKER_BASE_URL` points at the backend, not nginx's web page |
+| "works in <zone> but SkillForge's company time zone is <zone>" | zones differ, dates would shift | set the same zone in both (SkillForge: Company Settings) |
+| "Stopped before it finished" | the process restarted during a run | nothing; the next run covers it |
+| Sign-in: "Sign-in is not available right now because the resource tracker cannot be reached" | tracker down, slow, key refused, odd answer, or 5 failures in a row opened the 30-second circuit breaker | fix the tracker; Super Admins can still sign in with their SkillForge password (audited `auth.login.break_glass`) |
+| Sign-in: "Too many sign-in attempts. Try again in N minutes." | the tracker's own limit for that email | wait |
+| Sign-in: "Choose a new password in the resource tracker first" | the tracker requires a password change | the person changes it in the tracker |
+
+**Checks**
+```sql
+SELECT kind, status, started_at, finished_at, error_message, JSON_EXTRACT(counts, '$.matched') AS matched
+  FROM tracker_sync_runs ORDER BY started_at DESC LIMIT 10;
+SELECT * FROM tracker_sync_state;
+SELECT created_at, action, actor_email, details FROM audit_logs
+ WHERE action LIKE 'tracker_s%' OR action IN ('auth.login.tracker', 'auth.login.break_glass') ORDER BY id DESC LIMIT 20;
+SELECT email FROM users WHERE local_sign_in = 1;
+```
+Sign-in failures are `auth.sign_in_failed` with `method: tracker` and a reason (`wrong_password`, `no_account`,
+`tracker_unavailable`, `tracker_inactive`, `tracker_must_change`, `tracker_rate_limited`, …). No password is ever
+written to a log, the database or the audit trail.
+
+**How to turn it off**: set `TRACKER_SYNC=off` and/or `TRACKER_SIGN_IN=off`, restart the API and the worker. To
+pause runs without a restart, press **Pause** on the panel. Synced data stays. To remove it (after turning the sync
+off), in one transaction:
+```sql
+DELETE FROM resource_allocations WHERE source = 'RESOURCE_SYNC';
+DELETE FROM user_absences WHERE source = 'RESOURCE_SYNC';
+DELETE FROM tracker_sync_fingerprints;
+-- holidays taken from the tracker stay; remove any you do not want on the holiday screen.
+```
+Note that the integration API's push endpoint (section 19) writes the same `RESOURCE_SYNC` rows; do not use both.
+
+**Changing the key**: create a new key in the tracker, put it in `TRACKER_API_KEY`, restart, check one run succeeds,
+then revoke the old key in the tracker.

@@ -26,12 +26,12 @@ describe('HolidaysPage', () => {
   });
 
   it('asks for a date and a name before sending', async () => {
-    const fetchMock = vi.fn(async () => json([]));
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => json([]));
     renderPage(fetchMock as unknown as typeof fetch);
     await screen.findByText(/No holidays for/);
     await userEvent.click(screen.getByRole('button', { name: 'Add holiday' }));
     expect(screen.getByRole('alert')).toHaveTextContent('Enter a valid date and a name.');
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === 'POST')).toBe(false);
   });
 
   it('shows the server message when the date is already a holiday', async () => {
@@ -46,5 +46,19 @@ describe('HolidaysPage', () => {
     await userEvent.type(screen.getByLabelText('Name'), 'Christmas');
     await userEvent.click(screen.getByRole('button', { name: 'Add holiday' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('already a holiday');
+  });
+
+  it('is read-only while holidays come from the resource tracker', async () => {
+    renderPage(
+      vi.fn(async (url: string) =>
+        String(url).includes('/holidays/source')
+          ? json({ managedByTracker: true, adoptedAt: '2026-12-01T10:00:00.000Z' })
+          : json([{ id: 'h1', date: '2026-12-25', name: 'Christmas Day' }]),
+      ) as unknown as typeof fetch,
+    );
+    expect(await screen.findByText('Managed in the resource tracker')).toBeInTheDocument();
+    expect(await screen.findByText('Christmas Day')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add holiday' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Remove Christmas Day' })).not.toBeInTheDocument();
   });
 });
