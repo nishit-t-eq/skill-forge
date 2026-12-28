@@ -235,8 +235,20 @@ export class TrackerClient implements TrackerApi {
         throw new TrackerError('rate_limited', `The tracker asked SkillForge to slow down (429, ${scope === 'email' ? 'too many tries for one email' : 'limit for the integration key'}).`, retryAfterMs(res.headers.get('retry-after')), scope);
       }
       if (res.status === 400) {
-        await res.body?.cancel().catch(() => undefined);
-        throw new TrackerError('bad_request', 'The tracker refused the request as malformed (400).');
+        // BAD_RANGE (more than 120 days or 20,000 rows) is worth naming; the tracker's message is never shown,
+        // as a password-check answer must not carry text from the request.
+        let code: unknown = null;
+        try {
+          code = (JSON.parse(await readCapped(res, 4096, controller)) as { code?: unknown }).code;
+        } catch {
+          await res.body?.cancel().catch(() => undefined);
+        }
+        throw new TrackerError(
+          'bad_request',
+          code === 'BAD_RANGE'
+            ? 'The tracker refused the date range (400 BAD_RANGE: more than 120 days or more than 20,000 rows). Lower TRACKER_WEEKS_BACK or TRACKER_WEEKS_AHEAD.'
+            : 'The tracker refused the request as malformed (400).',
+        );
       }
       if (res.status !== 200) {
         await res.body?.cancel().catch(() => undefined);

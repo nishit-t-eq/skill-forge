@@ -203,7 +203,8 @@ export class TrackerSync {
       const brake = brakeCheck({
         result,
         sfCandidates,
-        storedCountedRows: await this.storedCountedRows(req.tenantId, req.from, req.to),
+        // Person-weeks kept as stored because of a rejected row are left out on both sides.
+        storedCountedRows: await this.storedCountedRows(req.tenantId, req.from, req.to, result.frozen),
         holidayChanges: adopted ? comparison : null,
         trackerHolidays: result.holidays.length,
       });
@@ -290,8 +291,9 @@ export class TrackerSync {
    * Counted day rows an earlier tracker run wrote for these dates (weeks with a fingerprint; rows from the push
    * endpoint do not count). The safety brake compares like with like (security review M5).
    */
-  private async storedCountedRows(tenantId: string, from: string, to: string): Promise<number> {
-    const row = await this.db
+  private async storedCountedRows(tenantId: string, from: string, to: string, frozen: { userId: string; weekStart: string }[] = []): Promise<number> {
+    const skip = new Set(frozen.map((f) => `${f.userId}|${f.weekStart}`));
+    const rows = await this.db
       .selectFrom('resource_allocations as a')
       .innerJoin('tracker_sync_fingerprints as f', (j) =>
         j
@@ -299,14 +301,15 @@ export class TrackerSync {
           .onRef('f.user_id', '=', 'a.user_id')
           .on(sql<boolean>`a.allocation_date BETWEEN f.week_start AND DATE_ADD(f.week_start, INTERVAL 6 DAY)`),
       )
-      .select((eb) => eb.fn.countAll<number>().as('n'))
+      .select((eb) => ['a.user_id', 'f.week_start', eb.fn.countAll<number>().as('n')])
       .where('a.tenant_id', '=', tenantId)
       .where('a.source', '=', 'RESOURCE_SYNC')
       .where('a.counts_as_work', '=', 1)
       .where('a.allocation_date', '>=', from)
       .where('a.allocation_date', '<=', to)
-      .executeTakeFirstOrThrow();
-    return Number(row.n);
+      .groupBy(['a.user_id', 'f.week_start'])
+      .execute();
+    return rows.reduce((n, r) => (skip.has(`${r.user_id}|${r.week_start}`) ? n : n + Number(r.n)), 0);
   }
 
   private async holidaysIn(tenantId: string, from: string, to: string) {
@@ -537,8 +540,11 @@ export class TrackerSync {
           problemFor(row.id, 'LINKED_PERSON_INACTIVE', `Tracker person ${linked} now matches another SkillForge account`);
           inactive = true;
         } else {
-          // Linked, but no longer in the answer or no longer matching: deleted in the tracker, or its email changed.
-          problemFor(row.id, 'LINKED_PERSON_INACTIVE', `Tracker person ${linked} was deleted or deactivated in the tracker, or no longer has this email`);
+          // Linked, but no longer in the answer or no longer matching: deleted in the tracker, its email changed, or
+          // its email is empty or unusable (the tracker then leaves the person out). Fails closed on purpose: without
+          // a usable email the tracker cannot check their password either, and SkillForge cannot tell whether they
+          // are still active, so their sessions end until the record is fixed.
+          problemFor(row.id, 'LINKED_PERSON_INACTIVE', `Tracker person ${linked} is no longer in the tracker's answer: deleted, or their email changed or is empty there`);
           inactive = true;
         }
       }

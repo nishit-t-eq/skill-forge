@@ -5,7 +5,10 @@ import type { AddressInfo, Socket } from 'node:net';
  * A stand-in for the resource tracker's integration endpoints, built from docs/resource-tracker-contract.md
  * (contract version 1) and kept in step with it: `OK` names the person (section 4), the two 429 codes
  * (section 5), and the plan lists deleted people as inactive (section 3; tests put them in `data.people` with
- * `is_active: false`). Tests change `state` to make it slow, down, malformed, too large, rate limiting or
+ * `is_active: false`). Like the real tracker it leaves out people without a usable email (and the older record when
+ * two share one) with their bookings and leave, sends an empty or 0 percentage as 100, answers 400 `BAD_RANGE` for
+ * a bad range or more than 20,000 rows, and 400 `BAD_REQUEST` for an oversized or malformed password-check body.
+ * Other values are passed through as the test wrote them, so a test can stand in for a tracker bug. Tests change `state` to make it slow, down, malformed, too large, rate limiting or
  * redirecting, and read `requests` to see what SkillForge sent. With `socketPath` it listens on a Unix socket,
  * as the real tracker does in production (section 1).
  */
@@ -116,11 +119,28 @@ export async function startFakeTracker(initial: Partial<FakePlanData> = {}, opti
           }
           const from = url.searchParams.get('from') ?? '';
           const to = url.searchParams.get('to') ?? '';
+          const range = rangeProblem(from, to);
+          if (range) return send(res, 400, { success: false, code: 'BAD_RANGE', message: range });
+          const rows = plan(state.data, from, to);
+          if ([rows.people, rows.allocations, rows.leaves, rows.holidays].some((l) => l.length > MAX_ROWS)) {
+            return send(res, 400, { success: false, code: 'BAD_RANGE', message: `More than ${MAX_ROWS} rows. Ask for fewer days.` });
+          }
           return answer(state.mode, res, req, () => ({ ...plan(state.data, from, to), contract_version: state.contractVersion, ...(state.answerRange ? { range: state.answerRange } : {}) }));
         }
         if (req.method === 'POST' && url.pathname === '/api/integration/v1/password-check') {
+          const readBody = (): { email?: unknown; password?: unknown } | null => {
+            try {
+              return Buffer.byteLength(body) <= 4096 ? (JSON.parse(body) as { email?: unknown; password?: unknown }) : null;
+            } catch {
+              return null;
+            }
+          };
+          const parsed = readBody();
+          if (!parsed || typeof parsed.email !== 'string' || typeof parsed.password !== 'string' || !parsed.email || !parsed.password) {
+            return send(res, 400, { success: false, code: 'BAD_REQUEST', message: 'Email and password are required.' });
+          }
           return answer(state.passwordMode ?? state.mode, res, req, () => {
-            const { email, password } = JSON.parse(body) as { email: string; password: string };
+            const { email, password } = parsed as { email: string; password: string };
             const account = state.accounts.get(String(email).toLowerCase());
             if (!account || account.password !== password) return { result: 'WRONG' };
             if (account.active === false) return { result: 'INACTIVE' };
@@ -158,10 +178,46 @@ export async function startFakeTracker(initial: Partial<FakePlanData> = {}, opti
   };
 }
 
+const MAX_ROWS = 20_000;
+const MAX_DAYS = 120;
+const DAY_MS = 86_400_000;
+const EMAIL = /^(?!\.)(?!.*\.\.)[a-z0-9_'+\-.]*[a-z0-9_+-]@([a-z0-9][a-z0-9-]*\.)+[a-z]{2,}$/;
+
+function dayOf(key: string): number {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) return NaN;
+  const ms = Date.parse(`${key}T00:00:00Z`);
+  return !Number.isNaN(ms) && new Date(ms).toISOString().startsWith(key) ? ms : NaN;
+}
+
+function rangeProblem(from: string, to: string): string | null {
+  const days = (dayOf(to) - dayOf(from)) / DAY_MS + 1;
+  if (Number.isNaN(days)) return 'from and to must be dates written YYYY-MM-DD.';
+  if (days < 1) return 'to must not be before from.';
+  if (days > MAX_DAYS) return `Ask for at most ${MAX_DAYS} days.`;
+  return null;
+}
+
+/** As the tracker's listPeople: one entry per usable email, the active record when two share one. */
+function listPeople(people: Record<string, unknown>[]) {
+  const byEmail = new Map<string, Record<string, unknown>>();
+  for (const p of people) {
+    const email = String(p.email ?? '').trim().toLowerCase();
+    if (email.length > 190 || !EMAIL.test(email)) continue;
+    const prev = byEmail.get(email);
+    if (prev && (prev.is_active || !p.is_active)) continue;
+    byEmail.set(email, { ...p, email });
+  }
+  return [...byEmail.values()];
+}
+
 /** The plan answer for a range: bookings overlapping it, leave and holidays inside it. */
 function plan(data: FakePlanData, from: string, to: string) {
-  const listed = new Set(data.people.map((p) => p.id));
-  const allocations = data.allocations.filter((a) => listed.has(a.resource_id) && String(a.start_date) <= to && String(a.end_date) >= from);
+  const people = listPeople(data.people);
+  const listed = new Set(people.map((p) => p.id));
+  const allocations = data.allocations
+    .filter((a) => listed.has(a.resource_id) && String(a.start_date) <= to && String(a.end_date) >= from)
+    // Empty counts as 100, as on the tracker's Bench Board.
+    .map((a) => (a.allocation_percentage === null || a.allocation_percentage === 0 ? { ...a, allocation_percentage: 100 } : a));
   const booked = new Set(allocations.map((a) => a.project_id));
   return {
     contract_version: 1,
@@ -169,7 +225,7 @@ function plan(data: FakePlanData, from: string, to: string) {
     timezone: data.timezone ?? 'Asia/Kolkata',
     range: { from, to },
     change_marker: { audit_max_id: 100, holidays_count: data.holidays.length },
-    people: data.people,
+    people,
     projects: data.projects.filter((p) => booked.has(p.id)),
     allocations,
     leaves: data.leaves.filter((l) => listed.has(l.resource_id) && String(l.date) >= from && String(l.date) <= to),
