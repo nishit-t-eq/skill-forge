@@ -333,7 +333,7 @@ export const ROUTE_DOCS: Record<string, RouteDoc> = {
   },
   'GET /api/v1/assets/{id}/file': {
     summary: 'Download or stream a file',
-    description: 'Supports byte ranges for video seeking.',
+    description: 'Supports byte ranges for video seeking. 409 `STEP_LOCKED` for a learner when the file belongs to a Guided Learning step whose turn has not come.',
     response: {
       contentType: 'application/octet-stream',
       description: 'The file, with the stored content type. 206 for a byte range.',

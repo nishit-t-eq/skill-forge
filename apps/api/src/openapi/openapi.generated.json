@@ -4481,7 +4481,7 @@
       "get": {
         "operationId": "Asset_file",
         "summary": "Download or stream a file",
-        "description": "Supports byte ranges for video seeking.\n\n**Access:** any signed-in user. Also accepts the `sf_fs` file viewing cookie instead of the Authorization header.",
+        "description": "Supports byte ranges for video seeking. 409 `STEP_LOCKED` for a learner when the file belongs to a Guided Learning step whose turn has not come.\n\n**Access:** any signed-in user. Also accepts the `sf_fs` file viewing cookie instead of the Authorization header.",
         "tags": [
           "Content Studio"
         ],

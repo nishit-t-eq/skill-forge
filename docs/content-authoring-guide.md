@@ -132,7 +132,8 @@ Tips:
 
 ## 6. Guided Learning
 
-**Steps** tab. Up to 30 steps, each with a title. Steps open one at a time.
+**Steps** tab. Up to 30 steps, each with a title. Steps open one at a time; the file of a
+later step cannot be opened by its link either until its turn comes.
 - **Reading or file**: Markdown text, or one file (video, PDF, Word or Markdown) with a required viewing share.
 - **Checkpoint questions**: up to 20 questions from the bank and a pass mark (70% by default). Learners may try again
   as often as they need. They see their score and which questions were wrong, never the right answers.

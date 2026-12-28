@@ -107,7 +107,7 @@ course also has files, the learner views them first; files then count for 20% of
   often as they need; they see their score and which questions were not right, never the right answers.
 - **Reflection**: a prompt and a minimum length. The answer is saved once and cannot be changed.
 
-Steps open one at a time: a step opens only when the one before it is done.
+Steps open one at a time: a step opens only when the one before it is done, and so does its file.
 
 **SCORM packages** (ADR-026). Create a course of type **SCORM package**, then upload the `.zip` your authoring
 tool exports (SCORM 2004, 3rd or 4th Edition, or SCORM 1.2; one lesson per package) on the **Package** tab. The

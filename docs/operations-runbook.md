@@ -257,8 +257,8 @@ course result (`enrollment.completed`) is, as for every course.
 | "Flashcards say: finish the main content first" | The course's files in the course view | The learner views the course files first; then sessions start |
 | "The course shows 99%" | Drawer | Progress stops at 99% until the course passes (mastery share reached, or every step done) |
 
-**Known limit**: the file of a step that is still locked can be downloaded if the learner knows its link. Only the
-step's progress is guarded; the file is part of a course the learner is assigned anyway.
+**Step files are locked with their step**: the file link of a step whose turn has not come answers 409 `STEP_LOCKED`
+to the learner, unless the same file is open to them in another course. L&D (content authors) can always open it.
 
 ## 13. File storage limits and purge
 Added by migration `0010_asset_purge.sql` (ADR-011 addendum, 2026-12-19). Settings, all optional, in the settings

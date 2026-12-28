@@ -270,6 +270,15 @@ describe('Flashcards and Guided Learning', () => {
         ['step-check', 'LOCKED'],
         ['step-think', 'LOCKED'],
       ]);
+      // The file link is locked with its step (TD-10), for the header and for the viewing cookie alike.
+      const file = () => http().get(`/api/v1/assets/${fileId}/file`);
+      const refused = await file().set(as('ravi')).expect(409);
+      expect(refused.body.error.code).toBe('STEP_LOCKED');
+      const cookie = (await http().post('/api/v1/assets/file-session').set(as('ravi')).expect(204)).headers['set-cookie'] as unknown as string[];
+      await file().set('Cookie', cookie[0]!.split(';')[0]!).set('Range', 'bytes=0-9').expect(409);
+      // Someone not enrolled still learns nothing; authors keep their access.
+      await file().set(as('priya')).expect(404);
+      await file().set(as('lnd')).expect(200);
       const locked = await http().get(`/api/v1/my/enrollments/${enrollmentId}/steps/step-check`).set(as('ravi')).expect(409);
       expect(locked.body.error.message).toBe('Finish step 2 first.');
       await http().post(`/api/v1/my/enrollments/${enrollmentId}/steps/step-think/reflection`).set(as('ravi')).send({ text: 'x'.repeat(30) }).expect(409);
@@ -279,6 +288,8 @@ describe('Flashcards and Guided Learning', () => {
       expect(read).toMatchObject({ type: 'READING', status: 'OPEN', bodyMd: '# Basics\n\nOpen with the problem.', file: null });
       const done = (await http().post(`/api/v1/my/enrollments/${enrollmentId}/steps/step-read/done`).set(as('ravi')).expect(200)).body as StepResult;
       expect(done).toMatchObject({ stepDone: true, status: 'IN_PROGRESS', progressPct: 25, completed: false });
+      // Step 2 is open now, so its file is too.
+      await file().set(as('ravi')).expect(200);
     });
 
     it('finishes a file step through viewing progress', async () => {
@@ -337,6 +348,23 @@ describe('Flashcards and Guided Learning', () => {
       expect(reflections[0]!.details).toMatchObject({ stepKey: 'step-think', length: text.length });
       expect(JSON.stringify(reflections)).not.toContain('customer problem');
       expect((await audits('enrollment.completed')).filter((a) => a.resource_id === enrollmentId)).toHaveLength(1);
+    });
+
+    it('opens a file that is locked in one course when another course already gives it', async () => {
+      const mixed = await create('Locked And Open', 'GUIDED_LEARNING');
+      const shared = await upload(pdf(1), 'shared-guide.pdf');
+      await saveDraft(mixed.id, { contentItems: [], guided: { steps: [steps()[0], { ...steps()[1], assetId: shared }] } }).expect(200);
+      await publish(mixed.id).expect(200);
+      await enroll(db, { tenantId, userId: users.priya!, byUserId: users.lnd!, courseId: mixed.id });
+      await http().get(`/api/v1/assets/${shared}/file`).set(as('priya')).expect(409);
+      const reading = await create('Same File, No Steps', 'FLASHCARDS');
+      await saveDraft(reading.id, {
+        contentItems: [{ assetId: shared, role: 'PRIMARY', requiredPct: 100 }],
+        flashcards: { cards: [card(1), card(2), card(3), card(4), card(5)], cardsPerSession: 5, masteryPct: 50 },
+      }).expect(200);
+      await publish(reading.id).expect(200);
+      await enroll(db, { tenantId, userId: users.priya!, byUserId: users.lnd!, courseId: reading.id });
+      await http().get(`/api/v1/assets/${shared}/file`).set(as('priya')).expect(200);
     });
 
     it('shows managers each step, every checkpoint try and the reflection in full', async () => {
