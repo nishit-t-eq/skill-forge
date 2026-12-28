@@ -187,6 +187,9 @@ When email is on (your server administrator turns it on), SkillForge sends:
 | Email | To | When |
 |---|---|---|
 | New training assigned | the learner | when you assign a bundle |
+| Training dates or hours changed | the learner | 10 minutes after you change them; several changes in that time go in one email |
+| Training cancelled | the learner | when you cancel an assignment or give it to someone else |
+| Result after a review or grading | the learner | when you decide on an attempt, or grade or return written work: passed, not passed or try again |
 | Training due soon | the learner | once, 1 to 3 days before the due date, if courses are unfinished |
 | Training overdue | the learner, and a separate copy to you | once, the day after the due date |
 | Certificate issued | the learner | when a certificate is issued |
@@ -222,5 +225,5 @@ manager, department or due dates. Each row has buttons for what you may do. You 
   certificates stay. A cancelled assignment cannot be reopened: assign the bundle again if needed.
 - **Mark complete** is for L&D Admins only, for example when the person did the same training elsewhere. Ask L&D.
 
-The person is not emailed when you cancel or move an assignment (only a new or reassigned one sends an email), so
-tell them yourself.
+When email is on, the person is emailed when you cancel, move or reassign an assignment. The email does not include
+the reason you wrote, so tell them why yourself. When you reassign, it does not say who has the training now.

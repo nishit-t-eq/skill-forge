@@ -69,6 +69,7 @@ describe('written answers, Descriptive Exam and Homework (ADR-025)', () => {
   const submit = (who: string, attemptId: string) => http().post(`/api/v1/my/attempts/${attemptId}/submit`).set(as(who));
   const queue = async (who: string, filter: string) => (await http().get(`/api/v1/reviews?filter=${filter}`).set(as(who)).expect(200)).body as ReviewQueueResponse;
   const detail = async (who: string, attemptId: string) => (await http().get(`/api/v1/reviews/${attemptId}`).set(as(who)).expect(200)).body as ReviewDetail;
+  const emails = () => new EmailNotifier(db, { enabled: true, appBaseUrl: 'http://localhost:5173', maxPerMinute: 20, secrets: [] }, { send: async () => undefined });
   const grade = (who: string, attemptId: string, body: Record<string, unknown>) => http().post(`/api/v1/reviews/${attemptId}/grade`).set(as(who)).send(body);
   const audits = (action: string, resourceId: string) => db.selectFrom('audit_logs').select(['details']).where('action', '=', action).where('resource_id', '=', resourceId).execute();
   const key = () => exam.questions[0]!.id;
@@ -128,9 +129,8 @@ describe('written answers, Descriptive Exam and Homework (ADR-025)', () => {
       expect(view.test?.lockedReason).toContain('waiting to be graded');
       expect(JSON.stringify(view)).not.toMatch(RUBRIC_LEAK);
       const event = await db.selectFrom('domain_events').selectAll().where('aggregate_id', '=', attemptId).where('event_type', '=', 'attempt.grading').executeTakeFirstOrThrow();
-      const notifier = new EmailNotifier(db, { enabled: true, appBaseUrl: 'http://localhost:5173', maxPerMinute: 20, secrets: [] }, { send: async () => undefined });
-      await notifier.handleEvent(event as never);
-      await notifier.handleEvent(event as never);
+      await emails().handleEvent(event as never);
+      await emails().handleEvent(event as never);
       const mails = await db.selectFrom('email_notifications').select(['template', 'user_id']).where('template', '=', 'GRADING_NEEDED').execute();
       expect(mails).toEqual([{ template: 'GRADING_NEEDED', user_id: users.mgrEng }]);
     });
@@ -218,6 +218,8 @@ describe('written answers, Descriptive Exam and Homework (ADR-025)', () => {
       expect(cert.revoked_at).not.toBeNull();
       const [audit] = await audits('review.grade_override', attemptId);
       expect(audit!.details).toMatchObject({ previousDecision: 'GRADE', statusBefore: 'PASSED', statusAfter: 'FAILED' });
+      // Both decisions are announced; the email goes out for the newest one only.
+      expect(await db.selectFrom('domain_events').select('id').where('event_type', '=', 'review.decided').where('aggregate_id', '=', attemptId).execute()).toHaveLength(2);
     });
 
     it('settles an integrity flag in the same step as the grade', async () => {
@@ -315,6 +317,10 @@ describe('written answers, Descriptive Exam and Homework (ADR-025)', () => {
       expect(d).toMatchObject({ status: 'FAILED', decision: { action: 'RETURN' } });
       const [audit] = await audits('review.return', first);
       expect(audit!.details).toMatchObject({ attemptsUsed: 1, allowedAttempts: 3, attemptsLeft: 2, resultNote: 'Returned' });
+      const returned = await db.selectFrom('domain_events').selectAll().where('event_type', '=', 'review.decided').where('aggregate_id', '=', first).executeTakeFirstOrThrow();
+      await emails().handleEvent(returned);
+      const mail = await db.selectFrom('email_notifications').select(['user_id', 'template', 'data']).where('dedupe_key', 'like', `review-decided:${first}:%`).executeTakeFirstOrThrow();
+      expect(mail).toMatchObject({ user_id: users.omar, template: 'REVIEW_DECIDED', data: { outcome: 'RETURNED', canTryAgain: true } });
       const mine = (await http().get(`/api/v1/my/attempts/${first}`).set(as('omar')).expect(200)).body as LearnerAttempt;
       expect(mine).toMatchObject({ status: 'FAILED', resultNote: 'Returned', grading: { feedback: 'Please add where the data is stored.', resultNote: 'Returned', items: [] } });
       await http().get(`/api/v1/reviews/${first}/files/${fileId}`).set(as('auditor')).expect(200);

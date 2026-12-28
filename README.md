@@ -444,6 +444,10 @@ usual, and each email is recorded as **Skipped (email is off)**.
 | Email | Goes to | When |
 |---|---|---|
 | New training assigned | the learner | when a manager or admin assigns a bundle: what was assigned, the courses, start and due date, a link to My Learning |
+| Training dates or hours changed | the learner | 10 minutes after the first change; everything changed in that time goes in one email, and nothing is sent if it was changed back |
+| Training cancelled | the learner | when it is cancelled or given to someone else (who gets "New training assigned"). The reason is not in the email |
+| Result after a review or grading | the learner | when an exam attempt is decided or written work is graded or returned: passed, not passed or try again. It never says why an attempt was reviewed |
+| Data purge finished or failed | the person who started it | when the purge ends |
 | Training due soon | the learner | once, 1 to 3 days before the due date, if courses are still unfinished (not for training assigned the same day) |
 | Training overdue | the learner, and a separate copy to their manager | once, the day after the due date (caught up for up to 7 days if the worker was stopped) |
 | Certificate issued | the learner | when a certificate is issued, with the link anyone can use to check it |
@@ -460,7 +464,7 @@ usual, and each email is recorded as **Skipped (email is off)**.
 - **Delivery**: the worker sends the emails, at most `MAIL_MAX_PER_MINUTE` a minute (20 by default). A failed email
   is tried again after 1, 5, 15 and 40 minutes, then marked Failed. Each email is queued once, even if the worker
   restarts. Sending an email is not written to the audit log; the email list is the record.
-- Not built yet: emails for exam review, finished exports and finished data purges.
+- Not built yet: emails for finished exports.
 
 Settings (all optional; empty `SMTP_HOST` = email off):
 

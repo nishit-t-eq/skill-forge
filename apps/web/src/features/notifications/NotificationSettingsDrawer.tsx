@@ -74,8 +74,9 @@ export function NotificationSettingsDrawer({ open, onClose }: { open: boolean; o
             <span>
               <span className="font-medium">Email me about my training</span>
               <span id={hintId} className="mt-1 block text-fg-secondary">
-                New training, reminders three days before a due date, overdue training and new certificates. Managers also get an email
-                when someone in their team is overdue.
+                New, changed or cancelled training, reminders three days before a due date, overdue training, results after a review
+                and new certificates. Managers also get an email when someone in their team is overdue or needs a review, and
+                admins when a data purge they started ends.
               </span>
             </span>
           </label>

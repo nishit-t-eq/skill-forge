@@ -302,6 +302,13 @@ describe('exam integrity and the review queue (ADR-024)', () => {
     });
 
     it('lets L&D change the decision: the certificate is revoked and the manager is emailed', async () => {
+      // The learner heard about the pass, without a word about the integrity checks.
+      const toLearner = () =>
+        db.selectFrom('email_notifications').select(['user_id', 'data']).where('dedupe_key', 'like', `review-decided:${priya.attempt.id}:%`).orderBy('created_at').orderBy('id').execute();
+      await relayBatch(db, [notifier.handleEvent]);
+      expect(await toLearner()).toEqual([
+        { user_id: users.priya, data: { learnerName: 'PRIYA MEHRA DESAI', courseTitle: 'Secure Coding Exam', attemptNumber: priya.attempt.attemptNumber, outcome: 'PASSED', canTryAgain: false, changed: false } },
+      ]);
       const d = (await decide('lnd', priya.attempt.id, { action: 'CONFIRM_FAIL', note: 'The paste was from a shared answer sheet.' }).expect(200)).body as ReviewDetail;
       expect(d).toMatchObject({ status: 'FAILED', decision: { action: 'CONFIRM_FAIL', decidedAs: 'LND' } });
       expect(d.history.map((h) => h.action)).toEqual(['NOTE', 'APPROVE_PASS', 'CONFIRM_FAIL']);
@@ -319,6 +326,15 @@ describe('exam integrity and the review queue (ADR-024)', () => {
       const emails = await db.selectFrom('email_notifications').select(['user_id', 'template', 'data']).where('template', '=', 'REVIEW_OVERRIDDEN').execute();
       expect(emails).toEqual([expect.objectContaining({ user_id: users.mgrEng })]);
       expect(emails[0]!.data).toMatchObject({ previousDecision: 'Approved pass', newDecision: 'Confirmed fail', certificateRevoked: true, decidedByName: 'HELENA BROOKS' });
+      const learner = await toLearner();
+      expect(learner).toHaveLength(2);
+      expect(learner[1]!.data).toMatchObject({ outcome: 'TRY_AGAIN', canTryAgain: true, changed: true });
+      expect(JSON.stringify(learner)).not.toMatch(/paste|answer sheet|integrity|void/i);
+      // The same event again (at least once delivery) adds nothing.
+      const again = await db.selectFrom('domain_events').selectAll().where('event_type', '=', 'review.decided').where('aggregate_id', '=', priya.attempt.id).execute();
+      expect(again).toHaveLength(2);
+      for (const e of again) await notifier.handleEvent(e);
+      expect(await toLearner()).toHaveLength(2);
 
       const same = await decide('lnd', priya.attempt.id, { action: 'CONFIRM_FAIL', note: 'Still a fail, for the record.' }).expect(409);
       expect(same.body.error.code).toBe('DECISION_UNCHANGED');

@@ -25,6 +25,28 @@ describe('email templates', () => {
     expect(changed.text).toContain('The certificate for this course was revoked.');
   });
 
+  it('tells the learner the result of a review in neutral words, with what to do next', () => {
+    const base = { learnerName: 'Ana', courseTitle: 'Secure Coding', attemptNumber: 2, changed: false };
+    const passed = renderEmail('REVIEW_DECIDED', { ...base, outcome: 'PASSED', canTryAgain: false }, BASE);
+    expect(passed.subject).toBe('You passed: Secure Coding');
+    const again = renderEmail('REVIEW_DECIDED', { ...base, outcome: 'TRY_AGAIN', canTryAgain: true }, BASE);
+    expect(again.text).toContain('You can try again');
+    const last = renderEmail('REVIEW_DECIDED', { ...base, outcome: 'NOT_PASSED', canTryAgain: false, changed: true }, BASE);
+    expect(last.text).toContain('was changed');
+    expect(last.text).toContain('cannot start another attempt');
+    const returned = renderEmail('REVIEW_DECIDED', { ...base, outcome: 'RETURNED', canTryAgain: true }, BASE);
+    expect(returned.text).toContain('returned to you for changes');
+    for (const e of [passed, again, last, returned]) expect(e.text).not.toMatch(/integrity|flagged|void|review/i);
+  });
+
+  it('says how a data purge ended, and points to the page for the reason of a failure', () => {
+    const base = { name: 'Ana', dataClass: 'Outbox events', cutoffDate: '2025-12-28', deletedRows: 1200, archiveFileName: null };
+    const done = renderEmail('PURGE_FINISHED', { ...base, completed: true }, BASE);
+    expect(done.subject).toBe('Data purge finished: Outbox events');
+    expect(done.text).toContain('1,200 rows were deleted');
+    expect(renderEmail('PURGE_FINISHED', { ...base, completed: false }, BASE).text).toContain('did not finish');
+  });
+
   it('escapes every value in the HTML part and keeps the text part readable', () => {
     const e = renderEmail(
       'ASSIGNMENT_CREATED',

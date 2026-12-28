@@ -167,6 +167,7 @@ export async function runNextPurge(db: DB, opts: PurgeRunOptions): Promise<Purge
         error,
       },
     });
+    await ctx.emit({ aggregateType: 'purge_job', aggregateId: job.id, eventType: 'retention.purge_finished', payload: { jobId: job.id, status } });
     return true;
   });
   if (!recorded) {
@@ -207,6 +208,7 @@ export async function failStalePurges(db: DB, now = clock.now()): Promise<number
         resourceId: job.id,
         details: { status: 'FAILED', dataClass: job.data_class, cutoffDate: job.cutoff_date, deletedRows: Number(job.deleted_row_count ?? 0), error: message },
       });
+      await ctx.emit({ aggregateType: 'purge_job', aggregateId: job.id, eventType: 'retention.purge_finished', payload: { jobId: job.id, status: 'FAILED' } });
       return true;
     });
     if (done) failed++;

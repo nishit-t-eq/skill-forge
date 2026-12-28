@@ -12,6 +12,7 @@ import { hashPassword } from '../modules/iam/password-hash';
 import { appendEvent, verifyChain } from '../modules/learning/attempt-events';
 import { archivePath } from '../modules/retention/retention-archive';
 import { DATA_CLASSES } from '../modules/retention/retention-classes';
+import { EmailNotifier } from '../modules/notifications/email-notifier';
 import { failStalePurges, runNextPurge } from '../modules/retention/purge-runner';
 import { pdf as pdfFile } from './fixtures/files';
 import { bootApp, login, resetDatabase, TEST_FILE_DIR } from './helpers';
@@ -38,6 +39,13 @@ describe('retention console (ADR-022)', () => {
   const purgeBody = (dataClass: string, window: string, extra: Record<string, unknown> = {}) => {
     const cutoffDate = retentionCutoff(window as '5y', today());
     return { dataClass, window, cutoffDate, phrase: purgePhrase(dataClass as 'audit_logs', cutoffDate), acknowledged: true, password: PASSWORD, ...extra };
+  };
+
+  /** The email the purge's end queues for the person who started it (TD-30). */
+  const finishedMail = async (jobId: string) => {
+    const event = await db.selectFrom('domain_events').selectAll().where('event_type', '=', 'retention.purge_finished').where('aggregate_id', '=', jobId).executeTakeFirstOrThrow();
+    await new EmailNotifier(db, { enabled: true, appBaseUrl: 'https://skillforge.skillforge.test', maxPerMinute: 20, secrets: [] }, { send: async () => undefined }).handleEvent(event);
+    return db.selectFrom('email_notifications').select(['user_id', 'template', 'status', 'data']).where('dedupe_key', '=', `purge-finished:${jobId}`).executeTakeFirstOrThrow();
   };
 
   /** A finished (or running) attempt with a real hash chain of `events` events, all at `at`. */
@@ -241,6 +249,9 @@ describe('retention console (ADR-022)', () => {
     const finish = (await audits('retention.purge_finish'))[0]!;
     expect(finish).toMatchObject({ actor_id: null, resource_id: job.id });
     expect(finish.details).toMatchObject({ status: 'COMPLETED', deletedRows: preview.rows, archive: { sha256: sha } });
+    const mail = await finishedMail(job.id);
+    expect(mail).toMatchObject({ user_id: users.admin, template: 'PURGE_FINISHED', status: 'PENDING', data: { completed: true, deletedRows: preview.rows } });
+    expect((mail.data as { archiveFileName: string }).archiveFileName).toMatch(/\.jsonl\.gz$/);
 
     const receipt = await http().get(`/api/v1/retention/jobs/${job.id}/receipt`).set(as('admin')).expect(200);
     expect(receipt.headers['content-disposition']).toContain('attachment');
@@ -335,6 +346,7 @@ describe('retention console (ADR-022)', () => {
     const job = await db.selectFrom('purge_jobs').selectAll().executeTakeFirstOrThrow();
     expect(job.status).toBe('FAILED');
     expect(job.error_message).toContain('worker stopped');
+    expect((await finishedMail(job.id)).data).toMatchObject({ completed: false, deletedRows: 0, archiveFileName: null });
   });
 
   it('stops a running purge cleanly once it was marked failed elsewhere, and never turns it into completed (finding 7)', async () => {

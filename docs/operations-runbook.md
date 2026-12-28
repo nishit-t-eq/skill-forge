@@ -610,10 +610,16 @@ API and the rest of the worker work the same either way.
 At start the worker logs `email notifications on` with host, port and limit, or `email notifications off`.
 
 **How it works**
-- Events from the outbox (`assignment.created`, `certificate.issued`) and an hourly due-date check become rows in
+- Events from the outbox (`assignment.created`, `assignment.updated`, `assignment.cancelled`, `certificate.issued`,
+  `attempt.flagged`, `attempt.grading`, `review.decided`, `review.overridden`, `retention.purge_finished`) and an hourly due-date check become rows in
   `email_notifications`, one per dedupe key (`assignment.created:<assignment>`, `certificate.issued:<certificate>`,
   `due-soon:<assignment>`, `overdue:<assignment>`, `overdue-manager:<assignment>`). A restart or a replayed event
   never queues a second email.
+- Assignment changes wait 10 minutes (`assignment.changed:<assignment>:<event>`). Later changes in that time are merged
+  into the waiting email. Changed back, or cancelled meanwhile: **SKIPPED**, "No longer needed".
+- Results (`review-decided:<attempt>:<decision>`): when L&D changes a decision the learner gets a new email only if the
+  result changes for them. They are never told about integrity checks, voiding or the reviewer's note.
+- "Due soon" and "overdue" go once per assignment, so they are not repeated after the due date moves.
 - Due soon: the due date is 1 to 3 days away (UTC dates), the assignment is active, at least one course is not
   passed, and it was not assigned today. Overdue: the due date was 1 to 7 days ago with courses still unfinished;
   the learner and the manager each get one.
@@ -629,7 +635,7 @@ At start the worker logs `email notifications on` with host, port and limit, or 
 | `PENDING` (Waiting) | Queued, or waiting for the next try after a failure |
 | `SENT` | The mail server accepted it. It does not prove the email reached the inbox |
 | `FAILED` | Five tries failed. `last_error` has the server's reply. It is not tried again |
-| `SKIPPED` | Not sent on purpose. `skip_reason`: `EMAIL_OFF` (no `SMTP_HOST`, also for emails waiting when email was turned off), `OPTED_OUT` (the person turned off "Email me about my training"), `INACTIVE` (offboarded, suspended or deleted), `NO_EMAIL` |
+| `SKIPPED` | Not sent on purpose. `skip_reason`: `EMAIL_OFF` (no `SMTP_HOST`, also for emails waiting when email was turned off), `OPTED_OUT` (the person turned off "Email me about my training"), `INACTIVE` (offboarded, suspended or deleted), `NO_EMAIL`, `NO_LONGER_NEEDED` (a change to an assignment that was undone, or the assignment was cancelled, before the email went) |
 
 Skipped emails are never sent later, so turning email on does not send a pile of old emails.
 
@@ -1391,7 +1397,7 @@ setting; migration `0024_assignment_actions.sql` adds the columns below.
 On a reassigned assignment the list says "Reassigned to / from <name>" only when that person is in the viewer's scope;
 otherwise "another person" (a manager does not learn who in another team received the work).
 
-Outbox events: `assignment.cancelled`, `assignment.updated` (not sent to webhooks or as email), and the existing
+Outbox events: `assignment.cancelled`, `assignment.updated` (emails to the learner, section 17; not sent to webhooks), and the existing
 `assignment.created` (email to the new person on reassign) and `assignment.completed` (webhooks). Errors: 404 for an
 assignment outside the person's scope or company, 403 on one's own, 409 `ASSIGNMENT_CLOSED` when it is not active,
 422 `NOT_ENOUGH_BENCH_TIME` (nothing changed), `ALREADY_STARTED`, `DUE_DATE_IN_PAST`, `DUE_BEFORE_START`,

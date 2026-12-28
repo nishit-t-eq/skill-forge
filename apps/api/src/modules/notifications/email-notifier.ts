@@ -1,10 +1,10 @@
-import { addDays, emailRetryDelayMinutes, REVIEW_ACTION_LABELS, type EmailSkipReason, type EmailTemplate } from '@skillforge/shared';
+import { addDays, emailRetryDelayMinutes, RETENTION_DATA_CLASS_LABELS, REVIEW_ACTION_LABELS, type RetentionDataClass, type EmailSkipReason, type EmailTemplate } from '@skillforge/shared';
 import { sql } from 'kysely';
 import type { AppConfig } from '../../config/config';
 import type { DB } from '../../db/database';
 import { newId } from '../../db/ids';
 import type { DomainEvent } from '../../worker/outbox-relay';
-import { renderEmail, type TemplateData } from './email-templates';
+import { planChanges, renderEmail, type AssignmentPlan, type TemplateData } from './email-templates';
 import { shortMailError, smtpTransport, type MailTransport } from './mail-transport';
 import { clock } from '../../common/clock';
 import { companyDateOf, companyTimeZone, todayInZone } from '../../common/company-time';
@@ -15,6 +15,8 @@ const CLAIM_LEASE_MINUTES = 10;
 const OVERDUE_CATCH_UP_DAYS = 7;
 /** "Due soon" goes when the due date is this many days away or fewer. */
 export const DUE_SOON_DAYS = 3;
+/** Changes to one assignment within this time go in one email. */
+export const CHANGE_WAIT_MINUTES = 10;
 
 export interface EmailNotifierOptions {
   enabled: boolean;
@@ -84,7 +86,7 @@ export class EmailNotifier {
    * Records one email. Nothing happens if an email with the same dedupe key exists. When email is off,
    * or the person is not active, has no address or turned emails off, the row is SKIPPED with the reason.
    */
-  async queue<T extends EmailTemplate>(input: { tenantId: string; userId: string; template: T; dedupeKey: string; data: TemplateData[T] }): Promise<QueueResult> {
+  async queue<T extends EmailTemplate>(input: { tenantId: string; userId: string; template: T; dedupeKey: string; data: TemplateData[T]; sendAt?: Date }): Promise<QueueResult> {
     const user = await this.recipient(input.tenantId, input.userId);
     if (!user) return 'no-user';
     const skip = this.skipReason(user);
@@ -100,7 +102,7 @@ export class EmailNotifier {
           data: JSON.stringify(input.data),
           status: skip ? 'SKIPPED' : 'PENDING',
           skip_reason: skip,
-          next_attempt_at: this.now(),
+          next_attempt_at: input.sendAt ?? this.now(),
           created_at: this.now(),
         })
         .execute();
@@ -118,6 +120,10 @@ export class EmailNotifier {
     else if (event.event_type === 'attempt.flagged') await this.onAttemptFlagged(event.tenant_id, event.aggregate_id);
     else if (event.event_type === 'attempt.grading') await this.onAttemptGrading(event.tenant_id, event.aggregate_id);
     else if (event.event_type === 'review.overridden') await this.onReviewOverridden(event.tenant_id, event.payload as { decisionId?: string });
+    else if (event.event_type === 'review.decided') await this.onReviewDecided(event.tenant_id, event.payload as { decisionId?: string });
+    else if (event.event_type === 'assignment.updated') await this.onAssignmentUpdated(event);
+    else if (event.event_type === 'assignment.cancelled') await this.onAssignmentCancelled(event);
+    else if (event.event_type === 'retention.purge_finished') await this.onPurgeFinished(event.tenant_id, event.aggregate_id);
   };
 
   /** The attempt with its person, course and the person's manager (review emails, ADR-024). */
@@ -230,6 +236,159 @@ export class EmailNotifier {
         dueDate: a.due_date ? dateOnly(a.due_date) : null,
         // Someone assigning training to themselves does not need to be told who did it.
         assignedByName: a.by_name && a.by_id !== a.assignee_id ? a.by_name : null,
+      },
+    });
+  }
+
+  /**
+   * The learner is told the result of a review or grading: passed, not passed, or try again. Nothing about
+   * integrity checks, a voided attempt or the reviewer's words. A decision L&D already changed is left to the
+   * newer one; a change the learner would not notice (for example not passed to voided) sends nothing.
+   */
+  private async onReviewDecided(tenantId: string, payload: { decisionId?: string }): Promise<void> {
+    if (!payload.decisionId) return;
+    const d = await this.db
+      .selectFrom('review_decisions as d')
+      .innerJoin('attempts as t', 't.id', 'd.attempt_id')
+      .innerJoin('enrollments as e', 'e.id', 't.enrollment_id')
+      .innerJoin('assignments as a', 'a.id', 'e.assignment_id')
+      .innerJoin('users as u', 'u.id', 'a.assignee_id')
+      .innerJoin('courses as c', 'c.id', 'e.course_id')
+      .select(['d.attempt_id', 'd.action', 'd.status_after', 't.attempt_number', 'e.status as enrollment_status', 'a.status as assignment_status', 'a.assignee_id', 'u.full_name', 'c.title'])
+      .where('d.id', '=', payload.decisionId)
+      .where('d.tenant_id', '=', tenantId)
+      .executeTakeFirst();
+    if (!d) return;
+    const newer = await this.db.selectFrom('review_decisions').select('id').where('previous_decision_id', '=', payload.decisionId).executeTakeFirst();
+    if (newer) return;
+    const passed = d.status_after === 'PASSED';
+    // Passed with another attempt: this one no longer matters to the learner.
+    if (!passed && d.enrollment_status === 'PASSED') return;
+    const canTryAgain = !passed && d.enrollment_status === 'IN_PROGRESS' && d.assignment_status === 'ACTIVE';
+    const outcome = passed ? 'PASSED' : d.action === 'RETURN' ? 'RETURNED' : canTryAgain ? 'TRY_AGAIN' : 'NOT_PASSED';
+    const key = `review-decided:${d.attempt_id}:`;
+    const told = await this.db
+      .selectFrom('email_notifications')
+      .select('data')
+      .where('tenant_id', '=', tenantId)
+      .where('dedupe_key', 'like', `${key}%`)
+      .orderBy('created_at', 'desc')
+      .orderBy('id', 'desc')
+      .executeTakeFirst();
+    if (told && (told.data as unknown as TemplateData['REVIEW_DECIDED']).outcome === outcome) return;
+    await this.queue({
+      tenantId,
+      userId: d.assignee_id,
+      template: 'REVIEW_DECIDED',
+      dedupeKey: `${key}${payload.decisionId}`,
+      data: {
+        learnerName: d.full_name,
+        courseTitle: d.title,
+        attemptNumber: d.attempt_number,
+        outcome,
+        canTryAgain,
+        changed: !!told,
+      },
+    });
+  }
+
+  private assignmentFacts(tenantId: string, assignmentId: string) {
+    return this.db
+      .selectFrom('assignments as a')
+      .innerJoin('bundles as b', 'b.id', 'a.bundle_id')
+      .innerJoin('users as u', 'u.id', 'a.assignee_id')
+      .select(['a.assignee_id', 'a.status', 'b.title as bundle_title', 'u.full_name'])
+      .where('a.id', '=', assignmentId)
+      .where('a.tenant_id', '=', tenantId)
+      .where('a.deleted_at', 'is', null)
+      .executeTakeFirst();
+  }
+
+  /**
+   * New due date, start or hours. The email waits 10 minutes; later changes in that time are merged into it, so
+   * it shows the first "before" and the last "after". Changed back in that time: nothing is sent.
+   */
+  private async onAssignmentUpdated(event: DomainEvent): Promise<void> {
+    const { before, after } = event.payload as unknown as { before: AssignmentPlan; after: AssignmentPlan };
+    const a = await this.assignmentFacts(event.tenant_id, event.aggregate_id);
+    if (!a || a.status !== 'ACTIVE') return;
+    const plan = (p: AssignmentPlan): AssignmentPlan => ({ startDate: p.startDate, dueDate: p.dueDate, hoursPerDay: p.hoursPerDay });
+    const lastEventId = Number(event.id);
+    const merged = await this.db.transaction().execute(async (tx) => {
+      const rows = await tx
+        .selectFrom('email_notifications')
+        .select(['id', 'data', 'status', 'tries'])
+        .where('tenant_id', '=', event.tenant_id)
+        .where('dedupe_key', 'like', `assignment.changed:${event.aggregate_id}:%`)
+        .forUpdate()
+        .execute();
+      const known = rows.map((r) => ({ ...r, data: r.data as unknown as TemplateData['ASSIGNMENT_CHANGED'] }));
+      // The outbox may deliver an event twice.
+      if (known.some((r) => r.data.lastEventId >= lastEventId)) return true;
+      const waiting = known.find((r) => r.status === 'PENDING' && r.tries === 0);
+      if (!waiting) return false;
+      const data: TemplateData['ASSIGNMENT_CHANGED'] = { ...waiting.data, after: plan(after), lastEventId };
+      const same = planChanges(data.before, data.after).length === 0;
+      await tx
+        .updateTable('email_notifications')
+        .set({ data: JSON.stringify(data), ...(same ? { status: 'SKIPPED' as const, skip_reason: 'NO_LONGER_NEEDED' } : {}) })
+        .where('id', '=', waiting.id)
+        .execute();
+      return true;
+    });
+    if (merged || planChanges(before, after).length === 0) return;
+    await this.queue({
+      tenantId: event.tenant_id,
+      userId: a.assignee_id,
+      template: 'ASSIGNMENT_CHANGED',
+      dedupeKey: `assignment.changed:${event.aggregate_id}:${lastEventId}`,
+      data: { learnerName: a.full_name, bundleTitle: a.bundle_title, before: plan(before), after: plan(after), lastEventId },
+      sendAt: minutesFrom(this.now(), CHANGE_WAIT_MINUTES),
+    });
+  }
+
+  /** Cancelled, or given to someone else (who gets the "new training" email). The reason stays in the app. */
+  private async onAssignmentCancelled(event: DomainEvent): Promise<void> {
+    const a = await this.assignmentFacts(event.tenant_id, event.aggregate_id);
+    if (!a) return;
+    await this.db
+      .updateTable('email_notifications')
+      .set({ status: 'SKIPPED', skip_reason: 'NO_LONGER_NEEDED' })
+      .where('tenant_id', '=', event.tenant_id)
+      .where('dedupe_key', 'like', `assignment.changed:${event.aggregate_id}:%`)
+      .where('status', '=', 'PENDING')
+      .execute();
+    await this.queue({
+      tenantId: event.tenant_id,
+      userId: a.assignee_id,
+      template: 'ASSIGNMENT_CANCELLED',
+      dedupeKey: `assignment.cancelled:${event.aggregate_id}`,
+      data: { learnerName: a.full_name, bundleTitle: a.bundle_title, reassigned: !!(event.payload as { replacedBy?: string | null }).replacedBy },
+    });
+  }
+
+  /** The result of a data purge, to the person who started it. */
+  private async onPurgeFinished(tenantId: string, jobId: string): Promise<void> {
+    const j = await this.db
+      .selectFrom('purge_jobs as j')
+      .innerJoin('users as u', 'u.id', 'j.requested_by')
+      .select(['j.requested_by', 'j.data_class', 'j.cutoff_date', 'j.status', 'j.deleted_row_count', 'j.archive_file_name', 'u.full_name'])
+      .where('j.id', '=', jobId)
+      .where('j.tenant_id', '=', tenantId)
+      .executeTakeFirst();
+    if (!j || (j.status !== 'COMPLETED' && j.status !== 'FAILED')) return;
+    await this.queue({
+      tenantId,
+      userId: j.requested_by,
+      template: 'PURGE_FINISHED',
+      dedupeKey: `purge-finished:${jobId}`,
+      data: {
+        name: j.full_name,
+        dataClass: RETENTION_DATA_CLASS_LABELS[j.data_class as RetentionDataClass] ?? j.data_class,
+        cutoffDate: dateOnly(j.cutoff_date),
+        completed: j.status === 'COMPLETED',
+        deletedRows: Number(j.deleted_row_count ?? 0),
+        archiveFileName: j.archive_file_name,
       },
     });
   }
