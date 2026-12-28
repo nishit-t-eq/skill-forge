@@ -365,6 +365,8 @@ The **Reports & Exports** page and the Weekly Matrix **Export** button (ADR-019,
 - `GET /api/v1/reports/<report>/export?format=csv|xlsx|pdf&<filters>`: the whole report as a file. Needs `report:export`.
 - `GET /api/v1/my/transcript/pdf` (own) and `GET /api/v1/people/<id>/transcript/pdf` (needs `report:export` and the person in
   scope, else 404): one person's training transcript. Drawn at each download, not stored.
+- `GET /api/v1/my/attempts/<id>/pdf` (own) and `GET /api/v1/reviews/<attemptId>/pdf` (whoever may open that review): one
+  attempt's summary, without questions and answers. Drawn at each download, not stored.
 - `<report>` is `employee-progress`, `bench-utilization`, `course-effectiveness`, `certificate-register`,
   `audit-log`, `integrity-review`, `activity`, or `weekly-matrix` (export only). The audit log also needs `audit:read` with company-wide access,
   and the certificate register `certificate:register`; without them the report answers 404.
@@ -376,6 +378,7 @@ The **Reports & Exports** page and the Weekly Matrix **Export** button (ADR-019,
 |---|---|---|
 | A report or the Weekly Matrix downloaded | `report.export` (record type `report`, record ID = report name) | report, title, format, filters, row count. Never row data. |
 | A training transcript downloaded | `report.export` (record ID `transcript`) | the same; the filters hold the person's ID and name, the row count is the number of courses |
+| An attempt summary downloaded | `report.export` (record ID `attempt-summary`) | the same; the filters hold the attempt ID and the person's ID and name. Never the result |
 
 The entry is written when the download starts, after the row limit check. A download that is refused (too many rows,
 bad filters, no access) writes no `report.export` entry. To see who downloaded what:

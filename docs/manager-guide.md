@@ -108,7 +108,8 @@ through, so they take it again.
    - the timeline: when each event happened, and for how long;
    - whether the recorded history is complete and unchanged (if not, treat the events with care);
    - the answers.
-   Talk to the person if something is unclear.
+   Talk to the person if something is unclear. **Download summary** gives a PDF of the result, the integrity details
+   and the decisions, without the answers.
 3. Choose an action and write a note of at least 10 characters saying what you checked and why:
    - **Approve pass** (only when the score reached the pass mark, or for a held SCORM pass): the course is passed and
      the certificate issued.

@@ -158,6 +158,8 @@ describe('review queue and review screen', () => {
     expect(await screen.findByRole('heading', { name: 'TOMAS LINDQVIST: Data Protection Exam' })).toBeInTheDocument();
     expect(screen.getByRole('row', { name: /Tried to paste 1 25/ })).toBeInTheDocument();
     expect(screen.getByText('The recorded history is complete and unchanged.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Download summary' }));
+    await waitFor(() => expect(fetchMock.mock.calls.map(([u]) => String(u))).toContain(`/api/v1/reviews/${A}/pdf`));
     expect(screen.getByText(/cannot see a second device/)).toBeInTheDocument();
     expect(within(screen.getByRole('list', { name: 'Recorded events' })).getByText('240 characters')).toBeInTheDocument();
     expect(screen.getByText('1 of 3')).toBeInTheDocument();

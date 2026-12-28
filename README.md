@@ -230,6 +230,9 @@ Passing a course can give the employee a certificate (ADR-018).
   and certificate numbers; courses marked complete by hand say *Marked complete by L&D*. Everyone downloads their
   own in **My Learning**; managers (their direct reports), L&D Admins, Super Admins and Auditors (everyone) use
   **Transcript** on the Assignments page, and admins also **Download transcript** in the People panel.
+- **Attempt summary** (spec 10.3): **Download summary** on a finished attempt's result page gives a PDF with the
+  result, score, points and grading feedback; under review it says only that. Reviewers get their own version on the
+  review page, with integrity details and decisions. Neither holds questions, answers or correct answers.
 - **Certificates** page (L&D Admin, Super Admin, Auditor; managers see their own team): every certificate, with
   filters for status, course and person, and **Download PDF**. L&D Admins and Super Admins can **Revoke** one:
   they give a reason and type `REVOKE` to confirm. The reason goes to the audit log.

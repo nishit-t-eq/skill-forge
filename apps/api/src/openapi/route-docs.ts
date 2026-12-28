@@ -407,6 +407,12 @@ export const ROUTE_DOCS: Record<string, RouteDoc> = {
       'Optional body `{ sessionId, mobile }`. A proctored exam needs `sessionId` (a UUID the exam tab keeps for its life) and a desktop or laptop: a phone or tablet (the `mobile` flag, the `Sec-CH-UA-Mobile` hint or the user agent) gets 422 `DESKTOP_REQUIRED`. Another tab holding the exam gets 409 `DUPLICATE_SESSION` (recorded on the attempt); without Redis the start answers 503 `EXAM_LOCK_UNAVAILABLE`.',
   },
   'GET /api/v1/my/attempts/{id}': { summary: 'One of my test attempts' },
+  'GET /api/v1/my/attempts/{id}/pdf': {
+    summary: 'Download a summary of my attempt as PDF',
+    description:
+      'Result, score, points and, for graded written work, the feedback. While the result is held it says so and gives no score. Never holds questions or answers. 409 `ATTEMPT_NOT_FINISHED` before it is handed in. Recorded in the audit log.',
+    response: { contentType: 'application/pdf', description: 'The summary, as an attachment.' },
+  },
   'PUT /api/v1/my/attempts/{id}/answers/{questionKey}': {
     summary: 'Save an answer',
     description: 'For a proctored attempt, send the tab’s session id in the `X-Exam-Session` header.',
@@ -603,6 +609,11 @@ export const ROUTE_DOCS: Record<string, RouteDoc> = {
   'GET /api/v1/reviews/{attemptId}': {
     summary: 'One flagged attempt with its evidence',
     description: 'Events, a summary per rule, the hash chain check, the answers and every decision.',
+  },
+  'GET /api/v1/reviews/{attemptId}/pdf': {
+    summary: 'Download a review as PDF',
+    description: 'For anyone who may open the review: result, final points, integrity details and decisions. Never holds questions or answers. Recorded in the audit log.',
+    response: { contentType: 'application/pdf', description: 'The summary, as an attachment.' },
   },
   'POST /api/v1/reviews/{attemptId}/decision': {
     summary: 'Decide on a flagged attempt, or add a note',

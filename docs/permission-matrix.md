@@ -274,6 +274,7 @@ Every route of the API, grouped by what it needs. Paths start with `/api/v1` exc
 - `GET /api/v1/my/attempts/{id}/files/{fileId}`
 - `DELETE /api/v1/my/attempts/{id}/files/{fileId}`
 - `POST /api/v1/my/attempts/{id}/heartbeat`
+- `GET /api/v1/my/attempts/{id}/pdf`
 - `POST /api/v1/my/attempts/{id}/submit`
 - `POST /api/v1/my/attempts/{id}/take-over`
 - `GET /api/v1/my/enrollments/{id}`
@@ -322,6 +323,7 @@ Every route of the API, grouped by what it needs. Paths start with `/api/v1` exc
 - `GET /api/v1/reviews/summary`
 - `GET /api/v1/reviews/{attemptId}`
 - `GET /api/v1/reviews/{attemptId}/files/{fileId}`
+- `GET /api/v1/reviews/{attemptId}/pdf`
 
 **`user:manage`**
 

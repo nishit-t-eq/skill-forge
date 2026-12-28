@@ -4,11 +4,11 @@ import type { Actor, RequestMeta } from '../../common/actor';
 import { clock } from '../../common/clock';
 import { companyTimeZone, todayInZone } from '../../common/company-time';
 import { AppError } from '../../common/errors';
+import { pdfExportAudit } from '../../common/export-audit';
 import { fileNamePart, pdfDate, PdfSheet, type PdfFile, type SheetCell, type SheetColumn } from '../../common/pdf/pdf-sheet';
 import { toUowActor, UnitOfWork } from '../../common/unit-of-work';
 import { DB } from '../../db/database';
 import { ScopeService } from '../iam/scope.service';
-import { REPORT_EXPORT_AUDIT_ACTION } from './reports.service';
 
 const TITLE = 'Training transcript';
 const hours = (n: number) => `${roundHours(n)}h`;
@@ -64,12 +64,7 @@ export class TranscriptService {
       this.db.selectFrom('users').select('full_name').where('id', '=', actor.userId).executeTakeFirst(),
     ]);
     await this.uow.run(toUowActor(actor), meta, (ctx) =>
-      ctx.audit({
-        action: REPORT_EXPORT_AUDIT_ACTION,
-        resourceType: 'report',
-        resourceId: 'transcript',
-        details: { report: 'transcript', title: TITLE, format: 'pdf', filters: { personId, person: person.full_name }, rowCount: rows.length },
-      }),
+      ctx.audit(pdfExportAudit('transcript', TITLE, { personId, person: person.full_name }, rows.length)),
     );
 
     const now = clock.now();

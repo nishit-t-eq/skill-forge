@@ -11,6 +11,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, CircleCheck, Info, Link2, Link2Off, TriangleAlert } from 'lucide-react';
 import { useId, useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { PdfButton } from '@/components/PdfButton';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { cx } from '@/components/ui/cx';
@@ -116,6 +117,9 @@ export function ReviewDetailPage() {
         <StatusPill status={d.status} />
         {d.overdue && <Pill tone="review">Waiting 3+ days</Pill>}
         {d.noManager && <Pill tone="neutral">No manager</Pill>}
+        <PdfButton size="sm" className="ml-auto" path={`/reviews/${d.attemptId}/pdf`} fallbackName="attempt-summary.pdf">
+          Download summary
+        </PdfButton>
       </header>
 
       <div className="grid gap-4 xl:grid-cols-[1fr_24rem]">
