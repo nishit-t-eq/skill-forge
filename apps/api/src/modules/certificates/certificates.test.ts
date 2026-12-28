@@ -1,5 +1,6 @@
 import type { CertificatePayload } from '@skillforge/shared';
 import { describe, expect, it } from 'vitest';
+import { readPdf } from '../../test/read-pdf';
 import { canonicalJson } from '../../common/canonical-json';
 import { checkSignature, signingKeyId, signPayload } from './certificate-signing';
 import { InternalPdfExporter, OpenBadgeV3Exporter, type CertificateEntity } from './exporters';
@@ -112,5 +113,22 @@ describe('PDF exporter', () => {
     const text = out.buffer.toString('latin1');
     expect(text.startsWith('%PDF-')).toBe(true);
     expect(text).toMatch(/\/MediaBox \[0 0 841\.89 595\.28\]/);
+  });
+
+  it('prints names and titles in Hindi and Gujarati (TD-RC2)', async () => {
+    const generate = (full_name: string, course_title: string) =>
+      new InternalPdfExporter().generate({ ...entity, payload: { ...payload, recipient: { ...payload.recipient, full_name }, achievement: { ...payload.achievement, course_title } } });
+    const hindi = readPdf((await generate('श्रीकृष्ण चतुर्वेदी', 'कार्यस्थल सुरक्षा')).buffer).text.split('\n');
+    expect(hindi).toEqual(expect.arrayContaining(['श्रीकृष्ण चतुर्वेदी', 'कार्यस्थल सुरक्षा', payload.credential_uuid, 'Issued on 16 December 2026   ·   Valid until 16 December 2027']));
+    const gujarati = readPdf((await generate('જીજ્ઞેશ બ્રહ્મભટ્ટ', 'Security Awareness')).buffer).text.split('\n');
+    expect(gujarati).toEqual(expect.arrayContaining(['જીજ્ઞેશ બ્રહ્મભટ્ટ', 'Security Awareness']));
+  });
+
+  it('is one page, small, and the same file each time it is downloaded', async () => {
+    const exporter = new InternalPdfExporter();
+    const [a, b] = [await exporter.generate(entity), await exporter.generate(entity)];
+    expect(a.buffer.equals(b.buffer)).toBe(true);
+    expect(readPdf(a.buffer).pages).toBe(1);
+    expect(a.buffer.length).toBeLessThan(40_000);
   });
 });

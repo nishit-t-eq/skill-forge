@@ -326,8 +326,9 @@ The **Weekly Matrix** toolbar has an **Export** button: the week and filters on 
 - **PDF** files start with the report title, when and by whom it was run (UTC), the filters and the row count;
   the table repeats its header row on every page, and each page ends with "SkillForge" and the page number. Reports
   with more than six columns use landscape pages and show the main columns only; the PDF says so, and the full set
-  is in the CSV and Excel files. Long text is shortened to two lines. The PDF uses the standard PDF fonts, which
-  cover Western European letters; other letters show as `?` (use CSV or Excel for those).
+  is in the CSV and Excel files. Long text is shortened to two lines. Names and titles print in
+  Latin, Greek, Cyrillic, Devanagari (Hindi, Marathi) and Gujarati letters, on certificates too; letters of other
+  scripts show as `?` (use CSV or Excel for those).
 - *Time spent* is measured from the start to the hand-in of test attempts and from the time SCORM courses report;
   Homework is not measured. *Active learners* are people who started an attempt, saved an answer or whose SCORM
   course saved progress in the period.

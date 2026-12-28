@@ -1,7 +1,8 @@
 import { pdfLayout, roundHours, type ReportCell, type ReportColumn, type ReportRow } from '@skillforge/shared';
 import type { Writable } from 'node:stream';
 import PDFDocument from 'pdfkit';
-import { PDF_FONTS } from '../certificates/exporters';
+import { PDF_OPTIONS } from '../../common/pdf/pdf-fonts';
+import { PdfText } from '../../common/pdf/pdf-text';
 import { drained, type WorkbookSummary } from './export-writers';
 
 /**
@@ -18,7 +19,6 @@ const HEADER_H = 100;
 /** Space kept free at the bottom of each page for the footer. */
 const FOOTER_H = 44;
 const FONT_SIZE = 7.5;
-const LINE_GAP = 1.5;
 const PAD = 3;
 /** Header row and data rows: two lines of text plus padding. */
 const ROW_H = 28;
@@ -54,21 +54,8 @@ export function pdfPageCount(rows: number, landscape: boolean): number {
   return rows <= first ? 1 : 1 + Math.ceil((rows - first) / other);
 }
 
-/** Characters beyond Latin-1 that the standard fonts' encoding (Windows-1252) still has. */
-const WIN_ANSI_EXTRA = new Set('€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ');
-
-/** Text the standard fonts can draw: line breaks become spaces, other characters they lack become "?". */
-export function pdfSafe(text: string): string {
-  let out = '';
-  for (const ch of text.length > MAX_CELL_CHARS ? `${text.slice(0, MAX_CELL_CHARS)}…` : text) {
-    const code = ch.codePointAt(0)!;
-    if (ch === '\n' || ch === '\r' || ch === '\t') out += ' ';
-    else if (code < 0x20 || (code >= 0x7f && code < 0xa0)) continue;
-    else if (code <= 0xff || WIN_ANSI_EXTRA.has(ch)) out += ch;
-    else out += '?';
-  }
-  return out;
-}
+/** Cuts very long text before it is measured; PdfText takes care of letters and line breaks. */
+const shorten = (text: string): string => (text.length > MAX_CELL_CHARS ? `${text.slice(0, MAX_CELL_CHARS)}…` : text);
 
 /** A cell as the PDF shows it: hours as "4h", percentages with "%", times as `YYYY-MM-DD HH:MM` UTC. */
 export function pdfCell(column: ReportColumn, value: ReportCell): string {
@@ -79,7 +66,7 @@ export function pdfCell(column: ReportColumn, value: ReportCell): string {
     return String(value);
   }
   if (column.kind === 'datetime' && !Number.isNaN(Date.parse(value))) return new Date(value).toISOString().slice(0, 16).replace('T', ' ');
-  return pdfSafe(value);
+  return shorten(value);
 }
 
 /** Column widths from the kind and, for text, the length of the label and the first rows. */
@@ -110,6 +97,7 @@ export async function writePdf(out: Writable, summary: WorkbookSummary, allColum
   const { columns, landscape } = layout;
   const { w, h } = pageSize(landscape);
   const doc = new PDFDocument({
+    ...PDF_OPTIONS,
     size: 'A4',
     layout: landscape ? 'landscape' : 'portrait',
     // No bottom margin: pages are added here, never by pdfkit when text nears the footer.
@@ -124,6 +112,7 @@ export async function writePdf(out: Writable, summary: WorkbookSummary, allColum
   // Handled below with await; this keeps an early error from becoming an unhandled rejection.
   ended.catch(() => undefined);
   doc.pipe(out, { end: false });
+  const text = new PdfText(doc);
 
   const tableW = w - 2 * MARGIN;
   const bottom = h - FOOTER_H;
@@ -132,24 +121,19 @@ export async function writePdf(out: Writable, summary: WorkbookSummary, allColum
   let widths: number[] = [];
 
   const footer = () => {
-    doc.font(PDF_FONTS.regular).fontSize(8).fillColor(MUTED);
-    doc.text('SkillForge', MARGIN, h - 28, { width: tableW / 2, lineBreak: false });
-    doc.text(`Page ${page}`, MARGIN + tableW / 2, h - 28, { width: tableW / 2, align: 'right', lineBreak: false });
+    text.draw('SkillForge', MARGIN, h - 30, { size: 8, color: MUTED, width: tableW / 2 });
+    text.draw(`Page ${page}`, MARGIN + tableW / 2, h - 30, { size: 8, color: MUTED, width: tableW / 2, align: 'right' });
   };
 
-  const cellText = (text: string, x: number, top: number, width: number, align: 'left' | 'right', bold: boolean) => {
-    doc
-      .font(bold ? PDF_FONTS.bold : PDF_FONTS.regular)
-      .fontSize(FONT_SIZE)
-      .fillColor(INK)
-      .text(text, x + PAD, top + PAD, { width: width - 2 * PAD, height: ROW_H - 2 * PAD, ellipsis: true, lineGap: LINE_GAP, align });
+  const cellText = (value: string, x: number, top: number, width: number, align: 'left' | 'right', bold: boolean) => {
+    if (value) text.draw(value, x + PAD, top + PAD, { size: FONT_SIZE, bold, color: INK, width: width - 2 * PAD, align, maxLines: 2 });
   };
 
   const headerRow = () => {
     doc.rect(MARGIN, y, tableW, ROW_H).fill(HEAD_FILL);
     let x = MARGIN;
     columns.forEach((c, i) => {
-      cellText(pdfSafe(c.label), x, y, widths[i]!, NUMERIC.has(c.kind) ? 'right' : 'left', true);
+      cellText(c.label, x, y, widths[i]!, NUMERIC.has(c.kind) ? 'right' : 'left', true);
       x += widths[i]!;
     });
     y += ROW_H;
@@ -173,23 +157,15 @@ export async function writePdf(out: Writable, summary: WorkbookSummary, allColum
 
   // ---- First page: the report header ----
   const filters = summary.filters.length ? summary.filters.map((f) => `${f.label}: ${f.value}`).join('  ·  ') : 'None';
-  doc.font(PDF_FONTS.bold).fontSize(15).fillColor(INK).text(pdfSafe(summary.title), MARGIN, MARGIN, { width: tableW, lineBreak: false, ellipsis: true });
+  text.draw(summary.title, MARGIN, MARGIN - 2, { size: 15, bold: true, color: INK, width: tableW, maxLines: 1 });
   const ran = summary.generatedAt.toISOString().slice(0, 16).replace('T', ' ');
   const rowsText = `${summary.rowCount.toLocaleString('en-US')} row${summary.rowCount === 1 ? '' : 's'}`;
-  doc
-    .font(PDF_FONTS.regular)
-    .fontSize(8.5)
-    .fillColor(MUTED)
-    .text(pdfSafe(`Run ${ran} UTC by ${summary.generatedBy}  ·  ${rowsText}`), MARGIN, MARGIN + 24, { width: tableW, height: 12, ellipsis: true });
-  doc.text(pdfSafe(`Filters: ${filters}`), MARGIN, MARGIN + 38, { width: tableW, height: 34, ellipsis: true });
+  const small = { size: 8.5, color: MUTED, width: tableW };
+  text.draw(`Run ${ran} UTC by ${summary.generatedBy}  ·  ${rowsText}`, MARGIN, MARGIN + 23, { ...small, maxLines: 1 });
+  text.draw(`Filters: ${filters}`, MARGIN, MARGIN + 37, { ...small, maxLines: 3 });
   if (layout.omitted > 0) {
-    doc
-      .font(PDF_FONTS.bold)
-      .text(`This PDF shows ${columns.length} of ${allColumns.length} columns. The full set is in the CSV and Excel files.`, MARGIN, MARGIN + 74, {
-        width: tableW,
-        height: 12,
-        ellipsis: true,
-      });
+    const note = `This PDF shows ${columns.length} of ${allColumns.length} columns. The full set is in the CSV and Excel files.`;
+    text.draw(note, MARGIN, MARGIN + 74, { ...small, bold: true, maxLines: 1 });
   }
   y = MARGIN + HEADER_H;
 
@@ -219,6 +195,8 @@ export async function writePdf(out: Writable, summary: WorkbookSummary, allColum
       headerRow();
       // The finished page is now in the response's buffer: wait until the client has taken it.
       if (out.writableNeedDrain) await drained(out);
+      // Drawing keeps the processor busy: let other requests in between pages.
+      await new Promise((resolve) => setImmediate(resolve));
     }
     dataRow(row, count);
     count++;
@@ -235,7 +213,7 @@ export async function writePdf(out: Writable, summary: WorkbookSummary, allColum
     if (out.destroyed) await iterator.return?.();
   }
   if (count === 0) {
-    doc.font(PDF_FONTS.regular).fontSize(9).fillColor(MUTED).text('No rows match these filters.', MARGIN, y + 8, { width: tableW });
+    text.draw('No rows match these filters.', MARGIN, y + 8, { size: 9, color: MUTED, width: tableW });
   }
   footer();
   if (out.destroyed) {
