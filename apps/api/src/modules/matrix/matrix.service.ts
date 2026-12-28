@@ -53,7 +53,7 @@ export class MatrixService {
     const view = await this.range(actor, query, weekDays(weekStart), today);
     const missing = await this.work.missing(actor.tenantId, view.rows.map((r) => r.user.id), [weekStart]);
     const rows = view.rows.map((r) => ({ ...r, ...missing(r.user.id, weekStart) }));
-    return { weekStart, ...view, rows, trackerSyncOn: this.work.syncOn };
+    return { weekStart, ...view, rows, trackerSyncOn: await this.work.syncOn(actor.tenantId) };
   }
 
   /** The people and days behind every matrix view (Week, Month and the person overview, ADR-035). */

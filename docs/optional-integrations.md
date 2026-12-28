@@ -146,7 +146,7 @@ After changing the settings file, restart: `systemctl restart skillforge-api ski
   - If the settings are incomplete, sign-in fails closed: only local accounts and Super Admin break-glass work.
   - When the tracker cannot be reached, people see "Sign-in is not available right now because the resource tracker
     cannot be reached. Try again in a few minutes." Only Super Admins can then sign in with their SkillForge password
-    (break-glass, audited and logged). A "wrong password" answer, or the tracker's limit for that email, never falls
+    (break-glass, audited and logged, and emailed to every Super Admin when email is on). A "wrong password" answer, or the tracker's limit for that email, never falls
     back to the SkillForge password.
   - **Local accounts**: a Super Admin can mark a person (for example an admin with no tracker account) as local on the
     panel, with a temporary password in the same step. They sign in with their SkillForge password and the tracker is

@@ -2,6 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { addDays, type WorkMissing } from '@skillforge/shared';
 import { CONFIG, type AppConfig } from '../../config/config';
 import { DB } from '../../db/database';
+import { isTrackerCompany } from '../integrations/tracker/tracker-company';
 import { trackerSettings } from '../integrations/tracker/tracker-settings';
 
 export type MissingLookup = (userId: string, weekStart: string) => { workMissing?: WorkMissing };
@@ -12,17 +13,22 @@ export type MissingLookup = (userId: string, weekStart: string) => { workMissing
  */
 @Injectable()
 export class MatrixWorkData {
-  readonly syncOn: boolean;
+  private readonly tracker: ReturnType<typeof trackerSettings>;
 
   constructor(
     @Inject(DB) private readonly db: DB,
     @Inject(CONFIG) config: AppConfig,
   ) {
-    this.syncOn = trackerSettings(config).sync === 'on';
+    this.tracker = trackerSettings(config);
+  }
+
+  /** Only for the tracker's company: another company's work never comes from the tracker (security review H3). */
+  async syncOn(tenantId: string): Promise<boolean> {
+    return this.tracker.sync === 'on' && isTrackerCompany(this.db, this.tracker.emailDomain, tenantId);
   }
 
   async missing(tenantId: string, userIds: readonly string[], weekStarts: readonly string[]): Promise<MissingLookup> {
-    if (!this.syncOn || userIds.length === 0 || weekStarts.length === 0) return () => ({});
+    if (userIds.length === 0 || weekStarts.length === 0 || !(await this.syncOn(tenantId))) return () => ({});
     const first = weekStarts[0]!;
     const last = weekStarts[weekStarts.length - 1]!;
     const [matched, written, windows] = await Promise.all([

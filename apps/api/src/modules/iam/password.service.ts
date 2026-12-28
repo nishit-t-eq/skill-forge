@@ -266,7 +266,12 @@ export class PasswordService {
       throw new AppError(503, 'TRACKER_UNAVAILABLE', TRACKER_UNAVAILABLE);
     }
     this.logger.warn(`Break-glass sign-in by Super Admin ${user.id}: the tracker could not be used (${trackerError})`);
-    return this.localSignIn(user, password, meta, 'auth.login.break_glass', details, check);
+    const signIn = await this.localSignIn(user, password, meta, 'auth.login.break_glass', details, check);
+    // The worker emails every Super Admin.
+    await this.uow.run({ tenantId: user.tenant_id, userId: user.id, email: user.email }, meta, (ctx) =>
+      ctx.emit({ aggregateType: 'user', aggregateId: user.id, eventType: 'auth.break_glass_used', payload: { trackerError } }),
+    );
+    return signIn;
   }
 
   /** Refuses sign-in until a Super Admin confirms the new tracker person; ends the account's sessions. */

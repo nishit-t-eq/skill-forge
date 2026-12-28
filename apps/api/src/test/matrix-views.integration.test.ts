@@ -293,6 +293,17 @@ describe('matrix with the resource tracker sync on', () => {
     expect((await weekly('2027-03-01')).workMissing).toBe('NOT_SYNCED');
   });
 
+  it('says nothing about the tracker to a company that is not the tracker’s (security review H3)', async () => {
+    await db.updateTable('tenants').set({ primary_domain: 'other-company.test' }).execute();
+    try {
+      const month = (await get(MONTH)).body as MonthlyMatrixResponse;
+      expect(month.trackerSyncOn).toBe(false);
+      expect(month.rows.flatMap((r) => r.weeks).some((w) => w.workMissing)).toBe(false);
+    } finally {
+      await db.updateTable('tenants').set({ primary_domain: DEMO_DOMAIN }).execute();
+    }
+  });
+
   it('puts bookings, holds and leave in the overview, and marks the weeks past the loaded ones', async () => {
     const body = (await get(`/api/v1/matrix/people/${users.ravi}/overview?weeks=10`)).body as PersonOverview;
     expect(body.projects).toEqual([{ title: 'Atlas', hours: 20, from: '2026-12-14', to: '2026-12-18', days: 5 }]);

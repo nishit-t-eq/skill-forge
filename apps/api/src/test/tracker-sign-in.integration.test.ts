@@ -1,3 +1,4 @@
+import { EmailNotifier } from '../modules/notifications/email-notifier';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -160,6 +161,17 @@ describe('sign-in with the resource tracker password (ADR-034)', () => {
     expect(entries).toHaveLength(breakGlassBefore + 1);
     expect(entries.at(-1)!.details).toMatchObject({ breakGlass: true, trackerError: 'unavailable' });
     expect(logs.some((l) => l.includes('Break-glass sign-in by Super Admin'))).toBe(true);
+    // Every active Super Admin gets one email, even with training emails turned off; a replayed event sends no second one.
+    await db.updateTable('users').set({ email_notifications: 0 }).where('id', '=', users.admin!).execute();
+    const event = await db.selectFrom('domain_events').selectAll().where('event_type', '=', 'auth.break_glass_used').orderBy('id', 'desc').executeTakeFirstOrThrow();
+    const notifier = new EmailNotifier(db, { enabled: true, appBaseUrl: 'https://skillforge.skillforge.test', maxPerMinute: 20, secrets: [] }, { send: async () => undefined });
+    await notifier.handleEvent(event);
+    await notifier.handleEvent(event);
+    const mails = await db.selectFrom('email_notifications').select(['user_id', 'status', 'data']).where('template', '=', 'BREAK_GLASS_USED').execute();
+    expect(mails.find((m) => m.user_id === users.admin)).toMatchObject({ status: 'PENDING', data: { ownAccount: true } });
+    expect(new Set(mails.map((m) => m.user_id)).size).toBe(mails.length);
+    expect(JSON.stringify(mails)).not.toContain(ADMIN_LOCAL);
+    await db.updateTable('users').set({ email_notifications: 1 }).where('id', '=', users.admin!).execute();
     // A wrong local password still counts toward the lockout, but answers like everyone else (review L1).
     const wrong = await signIn(at('admin'), 'wrong-guess-local').expect(503);
     const other = await signIn(at('lnd'), LND_LOCAL).expect(503);

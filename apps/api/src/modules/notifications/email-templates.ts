@@ -47,6 +47,8 @@ export interface TemplateData {
   REVIEW_DECIDED: { learnerName: string; courseTitle: string; attemptNumber: number; outcome: 'PASSED' | 'NOT_PASSED' | 'TRY_AGAIN' | 'RETURNED'; canTryAgain: boolean; changed: boolean };
   /** To the person who started the purge (ADR-022). */
   PURGE_FINISHED: { name: string; dataClass: string; cutoffDate: string; completed: boolean; deletedRows: number; archiveFileName: string | null };
+  /** To every other Super Admin when one signs in without the tracker during an outage (ADR-034). */
+  BREAK_GLASS_USED: { name: string; adminName: string; at: string; ownAccount: boolean };
   TEST: { name: string };
 }
 
@@ -122,6 +124,8 @@ const REVIEW_FOOTER =
 
 const PURGE_FOOTER =
   'You get this email because you started this data purge in SkillForge. To stop these emails, open SkillForge, choose Notifications at the top of the page and turn off "Email me about my training".';
+
+const SECURITY_FOOTER = 'You get this email because you are a Super Admin in SkillForge. It is a security message, so it cannot be turned off.';
 
 const dateOrNone = (d: string | null) => (d ? formatEmailDate(d) : 'none');
 const hoursOrNone = (h: number | null) => (h === null ? 'none' : String(h));
@@ -328,6 +332,24 @@ export function renderEmail<T extends EmailTemplate>(template: T, data: Template
         { kind: 'link', label: 'Open Integrations & Retention', url: `${base}/integrations` },
       ];
       return build(`Data purge ${d.completed ? 'finished' : 'failed'}: ${d.dataClass}`, blocks, PURGE_FOOTER);
+    }
+    case 'BREAK_GLASS_USED': {
+      const d = data as TemplateData['BREAK_GLASS_USED'];
+      const blocks: Block[] = [
+        { kind: 'p', text: `Hello ${d.name},` },
+        {
+          kind: 'p',
+          text: `${d.ownAccount ? 'Your account' : `${d.adminName}, a Super Admin,`} signed in to SkillForge with a SkillForge password on ${d.at}, because the resource tracker could not check passwords.`,
+        },
+        {
+          kind: 'p',
+          text: d.ownAccount
+            ? 'If this was you, there is nothing to do. If it was not you, tell another Super Admin at once and change your SkillForge password.'
+            : 'If you expected this, there is nothing to do. If not, ask them, and deactivate the account on the People page if it was not them.',
+        },
+        { kind: 'link', label: 'Open SkillForge', url: base },
+      ];
+      return build(`Emergency sign-in used: ${d.adminName}`, blocks, SECURITY_FOOTER);
     }
     case 'TEST': {
       const d = data as TemplateData['TEST'];

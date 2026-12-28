@@ -14,6 +14,7 @@ export const EMAIL_TEMPLATES = [
   'GRADING_NEEDED',
   'REVIEW_DECIDED',
   'PURGE_FINISHED',
+  'BREAK_GLASS_USED',
   'TEST',
 ] as const;
 export type EmailTemplate = (typeof EMAIL_TEMPLATES)[number];
@@ -39,6 +40,7 @@ export const EMAIL_TEMPLATE_LABELS: Record<EmailTemplate, string> = {
   GRADING_NEEDED: 'Work ready to grade (manager)',
   REVIEW_DECIDED: 'Result after a review or grading',
   PURGE_FINISHED: 'Data purge finished or failed',
+  BREAK_GLASS_USED: 'Emergency sign-in used (Super Admins)',
   TEST: 'Test email',
 };
 
@@ -49,6 +51,9 @@ export const EMAIL_SKIP_REASON_LABELS: Record<EmailSkipReason, string> = {
   NO_EMAIL: 'No email address',
   NO_LONGER_NEEDED: 'No longer needed: changed back or cancelled before it was sent',
 };
+
+/** Security alerts: sent even to people who turned off "Email me about my training". */
+export const ALWAYS_SENT_EMAILS: readonly EmailTemplate[] = ['BREAK_GLASS_USED'];
 
 /** Tries per email before it is marked FAILED, and the wait in minutes after each failed try (about an hour in all). */
 export const EMAIL_MAX_TRIES = 5;

@@ -51,7 +51,7 @@ export class MatrixViewsService {
         weeks: weekCells(weeks, r.days, r.hasOverdue, today).map((w) => ({ ...w, ...missing(r.user.id, w.weekStart) })),
       })),
       filters: view.filters,
-      trackerSyncOn: this.work.syncOn,
+      trackerSyncOn: await this.work.syncOn(actor.tenantId),
       ...(view.trackerData ? { trackerData: view.trackerData } : {}),
     };
   }
@@ -75,7 +75,7 @@ export class MatrixViewsService {
       ...overviewItems(row.days),
       training,
       totals: summarizeWeek(row.days),
-      trackerSyncOn: this.work.syncOn,
+      trackerSyncOn: await this.work.syncOn(actor.tenantId),
       ...(view.trackerData ? { trackerData: view.trackerData } : {}),
     };
   }

@@ -625,7 +625,8 @@ At start the worker logs `email notifications on` with host, port and limit, or 
 
 **How it works**
 - Events from the outbox (`assignment.created`, `assignment.updated`, `assignment.cancelled`, `certificate.issued`,
-  `attempt.flagged`, `attempt.grading`, `review.decided`, `review.overridden`, `retention.purge_finished`) and an hourly due-date check become rows in
+  `attempt.flagged`, `attempt.grading`, `review.decided`, `review.overridden`, `retention.purge_finished`,
+  `auth.break_glass_used`) and an hourly due-date check become rows in
   `email_notifications`, one per dedupe key (`assignment.created:<assignment>`, `certificate.issued:<certificate>`,
   `due-soon:<assignment>`, `overdue:<assignment>`, `overdue-manager:<assignment>`). A restart or a replayed event
   never queues a second email.
@@ -1678,7 +1679,9 @@ SELECT email FROM users WHERE local_sign_in = 1;
 ```
 Sign-in failures are `auth.sign_in_failed` with `method: tracker` and a reason (`wrong_password`, `no_account`,
 `tracker_unavailable`, `tracker_inactive`, `tracker_must_change`, `tracker_rate_limited`, `tracker_person_changed`, …).
-Break-glass sign-ins are `auth.login.break_glass` with `breakGlass: true` and a warning in the API log. No password is
+Break-glass sign-ins are `auth.login.break_glass` with `breakGlass: true` and a warning in the API log. When email is on,
+every active Super Admin also gets an email, at most one an hour for each person who signs in this way. It is a security
+message, so turning off training emails does not stop it. No password is
 ever written to a log, the database or the audit trail.
 
 **Known limits** (ADR-034): a password changed in the tracker does not end SkillForge sessions (they end within the
