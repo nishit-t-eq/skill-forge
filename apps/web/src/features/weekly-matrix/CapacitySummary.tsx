@@ -24,7 +24,7 @@ export function CapacitySummary({ summary }: { summary: MatrixSummary }) {
 }
 
 function SummaryLabel({ summary }: { summary: MatrixSummary }) {
-  if (summary.label === 'Public holidays') return <span className="text-xs italic text-fg-muted">{summary.label}</span>;
+  if (summary.label === 'Public holidays' || summary.label === 'On leave' || summary.label === 'Leave and public holidays') return <span className="text-xs italic text-fg-muted">{summary.label}</span>;
   if (summary.label.startsWith('Fully ')) {
     return (
       <span

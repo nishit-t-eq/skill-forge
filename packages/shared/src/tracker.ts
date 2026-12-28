@@ -40,6 +40,9 @@ export const TRACKER_PROBLEM_KINDS = [
   'DUPLICATE_HOLIDAY',
   'TRAINING_ON_NEW_HOLIDAY',
   'WEEK_FAILED',
+  'TRACKER_PERSON_CHANGED',
+  'SESSIONS_NOT_ENDED',
+  'LINKED_PERSON_INACTIVE',
 ] as const;
 export type TrackerProblemKind = (typeof TRACKER_PROBLEM_KINDS)[number];
 
@@ -59,7 +62,13 @@ export const TRACKER_PROBLEM_TITLES: Record<TrackerProblemKind, string> = {
   DUPLICATE_HOLIDAY: 'Two holidays on one date in the tracker',
   TRAINING_ON_NEW_HOLIDAY: 'Training planned on a new holiday',
   WEEK_FAILED: 'A week could not be saved',
+  TRACKER_PERSON_CHANGED: 'A different tracker person now has this email or employee ID',
+  SESSIONS_NOT_ENDED: 'Sessions could not be ended (tried again at the next run)',
+  LINKED_PERSON_INACTIVE: 'Their tracker record was deactivated, deleted or no longer matches',
 };
+
+/** Why the safety brake held a run back (security review M4, M5). */
+export type TrackerBrakeKind = 'PEOPLE' | 'MATCHING' | 'BOOKINGS' | 'HOLIDAYS';
 
 export interface TrackerProblem {
   kind: TrackerProblemKind;
@@ -85,6 +94,8 @@ export interface TrackerRunSummary {
   counts: Record<string, number>;
   problemCount: number;
   error: string | null;
+  /** Set on held-back runs. */
+  brakeKind: TrackerBrakeKind | null;
 }
 
 export interface TrackerHolidayComparison {
@@ -104,7 +115,21 @@ export interface TrackerSyncStateView {
   consecutiveFailures: number;
   /** Three or more runs in a row failed, or the key was refused. */
   failing: boolean;
-  brakeOverride: boolean;
+  /** The newest finished run was held back by the safety brake. */
+  heldBack: boolean;
+  /** A Super Admin reviewed this held-back run; the next Sync now may apply it until `until`. */
+  brakeOverride: { runId: string; kind: TrackerBrakeKind; until: string } | null;
+  /** The backfill stopped after three failed pieces in a row (Start backfill again to retry). */
+  backfillStopped: boolean;
+}
+
+/** A tracker link a Super Admin must confirm (security review M2). */
+export interface TrackerLinkChange {
+  userId: string;
+  fullName: string;
+  email: string;
+  trackerPersonId: number | null;
+  pendingTrackerPersonId: number;
 }
 
 export interface TrackerSyncOverview {
@@ -118,18 +143,35 @@ export interface TrackerSyncOverview {
   holidayComparison: TrackerHolidayComparison | null;
   /** People a Super Admin marked as local accounts (ADR-034). */
   localAccounts: { id: string; fullName: string; email: string }[];
+  /** Accounts whose sign-in is refused until a Super Admin confirms the new tracker person. */
+  linkChanges: TrackerLinkChange[];
 }
 
 export const trackerLocalAccountSchema = z
-  .object({ email: z.string().trim().toLowerCase().email().max(190), local: z.boolean() })
+  .object({
+    email: z.string().trim().toLowerCase().email().max(190),
+    local: z.boolean(),
+    /** With local: true, also issue a temporary password in the same step (security review M7). */
+    issueTemporaryPassword: z.boolean().default(false),
+  })
   .strict();
 export type TrackerLocalAccountInput = z.infer<typeof trackerLocalAccountSchema>;
+
+export interface TrackerLocalAccountResult {
+  local: boolean;
+  /** Only when a temporary password was issued; shown once. */
+  temporaryPassword: string | null;
+  expiresAt: string | null;
+}
+
+export const trackerConfirmLinkSchema = z.object({ userId: z.string().uuid(), trackerPersonId: z.number().int().positive() }).strict();
+export type TrackerConfirmLinkInput = z.infer<typeof trackerConfirmLinkSchema>;
 
 export const trackerBackfillSchema = z.object({ overwrite: z.boolean().default(false) }).strict();
 export type TrackerBackfillInput = z.infer<typeof trackerBackfillSchema>;
 
 export interface HolidaySourceResponse {
-  /** True while the tracker sync is on: the holiday screen is read-only (ADR-033). */
+  /** True while the tracker sync is on and complete for this company: the holiday screen is read-only (ADR-033). */
   managedByTracker: boolean;
   /** When a Super Admin adopted the tracker's list; null while holidays are only compared. */
   adoptedAt: string | null;

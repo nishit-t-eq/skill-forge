@@ -35,7 +35,9 @@ const base: TrackerSyncOverview = {
     lastSuccessAt: '2026-12-16T09:55:00Z',
     consecutiveFailures: 0,
     failing: false,
-    brakeOverride: false,
+    heldBack: true,
+    brakeOverride: null,
+    backfillStopped: false,
   },
   runs: [
     {
@@ -50,6 +52,7 @@ const base: TrackerSyncOverview = {
       counts: { matched: 2 },
       problemCount: 0,
       error: 'Safety brake: The tracker answered with no active people.',
+      brakeKind: 'PEOPLE',
     },
   ],
   problems: [
@@ -67,6 +70,7 @@ const base: TrackerSyncOverview = {
     differentName: [],
   },
   localAccounts: [{ id: 'u1', fullName: 'VERA KOVAC', email: 'admin@skillforge.test' }],
+  linkChanges: [],
 };
 
 function Harness() {
@@ -90,14 +94,61 @@ describe('Resource tracker panel', () => {
       vi.fn(async () => json(base)),
     );
     render(<Harness />);
-    expect(await screen.findByText('Held back')).toBeInTheDocument();
-    expect(screen.getAllByText('On').length).toBeGreaterThan(0);
-    expect(screen.getByText('Held back')).toBeInTheDocument();
+    expect((await screen.findAllByText('Held back')).length).toBe(2);
+    expect(screen.getByText(/held back by the safety brake \(far fewer people\)/)).toBeInTheDocument();
     expect(screen.getByText(/Safety brake/)).toBeInTheDocument();
     expect(screen.getAllByText(/In the tracker, no SkillForge account/).length).toBeGreaterThan(0);
     expect(screen.getByText(/Only in the tracker: 2026-12-24 Christmas Eve/)).toBeInTheDocument();
     expect(screen.getByText('VERA KOVAC')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Apply next Sync now anyway' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'I checked the tracker: apply once' })).toBeInTheDocument();
+  });
+
+  it('offers no override when nothing is held back, and says when the last run failed', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        json({
+          ...base,
+          state: { ...base.state, heldBack: false },
+          runs: [{ ...base.runs[0], status: 'FAILED', brakeKind: null, error: 'The tracker answered with an error (503).' }],
+          problems: [],
+        }),
+      ),
+    );
+    render(<Harness />);
+    expect(await screen.findByText(/failed before it could compare anything/)).toBeInTheDocument();
+    expect(screen.queryByText('No problems in the last run.')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /apply once/ })).not.toBeInTheDocument();
+  });
+
+  it('confirms a changed tracker link', async () => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) =>
+      init?.method === 'POST' ? new Response(null, { status: 204 }) : json({
+        ...base,
+        linkChanges: [{ userId: 'u9', fullName: 'SOFIA REYES', email: 'sofia@skillforge.test', trackerPersonId: 41, pendingTrackerPersonId: 77 }],
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    render(<Harness />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Confirm the new tracker person for SOFIA REYES' }));
+    const post = fetchMock.mock.calls.find(([u, i]) => String(u).endsWith('/tracker-sync/confirm-link') && i?.method === 'POST');
+    expect(JSON.parse(String(post?.[1]?.body))).toEqual({ userId: 'u9', trackerPersonId: 77 });
+  });
+
+  it('marks an account local and shows its temporary password once', async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) =>
+      init?.method === 'PUT'
+        ? json({ local: true, temporaryPassword: 'Temp-Pass-1234', expiresAt: '2026-12-17T10:00:00Z' })
+        : json(base),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    render(<Harness />);
+    await userEvent.type(await screen.findByLabelText('Email of a person to mark as local'), 'kiran@skillforge.test');
+    expect(screen.getByLabelText('Give a temporary password')).toBeChecked();
+    await userEvent.click(screen.getByRole('button', { name: 'Mark as local' }));
+    expect(await screen.findByText('Temp-Pass-1234')).toBeInTheDocument();
+    const put = fetchMock.mock.calls.find(([, i]) => i?.method === 'PUT');
+    expect(JSON.parse(String(put?.[1]?.body))).toEqual({ email: 'kiran@skillforge.test', local: true, issueTemporaryPassword: true });
   });
 
   it('starts Sync now and shows the server message when a run is already going', async () => {
@@ -117,7 +168,14 @@ describe('Resource tracker panel', () => {
     vi.stubGlobal('fetch', fetchMock);
     render(<Harness />);
     await userEvent.click(await screen.findByRole('button', { name: 'Sync now' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('A sync is running right now');
+    expect(await screen.findByText('A sync is running right now. Wait a minute and look again.')).toHaveAttribute('role', 'alert');
+  });
+
+  it('is hidden for a company the tracker does not belong to', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json({ error: { code: 'NOT_FOUND', message: 'Resource tracker sync not found' } }, 404)));
+    const { container } = render(<Harness />);
+    await vi.waitFor(() => expect(container.querySelector('#tracker-sync-title')).toBeNull());
+    expect(screen.queryByText('Could not load the resource tracker sync')).not.toBeInTheDocument();
   });
 
   it('explains how to turn it on when it is off', async () => {

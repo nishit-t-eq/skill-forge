@@ -6,7 +6,15 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { clock } from '../common/clock';
 import { REDIS } from '../common/redis';
 import type { DB } from '../db/database';
+import type { Actor } from '../common/actor';
+import { UnitOfWork } from '../common/unit-of-work';
+import { newId } from '../db/ids';
+import { HolidayService } from '../modules/calendar/holiday.service';
+import { WorkPatternService } from '../modules/calendar/work-pattern.service';
+import { TRACKER_CLIENT, TrackerClient } from '../modules/integrations/tracker/tracker-client';
 import { RedisRunLock, TrackerScheduler } from '../modules/integrations/tracker/tracker-scheduler';
+import { TrackerSync } from '../modules/integrations/tracker/tracker-sync';
+import { MatrixService } from '../modules/matrix/matrix.service';
 import { TrackerSyncService } from '../modules/integrations/tracker/tracker-sync.service';
 import { DEMO_DOMAIN } from '../seed/demo-seed';
 import { FAKE_TRACKER_KEY, startFakeTracker, trackerBooking, trackerPerson, trackerProject } from './fake-tracker';
@@ -233,9 +241,9 @@ describe('resource tracker sync (ADR-033)', () => {
     expect(braked.error).toContain('Fewer than half');
     expect((await synced(users.kiran!)).length).toBeGreaterThan(0);
     await http().post('/api/v1/tracker-sync/apply-braked').set(as('admin')).expect(204);
-    expect((await state()).brake_override).toBe(1);
+    expect((await state()).brake_override_kind).toBe('MATCHING');
     expect((await run('MANUAL')).status).toBe('SUCCEEDED');
-    expect((await state()).brake_override).toBe(0);
+    expect((await state()).brake_override_kind).toBeNull();
     tracker.state.data.people = saved;
     expect((await run('MANUAL', { force: true })).status).toBe('SUCCEEDED');
     expect(await db.selectFrom('audit_logs').select('action').where('action', '=', 'tracker_sync.brake_override').execute()).toHaveLength(1);
@@ -293,12 +301,189 @@ describe('resource tracker sync (ADR-033)', () => {
     await http().get('/api/v1/tracker-sync').set(as('lnd')).expect(403);
     await http().post('/api/v1/tracker-sync/sync-now').set(as('lnd')).expect(403);
   });
+
+  it('does nothing for another company on the same installation (review H3)', async () => {
+    const other = newId();
+    await db.insertInto('tenants').values({ id: other, name: 'Other Co', primary_domain: 'other.test', settings: '{}' }).execute();
+    const actor = {
+      userId: users.admin!,
+      tenantId: other,
+      email: 'boss@other.test',
+      roles: [{ code: 'SUPER_ADMIN', scopeType: 'TENANT', scopeId: null }],
+      permissions: ['integration:manage'],
+    } as unknown as Actor;
+    const meta = { ip: '127.0.0.1', userAgent: 'test' };
+    for (const call of [
+      () => service.overview(actor),
+      () => service.syncNow(actor, meta),
+      () => service.adoptHolidays(actor, meta),
+      () => service.startBackfill(actor, false, meta),
+      () => service.applyBrakedOnce(actor, meta),
+      () => service.setLocalAccount(actor, at('ravi'), true, false, meta),
+    ]) {
+      await expect(call()).rejects.toMatchObject({ status: 404 });
+    }
+    const out = await service.sync.run({ tenantId: other, kind: 'MANUAL', from: '2026-12-07', to: '2027-02-14', startedBy: null });
+    expect(out).toMatchObject({ status: 'FAILED', error: expect.stringContaining('belongs to the company') });
+    expect(await (app.get(MatrixService) as unknown as { trackerDataAge(t: string): Promise<unknown> }).trackerDataAge(other)).toBeNull();
+    expect(await app.get(HolidayService).source(other)).toEqual({ managedByTracker: false, adoptedAt: null });
+  });
+
+  it('retries a leaver whose sessions could not be ended, and saves nothing for them meanwhile (review H2)', async () => {
+    const sofia = tracker.state.data.people.find((p) => p.email === at('sofia'))!;
+    sofia.is_active = false;
+    const sofiaSession = await login(app, 'sofia');
+    try {
+      const redisDown = new TrackerSync(db, app.get(UnitOfWork), service.settings, TrackerClient.fromSettings(service.settings), app.get(WorkPatternService), async () => {
+        throw new Error('Redis down');
+      });
+      const first = await redisDown.run({ tenantId, kind: 'NEAR', ...near, startedBy: null });
+      expect(first.counts).toMatchObject({ sessionsNotEnded: 1, sessionsEnded: 0 });
+      expect((await db.selectFrom('users').select('tracker_inactive_since').where('id', '=', users.sofia!).executeTakeFirstOrThrow()).tracker_inactive_since).toBeNull();
+      const problems = (await db.selectFrom('tracker_sync_runs').select('problems').where('id', '=', first.runId).executeTakeFirstOrThrow()).problems as { kind: string }[];
+      expect(problems.map((p) => p.kind)).toContain('SESSIONS_NOT_ENDED');
+      const second = await run();
+      expect(second.counts).toMatchObject({ sessionsEnded: 1 });
+      expect((await db.selectFrom('users').select('tracker_inactive_since').where('id', '=', users.sofia!).executeTakeFirstOrThrow()).tracker_inactive_since).not.toBeNull();
+      await http().post('/api/v1/auth/refresh').set('cookie', sofiaSession.cookie).expect(401);
+    } finally {
+      sofia.is_active = true;
+      await run();
+    }
+    expect((await db.selectFrom('users').select('tracker_inactive_since').where('id', '=', users.sofia!).executeTakeFirstOrThrow()).tracker_inactive_since).toBeNull();
+  });
+
+  it('treats a linked person deleted from the tracker as inactive and keeps the link (review H2)', async () => {
+    const saved = tracker.state.data.people;
+    tracker.state.data.people = saved.filter((p) => p.email !== at('tomas'));
+    const tomasSession = await login(app, 'tomas');
+    try {
+      const out = await run();
+      expect(out.status).toBe('SUCCEEDED');
+      const tomas = await db.selectFrom('users').select(['tracker_inactive_since', 'tracker_person_id']).where('id', '=', users.tomas!).executeTakeFirstOrThrow();
+      expect(tomas.tracker_person_id).toBe(3);
+      expect(tomas.tracker_inactive_since).not.toBeNull();
+      await http().post('/api/v1/auth/refresh').set('cookie', tomasSession.cookie).expect(401);
+    } finally {
+      tracker.state.data.people = saved;
+    }
+    await run();
+    expect((await db.selectFrom('users').select('tracker_inactive_since').where('id', '=', users.tomas!).executeTakeFirstOrThrow()).tracker_inactive_since).toBeNull();
+  });
+
+  it('compares bookings for the same dates, so a held-back near run is released by one reviewed Sync now (reviews M5, L4, H2)', async () => {
+    const extra = [3, 5, 6, 7].map((id, i) => trackerBooking(200 + i, id, 10, '2026-12-14', '2026-12-18', { allocated_hours: 2, allocation_percentage: 25 }));
+    tracker.state.data.allocations.push(...extra);
+    expect((await run()).status).toBe('SUCCEEDED');
+    // Nothing is held back: "Apply anyway" has nothing to apply.
+    expect((await http().post('/api/v1/tracker-sync/apply-braked').set(as('admin')).expect(409)).body.error.code).toBe('NOTHING_HELD_BACK');
+    tracker.state.data.allocations = tracker.state.data.allocations.filter((a) => !(extra as Record<string, unknown>[]).includes(a));
+    const nina = tracker.state.data.people.find((p) => p.email === at('nina'))!;
+    nina.is_active = false;
+    try {
+      const braked = await run();
+      expect(braked).toMatchObject({ status: 'BRAKED' });
+      expect(braked.error).toContain('Counted booking days for these dates would drop');
+      // Leavers are still handled while bookings are held back.
+      expect((await db.selectFrom('users').select('tracker_inactive_since').where('id', '=', users.nina!).executeTakeFirstOrThrow()).tracker_inactive_since).not.toBeNull();
+      expect((await run()).status).toBe('BRAKED');
+      const overview = (await http().get('/api/v1/tracker-sync').set(as('admin')).expect(200)).body as TrackerSyncOverview;
+      expect(overview.state.heldBack).toBe(true);
+      // The review is tied to that kind of brake and expires.
+      await http().post('/api/v1/tracker-sync/apply-braked').set(as('admin')).expect(204);
+      await db.updateTable('tracker_sync_state').set({ brake_override_until: new Date(clock.ms() - 1000) }).where('tenant_id', '=', tenantId).execute();
+      expect((await run('MANUAL')).status).toBe('BRAKED');
+      await http().post('/api/v1/tracker-sync/apply-braked').set(as('admin')).expect(204);
+      expect((await run('MANUAL')).status).toBe('SUCCEEDED');
+      expect((await state()).brake_override_kind).toBeNull();
+      // The near run now compares with what is stored for its dates.
+      expect((await run()).status).toBe('SUCCEEDED');
+    } finally {
+      nina.is_active = true;
+      await run();
+    }
+  });
+
+  it('holds back a run that would remove adopted holidays, and audits holiday changes (review M4)', async () => {
+    const saved = tracker.state.data.holidays;
+    tracker.state.data.holidays = [];
+    try {
+      const out = await run();
+      expect(out).toMatchObject({ status: 'BRAKED' });
+      expect(out.error).toContain('remove 2 holidays');
+      expect(await db.selectFrom('public_holidays').select('holiday_date').where('holiday_date', 'in', ['2026-12-24', '2026-12-25']).execute()).toHaveLength(2);
+    } finally {
+      tracker.state.data.holidays = saved;
+    }
+    tracker.state.data.holidays = [saved[0]!, { ...saved[1]!, name: 'Christmas' }];
+    try {
+      const out = await run();
+      expect(out.status).toBe('SUCCEEDED');
+      const audit = await db.selectFrom('audit_logs').select('details').where('action', '=', 'tracker_sync.run').where('resource_id', '=', out.runId).executeTakeFirstOrThrow();
+      expect((audit.details as { holidayChanges?: unknown }).holidayChanges).toEqual({ added: [], renamed: [{ date: '2026-12-25', from: 'Christmas Day', to: 'Christmas' }], removed: [] });
+    } finally {
+      tracker.state.data.holidays = saved;
+      await run();
+    }
+  });
+
+  it('stops before writing when the run lost its lock (review L5)', async () => {
+    const out = await service.sync.run({ tenantId, kind: 'NEAR', ...near, startedBy: null, force: true, lockLost: () => true });
+    expect(out).toMatchObject({ status: 'FAILED', error: expect.stringContaining('lost its lock') });
+  });
+
+  it('keeps 30 days of runs, problem lists only on the newest of each kind, and stops a failing backfill (review L10)', async () => {
+    await db
+      .insertInto('tracker_sync_runs')
+      .values({ id: newId(), tenant_id: tenantId, kind: 'NEAR', window_from: '2026-10-05', window_to: '2026-10-18', status: 'SUCCEEDED', started_at: new Date(clock.ms() - 40 * 86_400_000), problems: '[]' })
+      .execute();
+    const latest = await run();
+    expect(await db.selectFrom('tracker_sync_runs').select('id').where('started_at', '<', new Date(clock.ms() - 30 * 86_400_000)).execute()).toHaveLength(0);
+    const withProblems = await db.selectFrom('tracker_sync_runs').select('id').where('kind', '=', 'NEAR').where('problems', 'is not', null).execute();
+    expect(withProblems.map((r) => r.id)).toEqual([latest.runId]);
+    await db.updateTable('tracker_sync_state').set({ backfill_next: '2026-01-05', backfill_until: '2026-03-01', backfill_failures: 2 }).where('tenant_id', '=', tenantId).execute();
+    tracker.state.mode = 'down';
+    expect((await service.sync.run({ tenantId, kind: 'BACKFILL', from: '2026-01-05', to: '2026-02-01', startedBy: null })).status).toBe('FAILED');
+    tracker.state.mode = 'ok';
+    const overview = (await http().get('/api/v1/tracker-sync').set(as('admin')).expect(200)).body as TrackerSyncOverview;
+    expect(overview.state).toMatchObject({ backfill: null, backfillStopped: true });
+  });
+
+  it('rewrites a week whose only synced data was leave that was cancelled (review L11)', async () => {
+    await db.deleteFrom('tracker_sync_fingerprints').where('user_id', '=', users.tomas!).execute();
+    const saved = tracker.state.data.leaves;
+    tracker.state.data.leaves = saved.filter((l) => l.resource_id !== 3);
+    try {
+      await run();
+      expect(await db.selectFrom('user_absences').select('id').where('user_id', '=', users.tomas!).execute()).toHaveLength(0);
+    } finally {
+      tracker.state.data.leaves = saved;
+      await run();
+    }
+  });
+
+  it('does not list people already offboarded in SkillForge as leavers (review L12)', async () => {
+    await db.updateTable('users').set({ status: 'OFFBOARDED' }).where('id', '=', users.liam!).execute();
+    try {
+      const out = await run();
+      const problems = (await db.selectFrom('tracker_sync_runs').select('problems').where('id', '=', out.runId).executeTakeFirstOrThrow()).problems as { kind: string; email: string }[];
+      expect(problems.filter((p) => p.kind === 'TRACKER_LEAVER').map((p) => p.email)).not.toContain(at('liam'));
+    } finally {
+      await db.updateTable('users').set({ status: 'ACTIVE' }).where('id', '=', users.liam!).execute();
+    }
+  });
+
+  it('gives Sync now its own circuit breaker, apart from sign-in (review I5)', () => {
+    const exportClient = (service.sync as unknown as { client: TrackerClient }).client;
+    const signInClient = app.get<TrackerClient>(TRACKER_CLIENT);
+    expect(exportClient.breaker).not.toBe(signInClient.breaker);
+  });
 });
 
 describe('resource tracker sync turned off', () => {
   it('runs nothing and leaves the holiday screen editable', async () => {
     await resetDatabase().then(({ db }) => db.destroy());
-    const app = await bootApp();
+    const app = await bootApp(testConfig({ TRACKER_EMAIL_DOMAIN: DEMO_DOMAIN }));
     try {
       const admin = (await login(app, 'admin')).token;
       const http = () => request(app.getHttpServer());

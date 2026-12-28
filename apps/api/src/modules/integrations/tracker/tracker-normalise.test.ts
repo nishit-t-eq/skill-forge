@@ -20,6 +20,7 @@ const sf = (id: string, local: string, extra: Partial<SfPerson> = {}): SfPerson 
   managerEmail: null,
   resourceModel: 'FLOATING',
   isActiveResource: true,
+  isActive: true,
   ...extra,
 });
 
@@ -239,6 +240,34 @@ describe('normalisePlan: people', () => {
     const r = normalisePlan(input(plan, { people: [sf('u-asha', 'asha', { employeeCode: 'eq-42' })] }));
     expect(r.matches).toEqual([{ userId: 'u-asha', trackerId: 1, by: 'employee_id', trackerActive: true }]);
     expect(r.problems.map((p) => p.kind)).toContain('MATCHED_BY_EMPLOYEE_ID');
+  });
+
+  it('matches by email before employee ID, whatever order the tracker lists people in (review M3)', () => {
+    // Rehired: the old record keeps the old address and the employee ID SkillForge still has; the new record has
+    // the SkillForge email. The email always wins, and an inactive record never matches by employee ID.
+    const old = trackerPerson(7, 'asha.old@equest.solutions', { employee_id: 'EQ-42', is_active: false });
+    const current = trackerPerson(9, `asha${D}`, { employee_id: 'EQ-99' });
+    const sfPeople = [sf('u-asha', 'asha', { employeeCode: 'EQ-42' })];
+    for (const order of [[old, current], [current, old]]) {
+      const r = normalisePlan(input(planOf({ people: order }), { people: sfPeople }));
+      expect(r.matches).toEqual([{ userId: 'u-asha', trackerId: 9, by: 'email', trackerActive: true }]);
+    }
+  });
+
+  it('matches by employee ID only when it is unique on both sides and the tracker record is active (review M3)', () => {
+    const twins = [trackerPerson(1, 'a@equest.solutions', { employee_id: 'EQ-1' }), trackerPerson(2, 'b@equest.solutions', { employee_id: 'eq-1' })];
+    expect(normalisePlan(input(planOf({ people: twins }), { people: [sf('u-a', 'a', { employeeCode: 'EQ-1' })] })).matches).toEqual([]);
+    const one = [trackerPerson(1, 'a@equest.solutions', { employee_id: 'EQ-1' })];
+    const sfTwins = [sf('u-a', 'a', { employeeCode: 'EQ-1' }), sf('u-b', 'b', { employeeCode: 'EQ-1' })];
+    expect(normalisePlan(input(planOf({ people: one }), { people: sfTwins })).matches).toEqual([]);
+    const inactive = [trackerPerson(1, 'a@equest.solutions', { employee_id: 'EQ-1', is_active: false })];
+    expect(normalisePlan(input(planOf({ people: inactive }), { people: [sf('u-a', 'a', { employeeCode: 'EQ-1' })] })).matches).toEqual([]);
+  });
+
+  it('does not report a leaver already offboarded in SkillForge (review L12)', () => {
+    const plan = planOf({ people: [trackerPerson(1, `asha${D}`, { is_active: false })] });
+    const r = normalisePlan(input(plan, { people: [sf('u-asha', 'asha', { isActive: false })] }));
+    expect(r.problems.map((p) => p.kind)).not.toContain('TRACKER_LEAVER');
   });
 
   it('never matches an email on another domain by email', () => {

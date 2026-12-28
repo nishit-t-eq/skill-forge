@@ -38,12 +38,17 @@ ALTER TABLE resource_allocations
 -- while tracker sign-in is on (for example an admin with no tracker account).
 -- tracker_inactive_since: when the sync first saw the person inactive in the tracker (their sessions were ended
 -- then, while tracker sign-in is on); cleared when they are active again. SkillForge's own status is separate.
--- tracker_person_id: the tracker person the last sync matched (null: not in the tracker). Used to refuse turning
--- off a local account for someone with no tracker account to sign in with.
+-- tracker_person_id: the tracker person linked to this account (set by the first sync that matched them; never
+-- replaced silently). Sign-in refuses a tracker "OK" for a different person (a reused email address).
+-- tracker_match_by: how the last sync matched them. Only EMAIL means they can sign in with the tracker password.
+-- tracker_person_pending_id: the tracker now lists a different person for this email or employee ID; sign-in is
+-- refused until a Super Admin confirms the new link on the panel.
 ALTER TABLE users
   ADD COLUMN local_sign_in TINYINT(1) NOT NULL DEFAULT 0 AFTER locked_until,
   ADD COLUMN tracker_inactive_since DATETIME(3) NULL AFTER offboarded_at,
-  ADD COLUMN tracker_person_id INT UNSIGNED NULL AFTER tracker_inactive_since;
+  ADD COLUMN tracker_person_id INT UNSIGNED NULL AFTER tracker_inactive_since,
+  ADD COLUMN tracker_match_by ENUM('EMAIL','EMPLOYEE_ID') NULL AFTER tracker_person_id,
+  ADD COLUMN tracker_person_pending_id INT UNSIGNED NULL AFTER tracker_match_by;
 
 -- One row per run: counts and the problem list for the admin panel. Problems hold names and emails only.
 CREATE TABLE tracker_sync_runs (
@@ -60,6 +65,7 @@ CREATE TABLE tracker_sync_runs (
   problems JSON NULL,
   holiday_comparison JSON NULL,
   error_message VARCHAR(500) NULL,
+  brake_kind VARCHAR(20) NULL,              -- why a BRAKED run was held back: PEOPLE, MATCHING, BOOKINGS, HOLIDAYS
   KEY idx_tsr_tenant (tenant_id, started_at),
   KEY idx_tsr_kind (tenant_id, kind, status, started_at),
   CONSTRAINT fk_tsr_tenant FOREIGN KEY (tenant_id) REFERENCES tenants(id),
@@ -86,10 +92,14 @@ CREATE TABLE tracker_sync_state (
   holidays_adopted_at DATETIME(3) NULL,     -- NULL: holidays are only compared
   key_refused_at DATETIME(3) NULL,          -- set on 401; scheduled runs stop until Resume
   retry_after DATETIME(3) NULL,             -- set on 429
-  brake_override TINYINT(1) NOT NULL DEFAULT 0,  -- the next manual run applies even if the safety brake trips
+  brake_override_run_id CHAR(36) NULL,      -- the held-back run a Super Admin reviewed
+  brake_override_kind VARCHAR(20) NULL,     -- the next Sync now may pass only a brake of this kind
+  brake_override_until DATETIME(3) NULL,    -- and only until then (30 minutes)
   backfill_next DATE NULL,                  -- NULL: no backfill waiting
   backfill_until DATE NULL,
+  backfill_failures INT NOT NULL DEFAULT 0, -- the backfill stops after 3 failed pieces in a row
   last_success_at DATETIME(3) NULL,
+  last_run_id CHAR(36) NULL,                -- the newest finished run (what "Apply anyway" and "Held back" refer to)
   consecutive_failures INT NOT NULL DEFAULT 0,
   updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
   CONSTRAINT fk_tss_tenant FOREIGN KEY (tenant_id) REFERENCES tenants(id)

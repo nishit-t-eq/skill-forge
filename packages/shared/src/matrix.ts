@@ -28,6 +28,10 @@ export interface DayInput {
   /** Working capacity for the day: 8, or 0 on a public holiday. */
   capacityHours: number;
   blocks: readonly DayBlockInput[];
+  /** The public holiday's name, if any (for the label of a week without working time). */
+  holiday?: string | null;
+  /** Leave from the resource tracker, if any. */
+  leave?: { portion: 'FULL' | 'HALF' } | null;
 }
 
 export interface MatrixSummary {
@@ -144,7 +148,12 @@ export function summarizeWeek(days: readonly DayInput[]): MatrixSummary {
   const overbookedHours = roundHours(overbooked);
 
   let label: string;
-  if (capacityHours === 0 && deployedHours === 0 && trainingHours === 0) label = 'Public holidays';
+  if (capacityHours === 0 && deployedHours === 0 && trainingHours === 0) {
+    // A week of leave is not a week of holidays (security review L12).
+    const leave = days.some((d) => d.leave?.portion === 'FULL');
+    const holidays = days.some((d) => Boolean(d.holiday));
+    label = leave && holidays ? 'Leave and public holidays' : leave ? 'On leave' : 'Public holidays';
+  }
   // No bench left: "Fully Deployed" when it is all project work, "Fully Scheduled" when training fills part of it.
   else if (benchHours === 0 && trainingHours === 0) label = `Fully Deployed (${formatHours(capacityHours)})`;
   else if (benchHours === 0) label = `Fully Scheduled (${formatHours(capacityHours)})`;

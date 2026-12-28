@@ -4,6 +4,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { DB } from '../db/database';
 import { hashPassword } from '../modules/iam/password-hash';
 import { TRACKER_UNAVAILABLE } from '../modules/iam/password.service';
+import { AuthService } from '../modules/iam/auth.service';
+import type { TrackerSyncOverview } from '@skillforge/shared';
+import { newId } from '../db/ids';
 import { DEMO_DOMAIN } from '../seed/demo-seed';
 import { FAKE_TRACKER_KEY, startFakeTracker } from './fake-tracker';
 import { bootApp, login, resetDatabase, testConfig } from './helpers';
@@ -22,6 +25,7 @@ describe('sign-in with the resource tracker password (ADR-034)', () => {
   let app: NestExpressApplication;
   let db: DB;
   let users: Record<string, string>;
+  let tenantId: string;
   let tracker: Awaited<ReturnType<typeof startFakeTracker>>;
   const logs: string[] = [];
   const tokens: Record<string, string> = {};
@@ -31,7 +35,7 @@ describe('sign-in with the resource tracker password (ADR-034)', () => {
   const audits = (action: string) => db.selectFrom('audit_logs').select(['action', 'details', 'resource_id']).where('action', '=', action).execute();
 
   beforeAll(async () => {
-    ({ db, users } = await resetDatabase());
+    ({ db, users, tenantId } = await resetDatabase());
     tracker = await startFakeTracker();
     app = await bootApp(
       testConfig({
@@ -119,9 +123,30 @@ describe('sign-in with the resource tracker password (ADR-034)', () => {
     expect(ravi.failed_sign_ins).toBe(0);
   });
 
-  it("passes on the tracker's own rate limit", async () => {
+  it("passes on the tracker's per-email limit, but treats its per-key limit as unreachable (review M6)", async () => {
+    tracker.state.passwordMode = 'email-limited';
+    expect((await signIn(at('ravi'), RAVI).expect(429)).body.error).toMatchObject({ code: 'TOO_MANY_ATTEMPTS', message: 'Too many sign-in attempts. Try again in 10 minutes.' });
+    // A per-email limit is someone guessing this person's password: no break-glass, even for a Super Admin.
+    await signIn(at('admin'), ADMIN_LOCAL).expect(429);
+    // The per-key limit (a few addresses used up the key's allowance) blocks nobody's password, and Super Admins
+    // keep break-glass.
     tracker.state.passwordMode = 'rate-limited';
-    expect((await signIn(at('ravi'), RAVI).expect(429)).body.error).toMatchObject({ code: 'TOO_MANY_ATTEMPTS', message: 'Too many sign-in attempts. Try again in 2 minutes.' });
+    expect((await signIn(at('ravi'), RAVI).expect(503)).body.error.code).toBe('TRACKER_UNAVAILABLE');
+    await signIn(at('admin'), ADMIN_LOCAL).expect(200);
+    await db.updateTable('users').set({ failed_sign_ins: 0 }).where('id', '=', users.admin!).execute();
+  });
+
+  it('locks an unknown address after five wrong tries without asking the tracker again (review M6)', async () => {
+    for (let i = 1; i <= 5; i++) await signIn(at('nobody.else'), `wrong-guess-${i}`).expect(401);
+    const before = tracker.passwordCalls().length;
+    expect((await signIn(at('nobody.else'), 'wrong-guess-6').expect(423)).body.error.code).toBe('ACCOUNT_LOCKED');
+    expect(tracker.passwordCalls().length).toBe(before);
+  });
+
+  it('treats a 400 from the tracker as a refusal, never as an outage (review L2)', async () => {
+    tracker.state.passwordMode = 'bad-request';
+    expect((await signIn(at('admin'), ADMIN_LOCAL).expect(401)).body.error.code).toBe('WRONG_CREDENTIALS');
+    expect(logs.some((l) => l.includes('malformed (400)'))).toBe(true);
   });
 
   it('lets a Super Admin in with the SkillForge password only while the tracker cannot be reached (break-glass)', async () => {
@@ -129,19 +154,69 @@ describe('sign-in with the resource tracker password (ADR-034)', () => {
     await signIn(at('admin'), ADMIN_LOCAL).expect(401);
     await db.updateTable('users').set({ failed_sign_ins: 0 }).where('id', '=', users.admin!).execute();
     tracker.state.passwordMode = 'down';
+    const breakGlassBefore = (await audits('auth.login.break_glass')).length;
     await signIn(at('admin'), ADMIN_LOCAL).expect(200);
-    expect(await audits('auth.login.break_glass')).toHaveLength(1);
-    // A wrong local password still counts toward the lockout.
-    await signIn(at('admin'), 'wrong-guess-local').expect(401);
-    // Others get the clear message, not the local password check.
-    expect((await signIn(at('lnd'), LND_LOCAL).expect(503)).body.error.code).toBe('TRACKER_UNAVAILABLE');
+    const entries = await audits('auth.login.break_glass');
+    expect(entries).toHaveLength(breakGlassBefore + 1);
+    expect(entries.at(-1)!.details).toMatchObject({ breakGlass: true, trackerError: 'unavailable' });
+    expect(logs.some((l) => l.includes('Break-glass sign-in by Super Admin'))).toBe(true);
+    // A wrong local password still counts toward the lockout, but answers like everyone else (review L1).
+    const wrong = await signIn(at('admin'), 'wrong-guess-local').expect(503);
+    const other = await signIn(at('lnd'), LND_LOCAL).expect(503);
+    expect(wrong.body.error).toEqual({ ...other.body.error, requestId: wrong.body.error.requestId });
+    const admin = await db.selectFrom('users').select('failed_sign_ins').where('id', '=', users.admin!).executeTakeFirstOrThrow();
+    expect(admin.failed_sign_ins).toBe(1);
     await db.updateTable('users').set({ failed_sign_ins: 0 }).where('id', '=', users.admin!).execute();
+  });
+
+  it('never lets a Super Admin marked inactive in the tracker in, not even during an outage (review H1)', async () => {
+    await db.updateTable('users').set({ tracker_inactive_since: new Date() }).where('id', '=', users.admin!).execute();
+    try {
+      tracker.state.passwordMode = 'down';
+      expect((await signIn(at('admin'), ADMIN_LOCAL).expect(503)).body.error.code).toBe('TRACKER_UNAVAILABLE');
+      // Nor with a temporary password from another Super Admin.
+      await db.updateTable('users').set({ password_temporary: 1, password_expires_at: new Date(Date.now() + 3600_000) }).where('id', '=', users.admin!).execute();
+      tracker.state.passwordMode = null;
+      tracker.state.accounts.set(at('admin'), { password: 'Tracker-Admin-Gone-5', active: false });
+      expect((await signIn(at('admin'), ADMIN_LOCAL).expect(401)).body.error.code).toBe('WRONG_CREDENTIALS');
+    } finally {
+      tracker.state.accounts.delete(at('admin'));
+      await db.updateTable('users').set({ tracker_inactive_since: null, password_temporary: 0, password_expires_at: null, failed_sign_ins: 0 }).where('id', '=', users.admin!).execute();
+    }
+  });
+
+  it('ends a session at renewal once the person is marked inactive in the tracker, but not a local account (review H2)', async () => {
+    const raviSession = await login(app, 'ravi');
+    const lndSession = await login(app, 'lnd');
+    await db.updateTable('users').set({ tracker_inactive_since: new Date() }).where('id', 'in', [users.ravi!, users.lnd!]).execute();
+    await db.updateTable('users').set({ local_sign_in: 1 }).where('id', '=', users.lnd!).execute();
+    try {
+      expect((await http().post('/api/v1/auth/refresh').set('cookie', raviSession.cookie).expect(401)).body.error.code).toBe('SESSION_ENDED');
+      await http().post('/api/v1/auth/refresh').set('cookie', lndSession.cookie).expect(200);
+    } finally {
+      await db.updateTable('users').set({ tracker_inactive_since: null, local_sign_in: 0 }).where('id', 'in', [users.ravi!, users.lnd!]).execute();
+    }
+  });
+
+  it('refuses a right tracker password for a different tracker person until a Super Admin confirms (review M2)', async () => {
+    await db.updateTable('users').set({ tracker_person_id: 41, tracker_match_by: 'EMAIL' }).where('id', '=', users.sofia!).execute();
+    tracker.state.accounts.set(at('sofia'), { password: 'Tracker-Sofia-4', personId: 77 });
+    const sofiaSession = await login(app, 'sofia');
+    expect((await signIn(at('sofia'), 'Tracker-Sofia-4').expect(401)).body.error.code).toBe('TRACKER_PERSON_CHANGED');
+    const held = await db.selectFrom('users').select(['tracker_person_id', 'tracker_person_pending_id']).where('id', '=', users.sofia!).executeTakeFirstOrThrow();
+    expect(held).toEqual({ tracker_person_id: 41, tracker_person_pending_id: 77 });
+    await http().post('/api/v1/auth/refresh').set('cookie', sofiaSession.cookie).expect(401);
+    const overview = (await http().get('/api/v1/tracker-sync').set(as('admin')).expect(200)).body as TrackerSyncOverview;
+    expect(overview.linkChanges).toEqual([{ userId: users.sofia, fullName: expect.any(String), email: at('sofia'), trackerPersonId: 41, pendingTrackerPersonId: 77 }]);
+    await http().post('/api/v1/tracker-sync/confirm-link').set(as('admin')).send({ userId: users.sofia, trackerPersonId: 77 }).expect(204);
+    await signIn(at('sofia'), 'Tracker-Sofia-4').expect(200);
+    expect(await audits('tracker_sign_in.link_confirmed')).toHaveLength(1);
   });
 
   it('local accounts: a Super Admin marks them, they use the SkillForge password, and the tracker is never asked', async () => {
     const lndSession = await login(app, 'lnd');
     const res = await http().put('/api/v1/tracker-sync/local-accounts').set(as('admin')).send({ email: at('lnd'), local: true }).expect(200);
-    expect(res.body).toEqual([{ id: users.lnd, fullName: 'HELENA BROOKS', email: at('lnd') }]);
+    expect(res.body).toEqual({ local: true, temporaryPassword: null, expiresAt: null });
     // The way they sign in changed, so their sessions ended.
     await http().post('/api/v1/auth/refresh').set('cookie', lndSession.cookie).expect(401);
     const before = tracker.passwordCalls().length;
@@ -158,8 +233,24 @@ describe('sign-in with the resource tracker password (ADR-034)', () => {
     expect((await put(at('lnd'), false).expect(422)).body.error.code).toBe('NOT_IN_TRACKER');
     // The only local Super Admin stays local.
     await put(at('admin'), true).expect(200);
-    await db.updateTable('users').set({ tracker_person_id: 1 }).where('id', '=', users.admin!).execute();
+    // Matched only by employee ID: the tracker does not know this email, so they could not sign in (review M7).
+    await db.updateTable('users').set({ tracker_person_id: 1, tracker_match_by: 'EMPLOYEE_ID' }).where('id', '=', users.admin!).execute();
+    expect((await put(at('admin'), false).expect(422)).body.error.code).toBe('NOT_IN_TRACKER');
+    await db.updateTable('users').set({ tracker_match_by: 'EMAIL' }).where('id', '=', users.admin!).execute();
     expect((await put(at('admin'), false).expect(422)).body.error.code).toBe('LAST_LOCAL_SUPER_ADMIN');
+    // Nor by removing their Super Admin role or deactivating them (review I4), even by another Super Admin.
+    const sa = await db.selectFrom('roles').select('id').where('code', '=', 'SUPER_ADMIN').where('tenant_id', '=', tenantId).executeTakeFirstOrThrow();
+    await db.insertInto('user_roles').values({ id: newId(), user_id: users.lnd!, role_id: sa.id, scope_type: 'TENANT', assigned_by: users.admin! }).execute();
+    await db.updateTable('users').set({ local_sign_in: 0 }).where('id', '=', users.lnd!).execute();
+    try {
+      const lndAsSuperAdmin = (await login(app, 'lnd')).token;
+      const demote = await http().put(`/api/v1/people/${users.admin}/roles`).set({ authorization: `Bearer ${lndAsSuperAdmin}` }).send({ roles: [] }).expect(422);
+      expect(demote.body.error.code).toBe('LAST_LOCAL_SUPER_ADMIN');
+      const offboard = await http().post(`/api/v1/people/${users.admin}/offboard`).set({ authorization: `Bearer ${lndAsSuperAdmin}` }).expect(422);
+      expect(offboard.body.error.code).toBe('LAST_LOCAL_SUPER_ADMIN');
+    } finally {
+      await db.deleteFrom('user_roles').where('user_id', '=', users.lnd!).where('role_id', '=', sa.id).execute();
+    }
     // Only Super Admins may change local accounts (L&D Admin signs in again: marking ended their sessions).
     tokens.lnd = (await login(app, 'lnd')).token;
     await http().put('/api/v1/tracker-sync/local-accounts').set(as('lnd')).send({ email: at('kiran'), local: true }).expect(403);
@@ -172,8 +263,35 @@ describe('sign-in with the resource tracker password (ADR-034)', () => {
     await db.updateTable('users').set({ tracker_person_id: 2 }).where('id', '=', users.ravi!).execute();
     const reset = await http().post(`/api/v1/users/${users.ravi}/temporary-password`).set(as('admin')).expect(422);
     expect(reset.body.error.code).toBe('TRACKER_PASSWORD');
-    // Someone not in the tracker can still get a temporary password (to be marked local afterwards).
-    await http().post(`/api/v1/users/${users.kiran}/temporary-password`).set(as('admin')).expect(200);
+    // Nor can someone else: while tracker sign-in is on, only local accounts use a SkillForge password.
+    expect((await http().post(`/api/v1/users/${users.kiran}/temporary-password`).set(as('admin')).expect(422)).body.error.code).toBe('TRACKER_PASSWORD');
+  });
+
+  it('makes an account local and gives a temporary password in one step (review M7)', async () => {
+    const res = await http().put('/api/v1/tracker-sync/local-accounts').set(as('admin')).send({ email: at('kiran'), local: true, issueTemporaryPassword: true }).expect(200);
+    expect(res.body).toMatchObject({ local: true, temporaryPassword: expect.any(String), expiresAt: expect.any(String) });
+    const before = tracker.passwordCalls().length;
+    const first = await signIn(at('kiran'), res.body.temporaryPassword).expect(200);
+    expect(first.body.changeToken).toBeTruthy();
+    expect(tracker.passwordCalls().length).toBe(before);
+    expect((await audits('user.password.temporary_set')).some((a) => (a.details as { reason?: string }).reason === 'local_account')).toBe(true);
+  });
+
+  it('makes no SkillForge password for a new person who signs in with the tracker (review L12)', async () => {
+    const res = await http().post('/api/v1/people').set(as('admin')).send({ email: at('new.joiner'), fullName: 'NEW JOINER', roles: [] }).expect(201);
+    expect(res.body).toMatchObject({ temporaryPassword: null, expiresAt: null });
+    const row = await db.selectFrom('users').select('password_hash').where('email', '=', at('new.joiner')).executeTakeFirstOrThrow();
+    expect(row.password_hash).toBeNull();
+  });
+
+  it('refuses Google sign-in for someone marked inactive in the tracker (review L8)', async () => {
+    await db.updateTable('users').set({ tracker_inactive_since: new Date() }).where('id', '=', users.ravi!).execute();
+    try {
+      const identity = { sub: 'google-ravi', email: at('ravi'), emailVerified: true, hostedDomain: DEMO_DOMAIN, name: 'Ravi' };
+      await expect(app.get(AuthService).googleLogin(identity, { ip: '127.0.0.1', userAgent: 'test' })).rejects.toMatchObject({ code: 'ACCOUNT_INACTIVE' });
+    } finally {
+      await db.updateTable('users').set({ tracker_inactive_since: null }).where('id', '=', users.ravi!).execute();
+    }
   });
 
   it('never writes a password to the logs or the audit trail', async () => {
@@ -183,6 +301,33 @@ describe('sign-in with the resource tracker password (ADR-034)', () => {
     for (const secret of SECRETS) {
       expect(allLogs).not.toContain(secret);
       expect(audit).not.toContain(secret);
+    }
+  });
+});
+
+describe('tracker sign-in with incomplete settings (review M1)', () => {
+  it('fails closed: old SkillForge passwords stay unusable; only break-glass and local accounts work', async () => {
+    const { db, users } = await resetDatabase();
+    const logs: string[] = [];
+    // The key line was lost in an edit: TRACKER_SIGN_IN is on but cannot be used.
+    const app = await bootApp(testConfig({ TRACKER_SIGN_IN: 'on', TRACKER_EMAIL_DOMAIN: DEMO_DOMAIN }), { logSink: (l) => logs.push(l) });
+    try {
+      const http = () => request(app.getHttpServer());
+      await db.updateTable('users').set({ password_hash: await hashPassword('Old-Ravi-Password-6') }).where('id', '=', users.ravi!).execute();
+      await db.updateTable('users').set({ password_hash: await hashPassword(ADMIN_LOCAL) }).where('id', '=', users.admin!).execute();
+      await db.updateTable('users').set({ password_hash: await hashPassword(LND_LOCAL), local_sign_in: 1 }).where('id', '=', users.lnd!).execute();
+      const signIn = (email: string, password: string) => http().post('/api/v1/auth/password-login').send({ email, password });
+      expect((await signIn(at('ravi'), 'Old-Ravi-Password-6').expect(503)).body.error.code).toBe('TRACKER_UNAVAILABLE');
+      await signIn(at('admin'), ADMIN_LOCAL).expect(200);
+      await signIn(at('lnd'), LND_LOCAL).expect(200);
+      expect(logs.some((l) => l.includes('TRACKER_SIGN_IN is on but cannot be used'))).toBe(true);
+      const admin = (await login(app, 'admin')).token;
+      const overview = (await http().get('/api/v1/tracker-sync').set('authorization', `Bearer ${admin}`).expect(200)).body as TrackerSyncOverview;
+      expect(overview.settings.signIn).toBe('incomplete');
+      expect(overview.settings.problems[0]).toContain('fails closed');
+    } finally {
+      await app.close();
+      await db.destroy();
     }
   });
 });

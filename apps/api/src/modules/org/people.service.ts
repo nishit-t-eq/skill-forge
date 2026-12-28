@@ -37,6 +37,8 @@ import { ScopeService } from '../iam/scope.service';
 import { loadRolesAndPermissions } from '../iam/role-permissions';
 import { companyToday } from '../../common/company-time';
 import { offboardInTransaction } from './offboarding';
+import { AuthService } from '../iam/auth.service';
+import { assertNotLastLocalSuperAdmin } from '../integrations/tracker/tracker-company';
 
 /** Same people as the CSV import (ADR-020): Super Admins and L&D Admins for the whole company. */
 const WRITER_ROLES = ['SUPER_ADMIN', 'LND_ADMIN'];
@@ -75,7 +77,17 @@ export class PeopleService {
     private readonly patterns: WorkPatternService,
     private readonly refresh: RefreshStore,
     private readonly revocation: AccessRevocation,
+    private readonly auth: AuthService,
   ) {}
+
+  /**
+   * Whether a new or reactivated person needs a SkillForge temporary password. Not while tracker sign-in
+   * governs the company: they sign in with their tracker password and a SkillForge one would be refused
+   * (security review L12). Super Admins and local accounts still get one (break-glass, local sign-in).
+   */
+  private async needsSkillForgePassword(tenantId: string, superAdmin: boolean, local: boolean): Promise<boolean> {
+    return superAdmin || local || !(await this.auth.trackerGoverns({ tenant_id: tenantId }));
+  }
 
   async list(actor: Actor, query: ListPeopleQuery): Promise<PeoplePage> {
     const visibility = await this.scope.visibility(actor);
@@ -175,8 +187,9 @@ export class PeopleService {
       }
     };
     assertMayGrant(actor.permissions);
-    const temporaryPassword = generateTemporaryPassword();
-    const hash = await hashPassword(temporaryPassword);
+    const withPassword = await this.needsSkillForgePassword(actor.tenantId, roles.includes('SUPER_ADMIN'), false);
+    const temporaryPassword = withPassword ? generateTemporaryPassword() : null;
+    const hash = temporaryPassword ? await hashPassword(temporaryPassword) : null;
     const expiresAt = new Date(clock.ms() + TEMPORARY_PASSWORD_HOURS * 3600 * 1000);
     const id = newId();
 
@@ -197,8 +210,8 @@ export class PeopleService {
           department_id: department?.id ?? null,
           manager_id: manager?.id ?? null,
           password_hash: hash,
-          password_temporary: 1,
-          password_expires_at: expiresAt,
+          password_temporary: hash ? 1 : 0,
+          password_expires_at: hash ? expiresAt : null,
         })
         .execute();
       const roleIds = await this.roleIds(ctx.tx, actor.tenantId);
@@ -221,7 +234,7 @@ export class PeopleService {
             manager: manager?.email ?? null,
             roles,
           },
-          temporaryPasswordExpiresAt: expiresAt.toISOString(),
+          ...(hash ? { temporaryPasswordExpiresAt: expiresAt.toISOString() } : { signsInWithTracker: true }),
         },
       });
       for (const r of roles.filter((x) => x !== BASELINE_ROLE)) {
@@ -233,7 +246,7 @@ export class PeopleService {
         });
       }
     });
-    return { person: await this.detail(actor, id), temporaryPassword, expiresAt: expiresAt.toISOString() };
+    return { person: await this.detail(actor, id), temporaryPassword, expiresAt: temporaryPassword ? expiresAt.toISOString() : null };
   }
 
   async update(actor: Actor, id: string, input: UpdatePersonInput, meta: RequestMeta): Promise<PersonDetail> {
@@ -328,7 +341,10 @@ export class PeopleService {
         const allowed = grantableRoles(me.permissions);
         for (const r of grant) if (!allowed.includes(r)) throw AppError.forbidden(`Only a Super Admin can give the ${ROLE_NAMES[r]} role.`);
         for (const r of revoke) if (!allowed.includes(r)) throw AppError.forbidden(`Only a Super Admin can take away the ${ROLE_NAMES[r]} role.`);
-        if (revoke.includes('SUPER_ADMIN')) await this.assertAnotherSuperAdmin(ctx.tx, actor.tenantId, id);
+        if (revoke.includes('SUPER_ADMIN')) {
+          await this.assertAnotherSuperAdmin(ctx.tx, actor.tenantId, id);
+          await assertNotLastLocalSuperAdmin(ctx.tx, actor.tenantId, id);
+        }
         if (grant.length === 0 && revoke.length === 0) return false;
 
         const roleIds = await this.roleIds(ctx.tx, actor.tenantId);
@@ -381,7 +397,10 @@ export class PeopleService {
         const current = (await this.rolesOf([id], actor.tenantId, ctx.tx)).get(id) ?? [];
         const reason = protectedReason(current, me.permissions);
         if (reason) throw AppError.forbidden(reason);
-        if (current.includes('SUPER_ADMIN')) await this.assertAnotherSuperAdmin(ctx.tx, actor.tenantId, id);
+        if (current.includes('SUPER_ADMIN')) {
+          await this.assertAnotherSuperAdmin(ctx.tx, actor.tenantId, id);
+          await assertNotLastLocalSuperAdmin(ctx.tx, actor.tenantId, id);
+        }
         const result = await offboardInTransaction(ctx, { tenantId: actor.tenantId, userId: id, actorUserId: actor.userId, auditDetails: { source: SOURCE } });
         // Signed out everywhere, access tokens included, before the commit (security review L1).
         await this.refresh.revokeAllForUser(id);
@@ -403,8 +422,10 @@ export class PeopleService {
   async reactivate(actor: Actor, id: string, meta: RequestMeta): Promise<PersonWithPassword> {
     this.assertMayWrite(actor);
     await this.loadTarget(actor, id);
-    const temporaryPassword = generateTemporaryPassword();
-    const hash = await hashPassword(temporaryPassword);
+    const before = await this.db.selectFrom('users').select('local_sign_in').where('id', '=', id).executeTakeFirstOrThrow();
+    const superAdmin = ((await this.rolesOf([id], actor.tenantId)).get(id) ?? []).includes('SUPER_ADMIN');
+    const temporaryPassword = (await this.needsSkillForgePassword(actor.tenantId, superAdmin, before.local_sign_in === 1)) ? generateTemporaryPassword() : null;
+    const hash = temporaryPassword ? await hashPassword(temporaryPassword) : null;
     const expiresAt = new Date(clock.ms() + TEMPORARY_PASSWORD_HOURS * 3600 * 1000);
     await this.uow.run(toUowActor(actor), meta, async (ctx) => {
       await this.lockCompany(ctx.tx, actor.tenantId);
@@ -414,17 +435,31 @@ export class PeopleService {
       await this.assertNotProtected(ctx.tx, me, id);
       await ctx.tx
         .updateTable('users')
-        .set({ status: 'ACTIVE', offboarded_at: null, password_hash: hash, password_temporary: 1, password_expires_at: expiresAt, failed_sign_ins: 0, locked_until: null })
+        .set({
+          status: 'ACTIVE',
+          offboarded_at: null,
+          password_hash: hash,
+          password_temporary: hash ? 1 : 0,
+          password_expires_at: hash ? expiresAt : null,
+          failed_sign_ins: 0,
+          locked_until: null,
+        })
         .where('id', '=', id)
         .execute();
       await ctx.audit({
         action: 'user.reactivate',
         resourceType: 'user',
         resourceId: id,
-        details: { source: SOURCE, employeeName: target.full_name, statusBefore: target.status, statusAfter: 'ACTIVE', temporaryPasswordExpiresAt: expiresAt.toISOString() },
+        details: {
+          source: SOURCE,
+          employeeName: target.full_name,
+          statusBefore: target.status,
+          statusAfter: 'ACTIVE',
+          ...(hash ? { temporaryPasswordExpiresAt: expiresAt.toISOString() } : { signsInWithTracker: true }),
+        },
       });
     });
-    return { person: await this.detail(actor, id), temporaryPassword, expiresAt: expiresAt.toISOString() };
+    return { person: await this.detail(actor, id), temporaryPassword, expiresAt: temporaryPassword ? expiresAt.toISOString() : null };
   }
 
   // ---------------------------------------------------------------------------------------------

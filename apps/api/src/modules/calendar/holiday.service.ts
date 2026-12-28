@@ -4,6 +4,8 @@ import type { Actor, RequestMeta } from '../../common/actor';
 import { AppError } from '../../common/errors';
 import { toUowActor, UnitOfWork } from '../../common/unit-of-work';
 import { CONFIG, type AppConfig } from '../../config/config';
+import { isTrackerCompany } from '../integrations/tracker/tracker-company';
+import { trackerSettings } from '../integrations/tracker/tracker-settings';
 import { DB } from '../../db/database';
 import { newId } from '../../db/ids';
 
@@ -24,9 +26,10 @@ export class HolidayService {
    * its holidays from the tracker and the holiday screen is read-only (ADR-033).
    */
   async source(tenantId: string): Promise<HolidaySourceResponse> {
-    if (this.config.TRACKER_SYNC !== 'on') return { managedByTracker: false, adoptedAt: null };
-    const tenant = await this.db.selectFrom('tenants').select('primary_domain').where('id', '=', tenantId).executeTakeFirst();
-    if (tenant?.primary_domain?.toLowerCase() !== this.config.TRACKER_EMAIL_DOMAIN.toLowerCase()) return { managedByTracker: false, adoptedAt: null };
+    // Only while the sync really runs (an incomplete setup does not lock the screen; review L12), and only for
+    // the tracker's company (H3).
+    const tracker = trackerSettings(this.config);
+    if (tracker.sync !== 'on' || !(await isTrackerCompany(this.db, tracker.emailDomain, tenantId))) return { managedByTracker: false, adoptedAt: null };
     const state = await this.db.selectFrom('tracker_sync_state').select('holidays_adopted_at').where('tenant_id', '=', tenantId).executeTakeFirst();
     return { managedByTracker: true, adoptedAt: state?.holidays_adopted_at ? new Date(state.holidays_adopted_at).toISOString() : null };
   }

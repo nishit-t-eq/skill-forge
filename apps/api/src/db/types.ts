@@ -69,6 +69,8 @@ export interface UsersTable {
   /** When the tracker sync first saw the person inactive in the tracker (migration 0026); NULL otherwise. */
   tracker_inactive_since: NullableDt;
   tracker_person_id: ColumnType<number | null, number | null | undefined, number | null>;
+  tracker_match_by: ColumnType<'EMAIL' | 'EMPLOYEE_ID' | null, 'EMAIL' | 'EMPLOYEE_ID' | null | undefined, 'EMAIL' | 'EMPLOYEE_ID' | null>;
+  tracker_person_pending_id: ColumnType<number | null, number | null | undefined, number | null>;
   /** "Email me about my training" (ADR-021). 1 = on. */
   email_notifications: ColumnType<number, number | undefined, number>;
   last_login_at: NullableDt;
@@ -570,6 +572,7 @@ export interface TrackerSyncRunsTable {
   problems: NullableJson<unknown[]>;
   holiday_comparison: NullableJson<unknown>;
   error_message: string | null;
+  brake_kind: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 export interface TrackerSyncFingerprintsTable {
@@ -587,10 +590,14 @@ export interface TrackerSyncStateTable {
   holidays_adopted_at: NullableDt;
   key_refused_at: NullableDt;
   retry_after: NullableDt;
-  brake_override: ColumnType<number, number | undefined, number>;
+  brake_override_run_id: ColumnType<string | null, string | null | undefined, string | null>;
+  brake_override_kind: ColumnType<string | null, string | null | undefined, string | null>;
+  brake_override_until: NullableDt;
   backfill_next: ColumnType<string | null, string | null | undefined, string | null>;
   backfill_until: ColumnType<string | null, string | null | undefined, string | null>;
+  backfill_failures: ColumnType<number, number | undefined, number>;
   last_success_at: NullableDt;
+  last_run_id: ColumnType<string | null, string | null | undefined, string | null>;
   consecutive_failures: ColumnType<number, number | undefined, number>;
   updated_at: UpdatedAt;
 }

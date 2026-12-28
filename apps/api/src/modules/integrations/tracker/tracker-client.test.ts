@@ -2,7 +2,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { FAKE_TRACKER_KEY, startFakeTracker, trackerPerson } from '../../../test/fake-tracker';
 import { loadConfig } from '../../../config/config';
 import { CircuitBreaker, retryAfterMs, TrackerClient, TrackerError } from './tracker-client';
-import { baseUrlProblem, parseStatusList, trackerSettings, trackerSettingsView } from './tracker-settings';
+import { baseUrlProblem, parseStatusList, SOCKET_BASE_URL, trackerSettings, trackerSettingsView } from './tracker-settings';
+import { chmod, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const FROM = '2027-01-25';
 const TO = '2027-01-31';
@@ -112,9 +115,16 @@ describe('TrackerClient against a fake tracker', () => {
     expect((await failure(new TrackerClient({ ...clientOpts(), apiKey: `rtk_00000000_${'x'.repeat(43)}` }).getPlan(FROM, TO))).kind).toBe('key_refused');
     tracker.state.mode = 'rate-limited';
     const err = await failure(client().getPlan(FROM, TO));
-    expect(err.kind).toBe('rate_limited');
-    expect(err.retryAfterMs).toBe(120_000);
+    expect(err).toMatchObject({ kind: 'rate_limited', retryAfterMs: 120_000, scope: 'key' });
     expect(tracker.planCalls()).toHaveLength(2);
+  });
+
+  it("tells the tracker's per-email limit from its per-key limit by the answer's code (review M6)", async () => {
+    tracker.state.passwordMode = 'email-limited';
+    expect(await failure(client().checkPassword('asha@equestsolutions.net', 'x'))).toMatchObject({ kind: 'rate_limited', scope: 'email', retryAfterMs: 600_000 });
+    tracker.state.passwordMode = 'rate-limited';
+    expect(await failure(client().checkPassword('asha@equestsolutions.net', 'x'))).toMatchObject({ kind: 'rate_limited', scope: 'key' });
+    tracker.state.passwordMode = null;
   });
 
   it('refuses an answer for another range or another contract version', async () => {
@@ -149,11 +159,12 @@ describe('TrackerClient against a fake tracker', () => {
       tracker.state.accounts.set('old@equestsolutions.net', { password: 'Old password 1', active: false });
       tracker.state.accounts.set('new@equestsolutions.net', { password: 'admin123', mustChange: true });
       const c = client();
-      expect(await c.checkPassword('asha@equestsolutions.net', 'Correct horse 42')).toBe('OK');
-      expect(await c.checkPassword('asha@equestsolutions.net', 'wrong')).toBe('WRONG');
-      expect(await c.checkPassword('nobody@equestsolutions.net', 'Correct horse 42')).toBe('WRONG');
-      expect(await c.checkPassword('old@equestsolutions.net', 'Old password 1')).toBe('INACTIVE');
-      expect(await c.checkPassword('new@equestsolutions.net', 'admin123')).toBe('MUST_CHANGE');
+      // OK names the tracker person whose password matched (review M2).
+      expect(await c.checkPassword('asha@equestsolutions.net', 'Correct horse 42')).toEqual({ result: 'OK', personId: 1 });
+      expect(await c.checkPassword('asha@equestsolutions.net', 'wrong')).toEqual({ result: 'WRONG' });
+      expect(await c.checkPassword('nobody@equestsolutions.net', 'Correct horse 42')).toEqual({ result: 'WRONG' });
+      expect(await c.checkPassword('old@equestsolutions.net', 'Old password 1')).toEqual({ result: 'INACTIVE' });
+      expect(await c.checkPassword('new@equestsolutions.net', 'admin123')).toEqual({ result: 'MUST_CHANGE' });
       const sent = tracker.passwordCalls()[0]!;
       expect(sent.method).toBe('POST');
       expect(sent.headers['content-type']).toBe('application/json');
@@ -202,7 +213,7 @@ describe('tracker settings', () => {
     const s = trackerSettings(loadConfig({ ...base, TRACKER_SYNC: 'on' }));
     expect(s.sync).toBe('incomplete');
     expect(s.signIn).toBe('off');
-    expect(s.problems.join(' ')).toContain('TRACKER_BASE_URL is empty');
+    expect(s.problems.join(' ')).toContain('TRACKER_SOCKET_PATH is empty');
     expect(s.problems.join(' ')).toContain('TRACKER_API_KEY is empty');
   });
 
@@ -217,6 +228,24 @@ describe('tracker settings', () => {
     expect(baseUrlProblem('https://user:pw@resources.equest.solutions/api')).toContain('user name or password');
     const s = trackerSettings(loadConfig({ ...base, TRACKER_SIGN_IN: 'on', TRACKER_BASE_URL: 'http://resources.equest.solutions/api', TRACKER_API_KEY: FAKE_TRACKER_KEY }));
     expect(s.signIn).toBe('incomplete');
+  });
+
+  it('refuses plain http in production, where only the socket or https proves the answer is the tracker (review M8)', () => {
+    const prod = { ...base, NODE_ENV: 'production', CERT_SIGNING_SECRET: 'c'.repeat(40), TRACKER_SYNC: 'on', TRACKER_API_KEY: FAKE_TRACKER_KEY };
+    const http = trackerSettings(loadConfig({ ...prod, TRACKER_BASE_URL: 'http://127.0.0.1:5000/api' }));
+    expect(http.sync).toBe('incomplete');
+    expect(http.problems.join(' ')).toContain('TRACKER_SOCKET_PATH');
+    const socket = trackerSettings(loadConfig({ ...prod, TRACKER_SOCKET_PATH: '/run/resource-tracker/integration.sock' }));
+    expect(socket).toMatchObject({ sync: 'on', socketPath: '/run/resource-tracker/integration.sock' });
+    expect(trackerSettingsView(socket).address).toBe('unix:/run/resource-tracker/integration.sock');
+    expect(trackerSettings(loadConfig({ ...prod, TRACKER_BASE_URL: 'https://resources.equest.solutions/api' })).sync).toBe('on');
+  });
+
+  it('fails closed and says so when tracker sign-in is incomplete, and warns when the sync is off (reviews M1, H2)', () => {
+    const s = trackerSettings(loadConfig({ ...base, TRACKER_SIGN_IN: 'on' }));
+    expect(s.signIn).toBe('incomplete');
+    expect(s.problems[0]).toContain('fails closed');
+    expect(s.problems.join(' ')).toContain('TRACKER_SYNC is off');
   });
 
   it('needs the password form for tracker sign-in', () => {
@@ -248,5 +277,45 @@ describe('tracker settings', () => {
     expect(retryAfterMs(null)).toBe(60_000);
     expect(retryAfterMs('99999')).toBe(3_600_000);
     expect(retryAfterMs(new Date(2_000_000 + 10_000).toUTCString(), 2_000_000)).toBeLessThanOrEqual(10_000);
+  });
+});
+
+describe('TrackerClient over the tracker socket (review M8)', () => {
+  let dir: string;
+  let tracker: Awaited<ReturnType<typeof startFakeTracker>>;
+  const client = (socketPath: string) =>
+    new TrackerClient({ baseUrl: SOCKET_BASE_URL, socketPath, apiKey: FAKE_TRACKER_KEY, timeoutMs: 1000, signInTimeoutMs: 1000, retries: 0, maxResponseBytes: 1024 * 1024 });
+
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'sf-tracker-'));
+    await chmod(dir, 0o750);
+    tracker = await startFakeTracker({ people: [trackerPerson(5, 'asha@equestsolutions.net')] }, { socketPath: join(dir, 'integration.sock') });
+    tracker.state.accounts.set('asha@equestsolutions.net', { password: 'Correct horse 42' });
+  });
+  afterAll(async () => {
+    await tracker.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it('reads the plan and checks a password over the socket', async () => {
+    const c = client(tracker.socketPath!);
+    expect((await c.getPlan(FROM, TO)).people).toHaveLength(1);
+    expect(await c.checkPassword('asha@equestsolutions.net', 'Correct horse 42')).toEqual({ result: 'OK', personId: 5 });
+    expect(tracker.state.requests.at(-1)!.headers['x-integration-key']).toBe(FAKE_TRACKER_KEY);
+  });
+
+  it('refuses a socket whose folder anyone could write to (another program could pose as the tracker)', async () => {
+    await chmod(dir, 0o777);
+    try {
+      const err = await client(tracker.socketPath!).getPlan(FROM, TO).catch((e: unknown) => e as TrackerError);
+      expect(err).toMatchObject({ kind: 'unavailable', message: expect.stringContaining('written by every user') });
+    } finally {
+      await chmod(dir, 0o750);
+    }
+  });
+
+  it('is unavailable when the socket is missing (the tracker is down)', async () => {
+    const err = await client(join(dir, 'missing.sock')).getPlan(FROM, TO).catch((e: unknown) => e as TrackerError);
+    expect(err).toMatchObject({ kind: 'unavailable', message: expect.stringContaining('socket is not there') });
   });
 });

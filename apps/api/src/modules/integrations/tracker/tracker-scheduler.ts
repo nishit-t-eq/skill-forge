@@ -5,15 +5,18 @@ import { clock } from '../../../common/clock';
 import type { DB } from '../../../db/database';
 import { BACKFILL_PIECE_WEEKS, type RunOutcome, type TrackerSync } from './tracker-sync';
 
+/** True once the lock was lost: a renewal found another token, or no renewal succeeded within the ttl. */
+export type LockLost = () => boolean;
+
 /** One run at a time per company, across API processes and workers. */
 export interface RunLock {
   /** Runs `fn` while holding the lock; returns null without running it when someone else holds it. */
-  withLock<T>(name: string, ttlMs: number, fn: () => Promise<T>): Promise<T | null>;
+  withLock<T>(name: string, ttlMs: number, fn: (lockLost: LockLost) => Promise<T>): Promise<T | null>;
   /**
    * Takes the lock and starts `fn` in the background, releasing the lock when it ends. Returns false without
    * starting when someone else holds it. Used by Sync now so the request returns at once.
    */
-  start(name: string, ttlMs: number, fn: () => Promise<unknown>): Promise<boolean>;
+  start(name: string, ttlMs: number, fn: (lockLost: LockLost) => Promise<unknown>): Promise<boolean>;
 }
 
 /** Deletes the key only if it still holds our token (the lock may have expired and been taken by another). */
@@ -23,26 +26,31 @@ const RENEW = `if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('
 
 /**
  * A Redis lock: `SET key token NX PX ttl`, renewed every third of the ttl while the run is alive and released
- * by token (ADR-033 item 12). A crashed process stops renewing, so its lock expires after at most `ttl`.
+ * by token (ADR-033 item 12). A crashed process stops renewing, so its lock expires after at most `ttl`. A run
+ * that loses its lock is told so (security review L5) and stops before its next write.
  */
 export class RedisRunLock implements RunLock {
-  constructor(private readonly redis: Redis) {}
+  constructor(
+    private readonly redis: Redis,
+    /** Errors from a background run (Sync now) are logged here, never dropped (security review L9). */
+    private readonly onError: (err: unknown) => void = () => undefined,
+  ) {}
 
-  async withLock<T>(name: string, ttlMs: number, fn: () => Promise<T>): Promise<T | null> {
+  async withLock<T>(name: string, ttlMs: number, fn: (lockLost: LockLost) => Promise<T>): Promise<T | null> {
     const held = await this.acquire(name, ttlMs);
     if (!held) return null;
     try {
-      return await fn();
+      return await fn(held.lost);
     } finally {
       await held.release();
     }
   }
 
-  async start(name: string, ttlMs: number, fn: () => Promise<unknown>): Promise<boolean> {
+  async start(name: string, ttlMs: number, fn: (lockLost: LockLost) => Promise<unknown>): Promise<boolean> {
     const held = await this.acquire(name, ttlMs);
     if (!held) return false;
-    void fn()
-      .catch(() => undefined)
+    void fn(held.lost)
+      .catch((err: unknown) => this.onError(err))
       .finally(() => held.release());
     return true;
   }
@@ -51,11 +59,20 @@ export class RedisRunLock implements RunLock {
     const key = `lock:${name}`;
     const token = randomUUID();
     if ((await this.redis.set(key, token, 'PX', ttlMs, 'NX')) !== 'OK') return null;
+    let lastRenewed = Date.now();
+    let taken = false;
     const timer = setInterval(() => {
-      this.redis.eval(RENEW, 1, key, token, String(ttlMs)).catch(() => undefined);
+      this.redis
+        .eval(RENEW, 1, key, token, String(ttlMs))
+        .then((r) => {
+          if (Number(r) === 1) lastRenewed = Date.now();
+          else taken = true;
+        })
+        .catch(() => undefined);
     }, Math.max(1000, Math.floor(ttlMs / 3)));
     timer.unref();
     return {
+      lost: () => taken || Date.now() - lastRenewed >= ttlMs,
       release: async () => {
         clearInterval(timer);
         await this.redis.eval(RELEASE, 1, key, token).catch(() => undefined);
@@ -109,9 +126,9 @@ export class TrackerScheduler {
     if (state.retry_after && new Date(state.retry_after).getTime() > now) return { tenantId, ran: null, skipped: 'rate limited' };
     const due = await this.due(tenantId, now, state.backfill_next, state.backfill_until);
     if (!due) return { tenantId, ran: null, skipped: 'not due' };
-    const outcome = await this.lock.withLock(lockName(tenantId), RUN_LOCK_TTL_MS, async () => {
+    const outcome = await this.lock.withLock(lockName(tenantId), RUN_LOCK_TTL_MS, async (lockLost) => {
       // A backfill leaves weeks synced before alone; "overwrite" cleared their fingerprints when it started.
-      const result = await this.sync.run({ tenantId, kind: due.kind, from: due.from, to: due.to, startedBy: null, skipSyncedWeeks: due.kind === 'BACKFILL' });
+      const result = await this.sync.run({ tenantId, kind: due.kind, from: due.from, to: due.to, startedBy: null, skipSyncedWeeks: due.kind === 'BACKFILL', lockLost });
       if (due.kind === 'BACKFILL' && result.status === 'SUCCEEDED') {
         const next = addDays(due.to, 1);
         await this.db

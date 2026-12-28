@@ -1,5 +1,11 @@
 import { Body, Controller, Get, HttpCode, Post, Put } from '@nestjs/common';
-import { trackerBackfillSchema, trackerLocalAccountSchema, type TrackerSyncOverview } from '@skillforge/shared';
+import {
+  trackerBackfillSchema,
+  trackerConfirmLinkSchema,
+  trackerLocalAccountSchema,
+  type TrackerLocalAccountResult,
+  type TrackerSyncOverview,
+} from '@skillforge/shared';
 import type { Actor, RequestMeta } from '../../../common/actor';
 import { CurrentActor, ReqMeta, RequirePermission } from '../../../common/decorators';
 import { parse } from '../../../common/zod';
@@ -48,16 +54,25 @@ export class TrackerSyncController {
     return this.service.startBackfill(actor, parse(trackerBackfillSchema, body).overwrite, meta);
   }
 
-  /** The next Sync now applies even if the safety brake would stop it. */
+  /** The next Sync now (within 30 minutes) may pass the brake that held back the newest run. */
   @Post('apply-braked')
   @HttpCode(204)
   async applyBraked(@CurrentActor() actor: Actor, @ReqMeta() meta: RequestMeta): Promise<void> {
     await this.service.applyBrakedOnce(actor, meta);
   }
 
+  /** Marks or clears a local account; with `issueTemporaryPassword` also gives a temporary password, shown once. */
   @Put('local-accounts')
-  localAccount(@CurrentActor() actor: Actor, @ReqMeta() meta: RequestMeta, @Body() body: unknown): Promise<TrackerSyncOverview['localAccounts']> {
+  localAccount(@CurrentActor() actor: Actor, @ReqMeta() meta: RequestMeta, @Body() body: unknown): Promise<TrackerLocalAccountResult> {
     const input = parse(trackerLocalAccountSchema, body);
-    return this.service.setLocalAccount(actor, input.email, input.local, meta);
+    return this.service.setLocalAccount(actor, input.email, input.local, input.issueTemporaryPassword, meta);
+  }
+
+  /** Confirms that an account now belongs with a different tracker person (sign-in is refused until then). */
+  @Post('confirm-link')
+  @HttpCode(204)
+  async confirmLink(@CurrentActor() actor: Actor, @ReqMeta() meta: RequestMeta, @Body() body: unknown): Promise<void> {
+    const input = parse(trackerConfirmLinkSchema, body);
+    await this.service.confirmLink(actor, input.userId, input.trackerPersonId, meta);
   }
 }

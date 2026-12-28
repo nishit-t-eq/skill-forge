@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { SessionUser } from '@skillforge/shared';
 import type { Actor, RequestMeta } from '../../common/actor';
 import { AppError } from '../../common/errors';
@@ -9,6 +9,9 @@ import type { User } from '../../db/types';
 import { loadRolesAndPermissions } from './role-permissions';
 import { clock } from '../../common/clock';
 import { companyTimeZone } from '../../common/company-time';
+import { CONFIG, type AppConfig } from '../../config/config';
+import { isTrackerCompany, trackerAccessDenial, type TrackerAccessDenial } from '../integrations/tracker/tracker-company';
+import { trackerSettings, type TrackerSettings } from '../integrations/tracker/tracker-settings';
 
 export interface GoogleIdentity {
   sub: string;
@@ -31,7 +34,32 @@ export class AuthService {
   constructor(
     @Inject(DB) private readonly db: DB,
     private readonly uow: UnitOfWork,
-  ) {}
+    @Optional() @Inject(CONFIG) config?: AppConfig,
+  ) {
+    this.tracker = config ? trackerSettings(config) : null;
+  }
+
+  private readonly tracker: TrackerSettings | null;
+
+  /**
+   * Whether tracker sign-in governs this person: it is on (complete or not) and they belong to the tracker's
+   * company. Local accounts are not governed (see `trackerAccessDenial`).
+   */
+  async trackerGoverns(user: Pick<User, 'tenant_id'>): Promise<boolean> {
+    if (!this.tracker || this.tracker.signIn === 'off') return false;
+    return isTrackerCompany(this.db, this.tracker.emailDomain, user.tenant_id);
+  }
+
+  /**
+   * Why the tracker no longer lets this person in, or null (ADR-034, security review H1, H2, M2, L8). Checked on
+   * every path that starts or renews a session: tracker and break-glass sign-in, temporary passwords, Google and
+   * token refresh. Cheap for almost everyone: the company is looked up only when a mark is set.
+   */
+  async trackerAccessEnded(user: User): Promise<TrackerAccessDenial | null> {
+    const denial = trackerAccessDenial(user);
+    if (!denial) return null;
+    return (await this.trackerGoverns(user)) ? denial : null;
+  }
 
   /** Builds the actor (roles + permissions) for a user. Permissions come from the roles table. */
   async buildActor(user: Pick<User, 'id' | 'tenant_id' | 'email'>): Promise<Actor> {
@@ -123,6 +151,9 @@ export class AuthService {
       user = await this.provision(tenant.id, identity, email, meta);
     }
     this.assertActive(user);
+    if (await this.trackerAccessEnded(user)) {
+      throw new LoginError('account_inactive', 'This account is not active. Contact your administrator.');
+    }
     if (!user.google_sub) {
       await this.db.updateTable('users').set({ google_sub: identity.sub }).where('id', '=', user.id).execute();
     } else if (user.google_sub !== identity.sub) {
@@ -189,10 +220,10 @@ export class AuthService {
     }
   }
 
-  async recordLogin(user: User, action: string, meta: RequestMeta) {
+  async recordLogin(user: User, action: string, meta: RequestMeta, details?: Record<string, unknown>) {
     await this.uow.run({ tenantId: user.tenant_id, userId: user.id, email: user.email }, meta, async (ctx) => {
       await ctx.tx.updateTable('users').set({ last_login_at: clock.now() }).where('id', '=', user.id).execute();
-      await ctx.audit({ action, resourceType: 'user', resourceId: user.id });
+      await ctx.audit({ action, resourceType: 'user', resourceId: user.id, ...(details ? { details } : {}) });
     });
   }
 }
