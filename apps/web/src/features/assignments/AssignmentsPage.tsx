@@ -4,6 +4,7 @@ import { Package, TriangleAlert } from 'lucide-react';
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { DangerConfirmModal } from '@/components/DangerConfirmModal';
+import { PdfButton } from '@/components/PdfButton';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Pill } from '@/components/ui/Pill';
@@ -45,6 +46,7 @@ export function AssignmentsPage() {
   const canAssign = useCan('assignment:create');
   const canBuildBundles = useCan('content:manage');
   const canSeeMatrix = useCan('matrix:read');
+  const canExport = useCan('report:export');
   const [filters, setFilters] = useState<AssignmentFilters>(EMPTY_FILTERS);
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
@@ -241,7 +243,7 @@ export function AssignmentsPage() {
             </thead>
             <tbody className="divide-y divide-border-subtle">
               {data!.items.map((i) => (
-                <Row key={i.id} item={i} onAction={(kind) => setAction({ kind, item: i })} />
+                <Row key={i.id} item={i} canExport={canExport} onAction={(kind) => setAction({ kind, item: i })} />
               ))}
             </tbody>
           </table>
@@ -322,7 +324,7 @@ function Impact({ item }: { item: AssignmentListItem }) {
   );
 }
 
-function Row({ item: i, onAction }: { item: AssignmentListItem; onAction: (kind: Action['kind']) => void }) {
+function Row({ item: i, canExport, onAction }: { item: AssignmentListItem; canExport: boolean; onAction: (kind: Action['kind']) => void }) {
   const who = `${i.person.fullName}, ${i.bundle.title}`;
   const actions: { kind: Action['kind']; label: string; allowed: boolean }[] = [
     { kind: 'change', label: 'Change dates', allowed: i.can.change },
@@ -335,6 +337,11 @@ function Row({ item: i, onAction }: { item: AssignmentListItem; onAction: (kind:
       <th scope="row" className="px-3 py-2 text-left font-medium text-fg">
         {i.person.fullName}
         <span className="block text-xs font-normal text-fg-secondary">{i.person.email}</span>
+        {canExport && (
+          <PdfButton size="sm" variant="ghost" className="-ml-3" path={`/people/${i.person.id}/transcript/pdf`} fallbackName="training-transcript.pdf">
+            Transcript <span className="sr-only">of {i.person.fullName}</span>
+          </PdfButton>
+        )}
       </th>
       <td className="px-3 py-2 text-fg">
         {i.bundle.title}

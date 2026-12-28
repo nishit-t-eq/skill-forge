@@ -1,3 +1,4 @@
+import type { Response } from 'supertest';
 import { inflateSync } from 'node:zlib';
 
 /** UTF-16BE hex, as ToUnicode maps and /ActualText hold it. */
@@ -62,4 +63,11 @@ function literal(value: string): string {
   const named: Record<string, string> = { n: '\n', r: '\r', t: '\t', b: '\b', f: '\f' };
   const bytes = value.replace(/\\([\s\S])/g, (_, c: string) => named[c] ?? c);
   return bytes.startsWith('\xfe\xff') ? utf16(Buffer.from(bytes.slice(2), 'latin1').toString('hex')) : bytes;
+}
+
+/** supertest parser that keeps the response body as bytes: `.buffer(true).parse(binary)`. */
+export function binary(res: Response, cb: (err: Error | null, body: Buffer) => void): void {
+  const parts: Buffer[] = [];
+  res.on('data', (c: Buffer) => parts.push(c));
+  res.on('end', () => cb(null, Buffer.concat(parts)));
 }

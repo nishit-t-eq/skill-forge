@@ -2,6 +2,7 @@ import type { MyAssignment } from '@skillforge/shared';
 import { useQuery } from '@tanstack/react-query';
 import { BellRing, CalendarClock, CircleCheck, GraduationCap, Play, TriangleAlert } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { PdfButton } from '@/components/PdfButton';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Pill, type PillTone } from '@/components/ui/Pill';
@@ -147,6 +148,15 @@ export function MyLearningPage() {
           ))}
         </div>
       )}
+      <Card className="flex flex-wrap items-center gap-3 p-5">
+        <div className="min-w-48 flex-1">
+          <h2 className="text-lg font-semibold text-fg">My training transcript</h2>
+          <p className="text-sm text-fg-secondary">Your courses with status, dates, scores, hours and certificate numbers, as a PDF.</p>
+        </div>
+        <PdfButton path="/my/transcript/pdf" fallbackName="training-transcript.pdf">
+          Download transcript
+        </PdfButton>
+      </Card>
       <MyCertificates />
     </div>
   );

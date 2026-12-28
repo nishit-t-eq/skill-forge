@@ -6008,6 +6008,35 @@ paths:
           $ref: "#/components/responses/Forbidden"
         default:
           $ref: "#/components/responses/Error"
+  /api/v1/my/transcript/pdf:
+    get:
+      operationId: Transcript_mine
+      summary: Download my training transcript as PDF
+      description: |-
+        Courses, status, dates in the company time zone, best score, hours and certificate numbers. Recorded in the audit log.
+
+        **Access:** permission `learning:self` (by default: Super Admin, L&D Admin, Manager, Employee).
+      tags:
+        - Reports and exports
+      security:
+        - accessToken:
+            - learning:self
+      x-access: permission
+      x-permission: learning:self
+      responses:
+        "200":
+          description: The transcript, as an attachment.
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
   /api/v1/openapi.json:
     get:
       operationId: OpenApi_openapi
@@ -6329,6 +6358,42 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/PersonDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/people/{id}/transcript/pdf:
+    get:
+      operationId: Transcript_forPerson
+      summary: Download a person’s training transcript as PDF
+      description: |-
+        For people in your scope: managers their direct reports; L&D Admins, Super Admins and Auditors everyone. 404 for anyone else. Recorded in the audit log.
+
+        **Access:** permission `report:export` (by default: Super Admin, L&D Admin, Manager, Auditor).
+      tags:
+        - Reports and exports
+      security:
+        - accessToken:
+            - report:export
+      x-access: permission
+      x-permission: report:export
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      responses:
+        "200":
+          description: The transcript, as an attachment.
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":

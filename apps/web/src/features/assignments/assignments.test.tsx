@@ -1,6 +1,6 @@
 import type { AssignmentFilterOptions, AssignmentListItem, AssignmentListResponse } from '@skillforge/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { Toaster } from '@/components/ui/Toast';
@@ -92,6 +92,20 @@ describe('AssignmentsPage', () => {
     expect(within(row).queryByRole('button', { name: /^Mark complete/ })).not.toBeInTheDocument();
     expect(screen.getByText('Reason: Wrong person')).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: /^Cancel for / })).toHaveLength(1);
+  });
+
+  it('offers the transcript to people who may download reports', async () => {
+    const fetchMock = renderPage('AUDITOR', (url) => (url.includes('/transcript/pdf') ? json({ error: { code: 'NOT_FOUND', message: 'Person not found' } }, 404) : json(page([item()]))));
+    await userEvent.click(await screen.findByRole('button', { name: 'Transcript of NINA PETROVA' }));
+    await waitFor(() => expect(fetchMock.mock.calls.map(([u]) => String(u))).toContain('/api/v1/people/p-nina/transcript/pdf'));
+  });
+
+  it('hides the transcript without that permission', async () => {
+    renderPage('MANAGER', () => json(page([item()])));
+    expect(await screen.findByRole('button', { name: /^Transcript of/ })).toBeInTheDocument();
+    const user = makeUser('MANAGER');
+    act(() => useAuthStore.getState().setSession('t', { ...user, permissions: user.permissions.filter((p) => p !== 'report:export') }));
+    expect(screen.queryByRole('button', { name: /^Transcript of/ })).not.toBeInTheDocument();
   });
 
   it('sends the filters to the server', async () => {

@@ -287,6 +287,7 @@ Every route of the API, grouped by what it needs. Paths start with `/api/v1` exc
 - `POST /api/v1/my/enrollments/{id}/steps/{key}/done`
 - `POST /api/v1/my/enrollments/{id}/steps/{key}/reflection`
 - `POST /api/v1/my/scorm-attempts/{id}/commit`
+- `GET /api/v1/my/transcript/pdf`
 
 **`matrix:read`**
 
@@ -294,6 +295,7 @@ Every route of the API, grouped by what it needs. Paths start with `/api/v1` exc
 
 **`report:export`**
 
+- `GET /api/v1/people/{id}/transcript/pdf`
 - `GET /api/v1/reports/{report}/export`
 
 **`report:read`**

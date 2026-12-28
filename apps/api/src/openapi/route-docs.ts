@@ -495,6 +495,17 @@ export const ROUTE_DOCS: Record<string, RouteDoc> = {
     },
   },
 
+  'GET /api/v1/my/transcript/pdf': {
+    summary: 'Download my training transcript as PDF',
+    description: 'Courses, status, dates in the company time zone, best score, hours and certificate numbers. Recorded in the audit log.',
+    response: { contentType: 'application/pdf', description: 'The transcript, as an attachment.' },
+  },
+  'GET /api/v1/people/{id}/transcript/pdf': {
+    summary: 'Download a person’s training transcript as PDF',
+    description: 'For people in your scope: managers their direct reports; L&D Admins, Super Admins and Auditors everyone. 404 for anyone else. Recorded in the audit log.',
+    response: { contentType: 'application/pdf', description: 'The transcript, as an attachment.' },
+  },
+
   // ---- Email ----
   'GET /api/v1/admin/email': { summary: 'Email status and the last 50 emails' },
   'POST /api/v1/admin/email/test': { summary: 'Send a test email to me' },

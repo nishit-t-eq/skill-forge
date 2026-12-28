@@ -180,6 +180,10 @@ Each report has filters, a preview of the first 50 rows and **How the numbers ar
 rows): wide reports show their main columns only, and the PDF says the full set is in CSV and Excel. Every download is
 recorded in the audit log. More in the [README](../README.md#features-reports-and-exports).
 
+**One person's record**: on **Assignments**, choose **Transcript** under the name of one of your direct reports for a
+PDF of all their courses, with status, dates, scores, hours and certificate numbers. A score that is still waiting for
+your review is left out.
+
 ## 8. Email notices
 
 When email is on (your server administrator turns it on), SkillForge sends:
