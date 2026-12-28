@@ -1488,8 +1488,9 @@ JSON, errors, the change list for the tracker): [resource tracker contract](reso
 | Setting | Default | Meaning |
 |---|---|---|
 | `TRACKER_SYNC` | `off` | `on` runs the sync in the worker and shows the panel's controls |
-| `TRACKER_SIGN_IN` | `off` | `on`: people on `TRACKER_EMAIL_DOMAIN` sign in with the tracker password; needs `AUTH_PASSWORD_LOGIN=true` |
-| `TRACKER_BASE_URL` | empty | the tracker backend, for example `http://127.0.0.1:5000/api`. Plain http only for `127.0.0.1`, `::1` or `localhost` (passwords travel over it); https for any other host. No user name, password or query string |
+| `TRACKER_SIGN_IN` | `off` | `on`: people on `TRACKER_EMAIL_DOMAIN` sign in with the tracker password; needs `AUTH_PASSWORD_LOGIN=true` and `TRACKER_SYNC=on` |
+| `TRACKER_SOCKET_PATH` | empty | production: the tracker's Unix socket, for example `/run/resource-tracker/integration.sock` (absolute path). Refused if the socket or its folder can be written by every user. Wins over `TRACKER_BASE_URL` |
+| `TRACKER_BASE_URL` | empty | without a socket: `https://` to the tracker, or, outside production only, `http://127.0.0.1:<port>/api` (plain http only for `127.0.0.1`, `::1` or `localhost`). Plain http is refused in production. No user name, password or query string |
 | `TRACKER_API_KEY` | empty | the integration key the tracker printed (`rtk_` + 8 hex + `_` + 43 characters). Never shown in the app or the logs |
 | `TRACKER_EMAIL_DOMAIN` | `equestsolutions.net` | people are matched by email on this domain; the company whose primary domain it is gets the sync and the sign-in |
 | `TRACKER_SYNC_NEAR_MINUTES` | `5` | this week and next, every N minutes (1–60) |
@@ -1502,19 +1503,38 @@ JSON, errors, the change list for the tracker): [resource tracker contract](reso
 | `TRACKER_MAX_RESPONSE_MB` | `10` | larger export answers are refused (password check: 16 KB) |
 
 A setting that is `on` but missing the address or key shows **Not set up** with the reason on the panel and in the
-worker log line `resource tracker sync not set up: …`; nothing runs and no password is sent.
+worker log line `resource tracker sync not set up: …`; nothing runs and no password is sent. With
+`TRACKER_SIGN_IN=on` and incomplete settings, sign-in **fails closed** (security review M1): people on the domain get
+"Sign-in is not available right now", only local accounts and Super Admin break-glass work, and the API logs
+`TRACKER_SIGN_IN is on but cannot be used` at start-up. Fix the settings; do not turn sign-in off to get people in,
+because that brings back their old SkillForge passwords.
 
 **How it runs**: the worker checks every minute. One run at a time per company, across all processes, through a
 Redis lock (`<REDIS_KEY_PREFIX>lock:tracker-sync:<tenant id>`, renewed while the run is alive, gone 2 minutes after a
 crash). **Sync now** starts a run of the full window in the background and returns at once; the panel refreshes
 until it ends. Each person-week is written in its own transaction; unchanged weeks are skipped by a fingerprint. Each
-run is one row in `tracker_sync_runs` and one audit entry `tracker_sync.run` with counts (never one per row). The
-backfill runs four weeks a minute until it reaches the regular window; weeks synced before are left alone.
+run is one row in `tracker_sync_runs` and one audit entry `tracker_sync.run` with counts, holiday and model changes
+(never one per row). A run that loses its Redis lock stops before its next write. Runs older than 30 days are deleted;
+only the newest run of each kind keeps its problem list. The backfill runs four weeks a minute until it reaches the
+regular window; weeks synced before are left alone. After three failed pieces in a row it stops (the panel says so);
+press **Backfill** again to retry.
 
-**Safety brake**: a run is held back (status **Held back**, nothing applied) when the tracker answers with no active
-people, when fewer than half of SkillForge's resources on the domain are found (with at least 5), or when bookings
-drop to less than half of the last run (with at least 20). Read the reason; if the change is real, a Super Admin
-presses **Apply next Sync now anyway** (audited `tracker_sync.brake_override`, used once) and then **Sync now**.
+**Leavers and links** (security review H2, M2): a person whose tracker record is inactive, soft-deleted, or linked
+but missing from the answer is marked inactive (`users.tracker_inactive_since`, audited `tracker_sync.leaver_marked`).
+While tracker sign-in is on and they are not a local account, their sessions are ended **before** the mark is saved,
+and they cannot sign in or renew a session in any way (break-glass and temporary passwords included). If ending the
+sessions fails (Redis down), the run lists **Sessions not ended** and the next run tries again. The tracker person id
+is stored on the account; when the tracker later names a different person for that email, sign-in is refused
+(`TRACKER_PERSON_CHANGED`) and the panel lists it under **Tracker links to confirm** until a Super Admin confirms
+(audited `tracker_sync.link_changed`, `tracker_sign_in.link_confirmed`). People are never offboarded automatically.
+
+**Safety brake**: a run is held back (status **Held back**; leavers are still handled, nothing else applied) when the
+tracker answers with no active people, when fewer than half of SkillForge's resources on the domain are found (with
+at least 5), when counted booking days for the same dates drop to less than half of what earlier runs stored (with
+at least 20), or when it would remove two or more adopted holidays (or any, when the tracker lists none). Read the
+reason; if the change is real, a Super Admin presses **I checked the tracker: apply once** (audited
+`tracker_sync.brake_override`) and then **Sync now** within 30 minutes. The review covers only that kind of brake and
+only the next Sync now.
 
 **Failure modes**
 | What you see | Cause | What to do |
@@ -1522,11 +1542,16 @@ presses **Apply next Sync now anyway** (audited `tracker_sync.brake_override`, u
 | Run **Failed**: "did not answer within …" or "answered with an error (5xx)" | tracker down or slow | check the tracker service on the same server; runs resume by themselves. Bookings stay as last read; the Weekly Matrix shows a banner when data is more than 3 near-intervals old |
 | "The tracker refused the integration key"; runs stop | key wrong, revoked or rotated | fix `TRACKER_API_KEY`, restart, press **Resume** |
 | Waiting after "rate limited" | the tracker answered 429 | nothing; the worker waits for its `Retry-After` (at most an hour), or press **Resume** |
+| "The tracker socket is not there" / "can be written by every user" | tracker stopped, or the socket folder's permissions are wrong | start the tracker; check `ls -ld /run/resource-tracker` (`drwxr-x---`, group SkillForge is in) and the socket (`srw-rw----`) |
+| Run problem **Sessions not ended** | Redis was unavailable when a leaver's sessions were to end | check Redis (section 6); the next run retries. The person is not marked until it works |
+| Panel: **Tracker links to confirm** | an account's email now belongs to another tracker person | check the tracker; press **Confirm** if the new person is right; otherwise fix the email in the tracker or SkillForge |
+| Backfill "stopped after three failed pieces" | the tracker failed three backfill pieces in a row | fix the cause (see the run's error), press **Backfill** again |
 | "does not match the contract" / "is not JSON" | tracker version or proxy page in between | compare with the [contract](resource-tracker-contract.md); check `TRACKER_BASE_URL` points at the backend, not nginx's web page |
 | "works in <zone> but SkillForge's company time zone is <zone>" | zones differ, dates would shift | set the same zone in both (SkillForge: Company Settings) |
 | "Stopped before it finished" | the process restarted during a run | nothing; the next run covers it |
 | Sign-in: "Sign-in is not available right now because the resource tracker cannot be reached" | tracker down, slow, key refused, odd answer, or 5 failures in a row opened the 30-second circuit breaker | fix the tracker; Super Admins can still sign in with their SkillForge password (audited `auth.login.break_glass`) |
-| Sign-in: "Too many sign-in attempts. Try again in N minutes." | the tracker's own limit for that email | wait |
+| Sign-in: "Too many sign-in attempts. Try again in N minutes." | the tracker's own limit for that email, or SkillForge's lockout for an address it has no account for | wait |
+| Sign-in: "Sign-in is not available right now…" for everyone, tracker up | the tracker's per-key limit (`RATE_LIMITED`); someone is sending many sign-ins | check `auth.sign_in_failed` for the addresses; local accounts and break-glass still work |
 | Sign-in: "Choose a new password in the resource tracker first" | the tracker requires a password change | the person changes it in the tracker |
 
 **Checks**
@@ -1539,8 +1564,13 @@ SELECT created_at, action, actor_email, details FROM audit_logs
 SELECT email FROM users WHERE local_sign_in = 1;
 ```
 Sign-in failures are `auth.sign_in_failed` with `method: tracker` and a reason (`wrong_password`, `no_account`,
-`tracker_unavailable`, `tracker_inactive`, `tracker_must_change`, `tracker_rate_limited`, …). No password is ever
-written to a log, the database or the audit trail.
+`tracker_unavailable`, `tracker_inactive`, `tracker_must_change`, `tracker_rate_limited`, `tracker_person_changed`, …).
+Break-glass sign-ins are `auth.login.break_glass` with `breakGlass: true` and a warning in the API log. No password is
+ever written to a log, the database or the audit trail.
+
+**Known limits** (ADR-034): a password changed in the tracker does not end SkillForge sessions (they end within the
+session length or when the person is marked inactive); and the lockout after wrong passwords lets someone who knows an
+address lock that person out for 15 minutes, and shows by its answer which addresses have accounts.
 
 **How to turn it off**: set `TRACKER_SYNC=off` and/or `TRACKER_SIGN_IN=off`, restart the API and the worker. To
 pause runs without a restart, press **Pause** on the panel. Synced data stays. To remove it (after turning the sync

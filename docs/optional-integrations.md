@@ -103,7 +103,7 @@ After changing the settings file, restart: `systemctl restart skillforge-api ski
     **Take holidays from the tracker**, the tracker's list is written into SkillForge and the holiday screen becomes
     read-only. The tracker is never changed.
   - **Sign-in** (`TRACKER_SIGN_IN`): people on the tracker's email domain sign in to SkillForge with their resource
-    tracker password. SkillForge sends the email and password once, server to server over the local address, and never
+    tracker password. SkillForge sends the email and password once, server to server over the tracker's local socket, and never
     stores, logs, caches or copies it. Tracker roles never grant SkillForge roles.
 - **Default**: both off. Nothing is sent to the tracker and the holiday screen stays editable.
 - **What the rules are**: approved full-day leave means no free hours that day, half-day leave halves it, pending leave
@@ -113,18 +113,19 @@ After changing the settings file, restart: `systemctl restart skillforge-api ski
   one day is added up and listed.
 - **Who provides what**:
   - Tracker owner: merges the tracker changes listed in [the tracker contract](resource-tracker-contract.md) (read-only
-    integration endpoints, a hashed integration key, a password-check endpoint reachable only from the same server and
-    rate-limited), then runs `node scripts/new-integration-key.js` on the tracker server and hands over the key once.
-  - Linux admin: puts the key and the address in the SkillForge settings file and restarts.
+    integration endpoints served only on a Unix socket, a hashed integration key, a rate-limited password check),
+    sets up the socket folder so SkillForge's user can open it, then runs `node scripts/new-integration-key.js` on the tracker server and hands over the key once.
+  - Linux admin: puts the key and the socket path in the SkillForge settings file and restarts.
   - Super Admin: watches the first runs on **Integrations → Resource tracker**, adopts holidays, starts the backfill,
     and marks local accounts (below).
 - **Settings**:
   ```
-  TRACKER_BASE_URL=http://127.0.0.1:5000/api      # plain http only for 127.0.0.1, ::1 or localhost; https otherwise
+  TRACKER_SOCKET_PATH=/run/resource-tracker/integration.sock   # production
+  #TRACKER_BASE_URL=http://127.0.0.1:5000/api     # development only; https:// if SkillForge moves to another server
   TRACKER_API_KEY=rtk_<8 hex>_<43 characters>     # printed once by the tracker
   TRACKER_EMAIL_DOMAIN=equestsolutions.net
   TRACKER_SYNC=on
-  #TRACKER_SIGN_IN=on                              # also needs AUTH_PASSWORD_LOGIN=true
+  #TRACKER_SIGN_IN=on                              # also needs AUTH_PASSWORD_LOGIN=true and TRACKER_SYNC=on
   #TRACKER_COUNTED_PROJECT_STATUSES=Active,Pipeline
   #TRACKER_SYNC_NEAR_MINUTES=5
   #TRACKER_SYNC_FULL_MINUTES=60
@@ -137,20 +138,29 @@ After changing the settings file, restart: `systemctl restart skillforge-api ski
 - **Sign-in rules** (while `TRACKER_SIGN_IN=on`):
   - SkillForge's own rate limit and lockout (5 wrong passwords, 15 minutes) apply first; a wrong tracker password counts.
   - A wrong password and an unknown email get the same answer: "The email or password is wrong."
-  - People the tracker marks inactive are refused; SkillForge keeps its own status and offboarding.
+  - People the tracker marks inactive, or deletes, are refused, and the sync ends their sessions; they cannot get back
+    in any way (not by break-glass, a temporary password or Google) until the tracker shows them active. SkillForge
+    keeps its own status and offboarding, and never offboards automatically.
+  - If an email moves to a different person in the tracker, that account cannot sign in until a Super Admin confirms
+    the new link on the panel.
+  - If the settings are incomplete, sign-in fails closed: only local accounts and Super Admin break-glass work.
   - When the tracker cannot be reached, people see "Sign-in is not available right now because the resource tracker
     cannot be reached. Try again in a few minutes." Only Super Admins can then sign in with their SkillForge password
-    (break-glass, audited). A "wrong password" answer from the tracker never falls back to the SkillForge password.
+    (break-glass, audited and logged). A "wrong password" answer, or the tracker's limit for that email, never falls
+    back to the SkillForge password.
   - **Local accounts**: a Super Admin can mark a person (for example an admin with no tracker account) as local on the
-    panel. They sign in with their SkillForge password and the tracker is never asked. Marking needs a SkillForge
-    password first (give a temporary password); unmarking needs an active tracker account seen by the last sync; the
-    last local Super Admin cannot be unmarked. Changing it ends the person's sessions.
+    panel, with a temporary password in the same step. They sign in with their SkillForge password and the tracker is
+    never asked, also for sign-in. Unmarking needs an active tracker account with the same email seen by the last
+    sync; the last local Super Admin cannot be unmarked, lose the Super Admin role, or be offboarded. Keep at least
+    one Super Admin local: they are the way in during a tracker outage. Changing it ends the person's sessions.
   - Tracker people change or reset their password in the tracker; SkillForge refuses Change password and temporary
-    passwords for them (Super Admins keep their SkillForge password for break-glass).
+    passwords for them, and makes no SkillForge password for people added while sign-in is on (Super Admins keep
+    their SkillForge password for break-glass).
 - **Check it works**: the worker log shows `resource tracker sync on`. On **Integrations → Resource tracker** the state
   is **On** and a run appears within a minute. Read the problem list (unmatched people, duplicates, differences) and
   the holiday comparison before pressing **Take holidays from the tracker**. If a run is **Held back**, the safety
-  brake stopped it: read the reason before using **Apply next Sync now anyway**.
+  brake stopped it (leavers are still handled): read the reason and check the tracker before using **I checked the
+  tracker: apply once**, then **Sync now** within 30 minutes.
 - **Turn it off**: `TRACKER_SYNC=off` and/or `TRACKER_SIGN_IN=off`, restart. Synced bookings and leave stay until
   removed ([runbook section 30](operations-runbook.md#30-resource-tracker-sync-and-sign-in-optional) has the SQL);
   holidays become editable again. With sign-in off, people sign in with SkillForge passwords again (an admin gives

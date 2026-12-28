@@ -444,15 +444,17 @@ is in the [resource tracker contract](docs/resource-tracker-contract.md).
 
 - **Where**: Integrations → **Resource tracker**, for Super Admins with company-wide access: state, last runs with
   counts, differences and problems (unmatched people, duplicate bookings, different managers or working hours), the
-  holiday comparison, and **Sync now**, **Pause**/**Resume**, **Take holidays from the tracker**, **Backfill** and
-  local accounts.
+  holiday comparison, and **Sync now**, **Pause**/**Resume**, **Take holidays from the tracker**, **Backfill**,
+  tracker links to confirm, and local accounts (with a temporary password in the same step).
 - **What comes across**: bookings (confirmed bookings on counted statuses count as work; holds and other statuses are
   muted markers that leave the time free), approved leave (full day = no free hours, half day = half; pending leave
   shown, not counted) and, once adopted, holidays (the holiday screen is then read-only). People, roles, managers
   and working hours stay in SkillForge; differences are listed. The tracker is never changed.
 - **Weekly Matrix**: leave and markers show under each day; a banner warns when the tracker data is old.
 - **Runs**: this week and next every 5 minutes, one week back to eight ahead every hour, one at a time; each run is
-  one audit entry `tracker_sync.run`. A safety brake holds back a run that would wipe most people. Details:
+  one audit entry `tracker_sync.run`. A safety brake holds back a run that would wipe most people, bookings or
+  adopted holidays; a Super Admin reviews it and applies it once. Leavers in the tracker are marked and, while
+  tracker sign-in is on, signed out of SkillForge (never offboarded automatically). Details:
   [runbook section 30](docs/operations-runbook.md#30-resource-tracker-sync-and-sign-in-optional).
 
 ## Features: Email notifications
@@ -631,7 +633,7 @@ made-up people and a year of activity). Steps and the latest result: [`loadtest/
   password reset or a deactivation ends every session of the person, including a renewal running at that moment. Sign-in tries are limited to `AUTH_RATE_LIMIT_PER_MINUTE` (default 20) per network address
   a minute; renewals have their own limit, `REFRESH_RATE_LIMIT_PER_MINUTE` (default 120), and when it is reached the
   app waits and tries again instead of showing the sign-in page.
-- **Resource tracker password** (optional, off by default, ADR-034): with `TRACKER_SIGN_IN=on`, people on the tracker's email domain sign in with their resource tracker password; SkillForge checks it with the tracker and never stores it. Lockout and rate limits still apply. When the tracker cannot be reached only Super Admins can sign in, with their SkillForge password. A Super Admin can mark admins without a tracker account as local. See [optional integrations](docs/optional-integrations.md#resource-tracker-sync-and-sign-in).
+- **Resource tracker password** (optional, off by default, ADR-034): with `TRACKER_SIGN_IN=on`, people on the tracker's email domain sign in with their resource tracker password; SkillForge checks it with the tracker and never stores it. Lockout and rate limits still apply. When the tracker cannot be reached, or its settings are incomplete, only Super Admins (break-glass) and local accounts can sign in, with their SkillForge password. A Super Admin marks admins without a tracker account as local; keep at least one Super Admin local. See [optional integrations](docs/optional-integrations.md#resource-tracker-sync-and-sign-in).
 - **Development login**: `AUTH_DEV_LOGIN=true`, accepted only when `NODE_ENV` is explicitly `development` or `test`. `NODE_ENV` defaults to `production`, so a missing setting fails closed.
 
 ## Deployment
