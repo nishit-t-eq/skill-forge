@@ -1,4 +1,5 @@
-import { Body, Controller, Get, Headers, HttpCode, Param, ParseUUIDPipe, Post, Put } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Param, ParseUUIDPipe, Post, Put, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import {
   checkpointTrySchema,
   examHeartbeatSchema,
@@ -25,7 +26,9 @@ import type { Actor, RequestMeta } from '../../common/actor';
 import { NoAuditNeeded } from '../../common/audit-context';
 import { AppError } from '../../common/errors';
 import { CurrentActor, ReqMeta, RequirePermission } from '../../common/decorators';
+import { sendPdf } from '../../common/pdf/pdf-sheet';
 import { parse } from '../../common/zod';
+import { AttemptPdfService } from './attempt-pdf.service';
 import { AttemptService } from './attempt.service';
 import { FlashcardService } from './flashcard.service';
 import { GuidedService } from './guided.service';
@@ -57,6 +60,7 @@ export class LearningController {
   constructor(
     private readonly learning: LearningService,
     private readonly attempts: AttemptService,
+    private readonly attemptPdf: AttemptPdfService,
     private readonly flashcards: FlashcardService,
     private readonly guided: GuidedService,
     private readonly proctoring: ProctoringService,
@@ -92,6 +96,12 @@ export class LearningController {
   @Get('attempts/:id')
   attempt(@CurrentActor() actor: Actor, @Param('id', uuid) id: string): Promise<LearnerAttempt> {
     return this.attempts.get(actor, id);
+  }
+
+  /** One finished attempt as a PDF: what the result page says, without questions and answers. */
+  @Get('attempts/:id/pdf')
+  async attemptSummaryPdf(@CurrentActor() actor: Actor, @ReqMeta() meta: RequestMeta, @Param('id', uuid) id: string, @Res() res: Response): Promise<void> {
+    sendPdf(res, await this.attemptPdf.mine(actor, meta, id));
   }
 
   @NoAuditNeeded('Every saved answer is written to the hash-chained attempt_events history instead')

@@ -108,7 +108,8 @@ through, so they take it again.
    - the timeline: when each event happened, and for how long;
    - whether the recorded history is complete and unchanged (if not, treat the events with care);
    - the answers.
-   Talk to the person if something is unclear.
+   Talk to the person if something is unclear. **Download summary** gives a PDF of the result, the integrity details
+   and the decisions, without the answers.
 3. Choose an action and write a note of at least 10 characters saying what you checked and why:
    - **Approve pass** (only when the score reached the pass mark, or for a held SCORM pass): the course is passed and
      the certificate issued.
@@ -179,6 +180,10 @@ Each report has filters, a preview of the first 50 rows and **How the numbers ar
 **Download Excel** give every matching row (up to 50,000). **Download PDF** gives a file to read or print (up to 5,000
 rows): wide reports show their main columns only, and the PDF says the full set is in CSV and Excel. Every download is
 recorded in the audit log. More in the [README](../README.md#features-reports-and-exports).
+
+**One person's record**: on **Assignments**, choose **Transcript** under the name of one of your direct reports for a
+PDF of all their courses, with status, dates, scores, hours and certificate numbers. A score that is still waiting for
+your review is left out.
 
 ## 8. Email notices
 

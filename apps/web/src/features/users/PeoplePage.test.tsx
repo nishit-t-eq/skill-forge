@@ -139,6 +139,13 @@ describe('People page (ADR-030)', () => {
     expect(sent).toEqual([]);
   });
 
+  it('offers the training transcript of a person', async () => {
+    const { gets } = setup();
+    await userEvent.click(await screen.findByRole('button', { name: 'RAVI KUMAR SHAH' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Download transcript' }));
+    await vi.waitFor(() => expect(gets).toContain('/api/v1/people/u-ravi/transcript/pdf'));
+  });
+
   it('opens a person, saves only changed details, and changes roles', async () => {
     const { sent } = setup();
     await userEvent.click(await screen.findByRole('button', { name: 'RAVI KUMAR SHAH' }));

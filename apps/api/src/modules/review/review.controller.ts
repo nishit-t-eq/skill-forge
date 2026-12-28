@@ -3,9 +3,11 @@ import type { Response } from 'express';
 import { gradeInputSchema, returnInputSchema, reviewDecisionSchema, reviewQueueQuerySchema, type ReviewDetail, type ReviewQueueResponse, type ReviewSummary } from '@skillforge/shared';
 import type { Actor, RequestMeta } from '../../common/actor';
 import { CurrentActor, ReqMeta, RequirePermission } from '../../common/decorators';
+import { sendPdf } from '../../common/pdf/pdf-sheet';
 import { parse } from '../../common/zod';
 import { FILE_STORAGE, type FileStorage } from '../content/storage/file-storage';
 import { sendDownload } from '../homework/submission-download';
+import { ReviewPdfService } from './review-pdf.service';
 import { ReviewService } from './review.service';
 
 const uuid = new ParseUUIDPipe();
@@ -19,6 +21,7 @@ const uuid = new ParseUUIDPipe();
 export class ReviewController {
   constructor(
     private readonly reviews: ReviewService,
+    private readonly pdf: ReviewPdfService,
     @Inject(FILE_STORAGE) private readonly storage: FileStorage,
   ) {}
 
@@ -39,6 +42,13 @@ export class ReviewController {
   @Get(':attemptId')
   detail(@CurrentActor() actor: Actor, @Param('attemptId', uuid) attemptId: string): Promise<ReviewDetail> {
     return this.reviews.detail(actor, attemptId);
+  }
+
+  /** The attempt as a PDF with integrity details and decisions, for anyone who may open this review. */
+  @RequirePermission('review:read')
+  @Get(':attemptId/pdf')
+  async summaryPdf(@CurrentActor() actor: Actor, @ReqMeta() meta: RequestMeta, @Param('attemptId', uuid) attemptId: string, @Res() res: Response): Promise<void> {
+    sendPdf(res, await this.pdf.forReviewer(actor, meta, attemptId));
   }
 
   /** Approve pass, confirm fail, void (optionally giving the attempt back) or add a note; a note is always required. */

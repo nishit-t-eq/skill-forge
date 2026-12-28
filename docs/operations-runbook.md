@@ -423,7 +423,9 @@ number shows "We could not find this certificate".
 **PDF**: `GET /api/v1/certificates/<id>/pdf` (A4 landscape, QR code to the verification page). The owner, L&D
 Admins, Super Admins, Auditors and the person's managers can download it. The QR code uses the server name in
 effect when the PDF is made. After a [server name change](#10-change-the-server-name), the signed content still
-holds the old address; the verification page works on the new name by certificate number.
+holds the old address; the verification page works on the new name by certificate number. The PDF is drawn again at
+each download and never stored; the signature covers the certificate's data, not the file, so a change to the
+PDF's look or fonts does not affect any certificate already issued.
 
 **Revoke**: L&D Admin or Super Admin, on the **Certificates** page: **Revoke**, give a reason (5 to 255
 characters) and type `REVOKE`. A revoke cannot be undone in the app; if it was a mistake, the person passes the
@@ -444,6 +446,10 @@ The **Reports & Exports** page and the Weekly Matrix **Export** button (ADR-019,
 **Routes**
 - `GET /api/v1/reports/<report>`: the first 50 rows, the total and the filter choices. Needs `report:read`. Not audited.
 - `GET /api/v1/reports/<report>/export?format=csv|xlsx|pdf&<filters>`: the whole report as a file. Needs `report:export`.
+- `GET /api/v1/my/transcript/pdf` (own) and `GET /api/v1/people/<id>/transcript/pdf` (needs `report:export` and the person in
+  scope, else 404): one person's training transcript. Drawn at each download, not stored.
+- `GET /api/v1/my/attempts/<id>/pdf` (own) and `GET /api/v1/reviews/<attemptId>/pdf` (whoever may open that review): one
+  attempt's summary, without questions and answers. Drawn at each download, not stored.
 - `<report>` is `employee-progress`, `bench-utilization`, `course-effectiveness`, `certificate-register`,
   `audit-log`, `integrity-review`, `activity`, or `weekly-matrix` (export only). The audit log also needs `audit:read` with company-wide access,
   and the certificate register `certificate:register`; without them the report answers 404.
@@ -454,6 +460,8 @@ The **Reports & Exports** page and the Weekly Matrix **Export** button (ADR-019,
 | What | Audit action | Details |
 |---|---|---|
 | A report or the Weekly Matrix downloaded | `report.export` (record type `report`, record ID = report name) | report, title, format, filters, row count. Never row data. |
+| A training transcript downloaded | `report.export` (record ID `transcript`) | the same; the filters hold the person's ID and name, the row count is the number of courses |
+| An attempt summary downloaded | `report.export` (record ID `attempt-summary`) | the same; the filters hold the attempt ID and the person's ID and name. Never the result |
 
 The entry is written when the download starts, after the row limit check. A download that is refused (too many rows,
 bad filters, no access) writes no `report.export` entry. To see who downloaded what:
@@ -466,7 +474,7 @@ the dates or filters and try again."), and the page shows the same message. The 
 **PDF limit**: a PDF holds at most **5,000 rows** (`PDF_ROW_LIMIT`). Above it the API answers 422 `EXPORT_TOO_LARGE`
 with `details.format = "pdf"` ("This report has N rows. A PDF can hold at most 5,000. Download CSV or Excel instead,
 or narrow the dates or filters."); the page turns the **Download PDF** button off and says why. A 5,000-row PDF is
-about 190 pages (portrait) to 300 pages (landscape), under 1 MB, and takes 1 to 2 seconds to draw; the 50,000-row
+about 190 pages (portrait) to 300 pages (landscape), about 1 MB, and takes 2 to 4 seconds to draw (other requests are served in between pages); the 50,000-row
 CSV and Excel limit is unchanged.
 
 **How files are made**
@@ -478,8 +486,13 @@ CSV and Excel limit is unchanged.
 - PDF (`apps/api/src/modules/reports/pdf-writer.ts`, pdfkit, the certificate fonts): A4, landscape above six columns,
   only the columns marked for PDF on wide reports (the header says the full set is in CSV and Excel). Rows are a
   fixed two lines high; longer text ends with "…". Each finished page is sent straight away and the writer waits
-  while the connection is full. Letters outside Western European (Windows-1252) show as `?`: the standard PDF fonts
-  have no others, and no font file is embedded. PDFs have no formulas, so no `'` is added.
+  while the connection is full. PDFs have no formulas, so no `'` is added.
+- **PDF fonts** (`apps/api/src/common/pdf`, every PDF including certificates): Noto Sans, Noto Sans Devanagari and
+  Noto Sans Gujarati from `apps/api/assets/fonts` (SIL Open Font License, licence files beside them). They ship with
+  the API, nothing is installed on the server. Each file embeds only the letters it uses (about 10 to 20 KB). Letters
+  of other scripts (Tamil, Bengali, Arabic, Chinese, emoji) show as `?`. To add a script: add its Noto font files and
+  licence, and a family in `pdf-fonts.ts`. If a PDF fails with `ENOENT … assets/fonts`, the release was copied
+  without its `assets` folder: install the release again.
 - Text cells starting with `=`, `+`, `-`, `@`, a tab or a carriage return get a leading `'` (formula injection guard).
 - If a download (any format, PDF included) fails after it started (for example the database connection drops), the API logs
   `Export <report> (<format>) failed after it started` and cuts the connection, so the browser reports a failed

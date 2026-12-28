@@ -226,6 +226,13 @@ Passing a course can give the employee a certificate (ADR-018).
   the score and the company name, signed with `CERT_SIGNING_SECRET`. The email address is not in it.
 - **My Learning** has a **My certificates** section: each certificate with its status, **Download PDF** (A4, with a
   QR code) and a link to its verification page.
+- **Training transcript** (spec 10.3): a PDF of one person's courses with status, company dates, best score, hours
+  and certificate numbers; courses marked complete by hand say *Marked complete by L&D*. Everyone downloads their
+  own in **My Learning**; managers (their direct reports), L&D Admins, Super Admins and Auditors (everyone) use
+  **Transcript** on the Assignments page, and admins also **Download transcript** in the People panel.
+- **Attempt summary** (spec 10.3): **Download summary** on a finished attempt's result page gives a PDF with the
+  result, score, points and grading feedback; under review it says only that. Reviewers get their own version on the
+  review page, with integrity details and decisions. Neither holds questions, answers or correct answers.
 - **Certificates** page (L&D Admin, Super Admin, Auditor; managers see their own team): every certificate, with
   filters for status, course and person, and **Download PDF**. L&D Admins and Super Admins can **Revoke** one:
   they give a reason and type `REVOKE` to confirm. The reason goes to the audit log.
@@ -326,8 +333,9 @@ The **Weekly Matrix** toolbar has an **Export** button: the week and filters on 
 - **PDF** files start with the report title, when and by whom it was run (UTC), the filters and the row count;
   the table repeats its header row on every page, and each page ends with "SkillForge" and the page number. Reports
   with more than six columns use landscape pages and show the main columns only; the PDF says so, and the full set
-  is in the CSV and Excel files. Long text is shortened to two lines. The PDF uses the standard PDF fonts, which
-  cover Western European letters; other letters show as `?` (use CSV or Excel for those).
+  is in the CSV and Excel files. Long text is shortened to two lines. Names and titles print in
+  Latin, Greek, Cyrillic, Devanagari (Hindi, Marathi) and Gujarati letters, on certificates too; letters of other
+  scripts show as `?` (use CSV or Excel for those).
 - *Time spent* is measured from the start to the hand-in of test attempts and from the time SCORM courses report;
   Homework is not measured. *Active learners* are people who started an attempt, saved an answer or whose SCORM
   course saved progress in the period.

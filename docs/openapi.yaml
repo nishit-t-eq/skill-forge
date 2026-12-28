@@ -5447,6 +5447,42 @@ paths:
           $ref: "#/components/responses/Forbidden"
         default:
           $ref: "#/components/responses/Error"
+  /api/v1/my/attempts/{id}/pdf:
+    get:
+      operationId: Learning_attemptSummaryPdf
+      summary: Download a summary of my attempt as PDF
+      description: |-
+        Result, score, points and, for graded written work, the feedback. While the result is held it says so and gives no score. Never holds questions or answers. 409 `ATTEMPT_NOT_FINISHED` before it is handed in. Recorded in the audit log.
+
+        **Access:** permission `learning:self` (by default: Super Admin, L&D Admin, Manager, Employee).
+      tags:
+        - Learning
+      security:
+        - accessToken:
+            - learning:self
+      x-access: permission
+      x-permission: learning:self
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      responses:
+        "200":
+          description: The summary, as an attachment.
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
   /api/v1/my/attempts/{id}/submit:
     post:
       operationId: Learning_submit
@@ -6014,6 +6050,35 @@ paths:
           $ref: "#/components/responses/Forbidden"
         default:
           $ref: "#/components/responses/Error"
+  /api/v1/my/transcript/pdf:
+    get:
+      operationId: Transcript_mine
+      summary: Download my training transcript as PDF
+      description: |-
+        Courses, status, dates in the company time zone, best score, hours and certificate numbers. Recorded in the audit log.
+
+        **Access:** permission `learning:self` (by default: Super Admin, L&D Admin, Manager, Employee).
+      tags:
+        - Reports and exports
+      security:
+        - accessToken:
+            - learning:self
+      x-access: permission
+      x-permission: learning:self
+      responses:
+        "200":
+          description: The transcript, as an attachment.
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
   /api/v1/openapi.json:
     get:
       operationId: OpenApi_openapi
@@ -6335,6 +6400,42 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/PersonDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/people/{id}/transcript/pdf:
+    get:
+      operationId: Transcript_forPerson
+      summary: Download a person’s training transcript as PDF
+      description: |-
+        For people in your scope: managers their direct reports; L&D Admins, Super Admins and Auditors everyone. 404 for anyone else. Recorded in the audit log.
+
+        **Access:** permission `report:export` (by default: Super Admin, L&D Admin, Manager, Auditor).
+      tags:
+        - Reports and exports
+      security:
+        - accessToken:
+            - report:export
+      x-access: permission
+      x-permission: report:export
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: id
+          in: path
+      responses:
+        "200":
+          description: The transcript, as an attachment.
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -7018,6 +7119,42 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ReviewDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/reviews/{attemptId}/pdf:
+    get:
+      operationId: Review_summaryPdf
+      summary: Download a review as PDF
+      description: |-
+        For anyone who may open the review: result, final points, integrity details and decisions. Never holds questions or answers. Recorded in the audit log.
+
+        **Access:** permission `review:read` (by default: Super Admin, L&D Admin, Manager, Auditor).
+      tags:
+        - Review queue
+      security:
+        - accessToken:
+            - review:read
+      x-access: permission
+      x-permission: review:read
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: attemptId
+          in: path
+      responses:
+        "200":
+          description: The summary, as an attachment.
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":

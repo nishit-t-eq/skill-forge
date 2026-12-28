@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, Ban, CircleCheck, CircleX, Clock, Hourglass, Lig
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { DangerConfirmModal } from '@/components/DangerConfirmModal';
+import { PdfButton } from '@/components/PdfButton';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { cx } from '@/components/ui/cx';
@@ -141,6 +142,9 @@ function HeldResult({ a, enrollmentId }: { a: LearnerAttempt; enrollmentId: stri
       </p>
       <p className="text-sm text-fg-secondary">{attemptsText(a.attemptsUsed, a.allowedAttempts)}</p>
       {a.autoSubmitted && <p className="text-sm text-fg-secondary">The time ran out, so your saved answers were submitted.</p>}
+      <PdfButton size="sm" path={`/my/attempts/${a.id}/pdf`} fallbackName="attempt-summary.pdf">
+        Download summary
+      </PdfButton>
       {backLink(enrollmentId)}
     </Card>
   );
@@ -167,6 +171,9 @@ function Result({ a, enrollmentId }: { a: LearnerAttempt; enrollmentId: string }
           </p>
         )}
         {a.autoSubmitted && <p className="text-sm text-fg-secondary">The time ran out, so your saved answers were submitted.</p>}
+        <PdfButton size="sm" path={`/my/attempts/${a.id}/pdf`} fallbackName="attempt-summary.pdf">
+          Download summary
+        </PdfButton>
         {backLink(enrollmentId)}
       </Card>
       {a.grading && <GradedWork a={a} grading={a.grading} />}

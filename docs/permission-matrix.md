@@ -274,6 +274,7 @@ Every route of the API, grouped by what it needs. Paths start with `/api/v1` exc
 - `GET /api/v1/my/attempts/{id}/files/{fileId}`
 - `DELETE /api/v1/my/attempts/{id}/files/{fileId}`
 - `POST /api/v1/my/attempts/{id}/heartbeat`
+- `GET /api/v1/my/attempts/{id}/pdf`
 - `POST /api/v1/my/attempts/{id}/submit`
 - `POST /api/v1/my/attempts/{id}/take-over`
 - `GET /api/v1/my/enrollments/{id}`
@@ -287,6 +288,7 @@ Every route of the API, grouped by what it needs. Paths start with `/api/v1` exc
 - `POST /api/v1/my/enrollments/{id}/steps/{key}/done`
 - `POST /api/v1/my/enrollments/{id}/steps/{key}/reflection`
 - `POST /api/v1/my/scorm-attempts/{id}/commit`
+- `GET /api/v1/my/transcript/pdf`
 
 **`matrix:read`**
 
@@ -294,6 +296,7 @@ Every route of the API, grouped by what it needs. Paths start with `/api/v1` exc
 
 **`report:export`**
 
+- `GET /api/v1/people/{id}/transcript/pdf`
 - `GET /api/v1/reports/{report}/export`
 
 **`report:read`**
@@ -320,6 +323,7 @@ Every route of the API, grouped by what it needs. Paths start with `/api/v1` exc
 - `GET /api/v1/reviews/summary`
 - `GET /api/v1/reviews/{attemptId}`
 - `GET /api/v1/reviews/{attemptId}/files/{fileId}`
+- `GET /api/v1/reviews/{attemptId}/pdf`
 
 **`user:manage`**
 
