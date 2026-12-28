@@ -28,6 +28,8 @@ docs/            Guides, operations runbook, API description (see Documentation 
 | [Integration API guide](docs/integration-api-guide.md) | teams connecting other systems: API keys, allocation sync, training status, webhooks |
 | [Admin deployment guide](docs/admin-deployment-guide.md) | the Linux admin: installation, updates, rollback, settings |
 | [Operations runbook](docs/operations-runbook.md) | whoever runs SkillForge: monitoring, backups, incidents, every feature's settings and audit entries |
+| [Local test with the resource tracker](local-test/README.md) | testers: both apps connected on one computer, with made-up people |
+| [Resource tracker rollout plan](docs/resource-tracker-rollout.md) | product owner and admins: from the local test to production, with a check and a way back for each step |
 | [Optional integrations](docs/optional-integrations.md) | admins: every part that is built but off by default (Google sign-in, Google Directory sync, email, API keys and webhooks, retention purge), how to turn each on, check it and turn it off |
 | [Open Badges 3.0 design](docs/open-badges-design.md) | product owner and engineers: how certificates could become Open Badges (design only) |
 

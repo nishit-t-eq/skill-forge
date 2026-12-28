@@ -348,7 +348,8 @@ talks to it over a **Unix socket** that only the tracker can create, never over 
 (a port could be taken by another program while the tracker restarts, and tracker sign-in sends passwords over it).
 Before you start, the tracker owner must have merged the tracker changes in the
 [resource tracker contract](resource-tracker-contract.md), set up the socket folder, and given you the integration
-key (printed once by `node scripts/new-integration-key.js` on the tracker).
+key (printed once by `node scripts/new-integration-key.js` on the tracker). The order of the steps across both apps, with
+a check and a way back for each: [rollout plan](resource-tracker-rollout.md).
 
 1. Let SkillForge open the tracker's socket. The tracker runs under pm2 as the user `nodejs`; its socket folder is
    made at every boot by `/etc/tmpfiles.d/resource-tracker.conf` with the line

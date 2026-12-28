@@ -144,6 +144,8 @@ jobs:
           fi
           cat err.txt
           grep -q CERT_SIGNING_SECRET err.txt
+      - name: Local test kit (local-test/)
+        run: docker compose -f local-test/compose.yml config --quiet && node --test local-test/kit.test.mjs
       - name: Shell scripts parse
         run: for f in deploy/backup.sh deploy/offsite-copy.sh deploy/offsite/*.sh deploy/docker/*.sh deploy/without-docker/*.sh; do bash -n "$f"; done
       - name: nginx template is valid
