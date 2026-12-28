@@ -1,8 +1,9 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { CreateHolidayInput, PublicHoliday } from '@skillforge/shared';
+import type { CreateHolidayInput, HolidaySourceResponse, PublicHoliday } from '@skillforge/shared';
 import type { Actor, RequestMeta } from '../../common/actor';
 import { AppError } from '../../common/errors';
 import { toUowActor, UnitOfWork } from '../../common/unit-of-work';
+import { CONFIG, type AppConfig } from '../../config/config';
 import { DB } from '../../db/database';
 import { newId } from '../../db/ids';
 
@@ -15,7 +16,26 @@ export class HolidayService {
   constructor(
     @Inject(DB) private readonly db: DB,
     private readonly uow: UnitOfWork,
+    @Inject(CONFIG) private readonly config: AppConfig,
   ) {}
+
+  /**
+   * While the resource tracker sync is on (TRACKER_SYNC=on), the company on the tracker's email domain takes
+   * its holidays from the tracker and the holiday screen is read-only (ADR-033).
+   */
+  async source(tenantId: string): Promise<HolidaySourceResponse> {
+    if (this.config.TRACKER_SYNC !== 'on') return { managedByTracker: false, adoptedAt: null };
+    const tenant = await this.db.selectFrom('tenants').select('primary_domain').where('id', '=', tenantId).executeTakeFirst();
+    if (tenant?.primary_domain?.toLowerCase() !== this.config.TRACKER_EMAIL_DOMAIN.toLowerCase()) return { managedByTracker: false, adoptedAt: null };
+    const state = await this.db.selectFrom('tracker_sync_state').select('holidays_adopted_at').where('tenant_id', '=', tenantId).executeTakeFirst();
+    return { managedByTracker: true, adoptedAt: state?.holidays_adopted_at ? new Date(state.holidays_adopted_at).toISOString() : null };
+  }
+
+  private async assertNotManagedByTracker(tenantId: string): Promise<void> {
+    if ((await this.source(tenantId)).managedByTracker) {
+      throw AppError.conflict('HOLIDAYS_MANAGED_IN_TRACKER', 'Holidays are managed in the resource tracker while the sync is on. Change them there; SkillForge follows at the next sync.');
+    }
+  }
 
   async between(tenantId: string, from: string, to: string): Promise<PublicHoliday[]> {
     const rows = await this.db
@@ -37,6 +57,7 @@ export class HolidayService {
   async create(actor: Actor, input: CreateHolidayInput, meta: RequestMeta): Promise<PublicHoliday & { affectedTrainingBlocks: number }> {
     const dow = new Date(`${input.date}T00:00:00Z`).getUTCDay();
     if (dow === 0 || dow === 6) throw AppError.unprocessable('WEEKEND_DATE', 'That date is a weekend, which is already a day off.');
+    await this.assertNotManagedByTracker(actor.tenantId);
 
     return this.uow.run(toUowActor(actor), meta, async (ctx) => {
       const existing = await ctx.tx
@@ -74,6 +95,7 @@ export class HolidayService {
   }
 
   async remove(actor: Actor, id: string, meta: RequestMeta): Promise<void> {
+    await this.assertNotManagedByTracker(actor.tenantId);
     await this.uow.run(toUowActor(actor), meta, async (ctx) => {
       const row = await ctx.tx
         .selectFrom('public_holidays')

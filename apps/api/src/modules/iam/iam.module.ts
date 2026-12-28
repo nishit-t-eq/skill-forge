@@ -1,4 +1,7 @@
 import { Global, Module } from '@nestjs/common';
+import { CONFIG, type AppConfig } from '../../config/config';
+import { TRACKER_CLIENT, TrackerClient } from '../integrations/tracker/tracker-client';
+import { trackerSettings } from '../integrations/tracker/tracker-settings';
 import { AccessRevocation } from './access-revocation';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
@@ -27,7 +30,8 @@ import { UserPasswordController } from './user-password.controller';
     AuthGuard,
     PolicyGuard,
     RateLimitGuard,
+    { provide: TRACKER_CLIENT, inject: [CONFIG], useFactory: (config: AppConfig) => TrackerClient.fromSettings(trackerSettings(config)) },
   ],
-  exports: [AccessRevocation, AuthService, PasswordService, TokenService, RefreshStore, ScopeService, ApiKeyAuthenticator, AuthGuard, PolicyGuard, RateLimitGuard],
+  exports: [TRACKER_CLIENT, AccessRevocation, AuthService, PasswordService, TokenService, RefreshStore, ScopeService, ApiKeyAuthenticator, AuthGuard, PolicyGuard, RateLimitGuard],
 })
 export class IamModule {}

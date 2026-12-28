@@ -38,9 +38,12 @@ ALTER TABLE resource_allocations
 -- while tracker sign-in is on (for example an admin with no tracker account).
 -- tracker_inactive_since: when the sync first saw the person inactive in the tracker (their sessions were ended
 -- then, while tracker sign-in is on); cleared when they are active again. SkillForge's own status is separate.
+-- tracker_person_id: the tracker person the last sync matched (null: not in the tracker). Used to refuse turning
+-- off a local account for someone with no tracker account to sign in with.
 ALTER TABLE users
   ADD COLUMN local_sign_in TINYINT(1) NOT NULL DEFAULT 0 AFTER locked_until,
-  ADD COLUMN tracker_inactive_since DATETIME(3) NULL AFTER offboarded_at;
+  ADD COLUMN tracker_inactive_since DATETIME(3) NULL AFTER offboarded_at,
+  ADD COLUMN tracker_person_id INT UNSIGNED NULL AFTER tracker_inactive_since;
 
 -- One row per run: counts and the problem list for the admin panel. Problems hold names and emails only.
 CREATE TABLE tracker_sync_runs (

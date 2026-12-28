@@ -68,6 +68,7 @@ export interface UsersTable {
   offboarded_at: NullableDt;
   /** When the tracker sync first saw the person inactive in the tracker (migration 0026); NULL otherwise. */
   tracker_inactive_since: NullableDt;
+  tracker_person_id: ColumnType<number | null, number | null | undefined, number | null>;
   /** "Email me about my training" (ADR-021). 1 = on. */
   email_notifications: ColumnType<number, number | undefined, number>;
   last_login_at: NullableDt;

@@ -257,3 +257,6 @@ function describeIssues(issues: { path: (string | number)[]; message: string }[]
     .map((i) => (i.path.length ? `${i.path.join('.')}: ${i.message}` : i.message))
     .join('; ');
 }
+
+/** Nest token for the shared tracker client (null when no address or key is set). Used by the sync and by sign-in. */
+export const TRACKER_CLIENT = Symbol('TRACKER_CLIENT');

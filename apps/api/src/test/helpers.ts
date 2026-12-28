@@ -88,8 +88,8 @@ export async function resetDatabase(): Promise<{ db: DB; users: Record<string, s
   return { db, ...seeded };
 }
 
-export async function bootApp(config = testConfig()): Promise<NestExpressApplication> {
-  const app = await createApp(config);
+export async function bootApp(config = testConfig(), options: { logSink?: (line: string) => void } = {}): Promise<NestExpressApplication> {
+  const app = await createApp(config, options);
   await app.init();
   return app;
 }

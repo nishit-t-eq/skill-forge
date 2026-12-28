@@ -24,11 +24,16 @@ export interface ResourceSyncCaller {
   apiKey?: { id: string; name: string };
 }
 
-/** One synced day row for one project. */
+/** One synced day row for one project. The optional fields come from the resource tracker pull (ADR-033). */
 export interface SyncedDayRow {
   date: string;
   project: string;
   hours: number;
+  /** false: a marker (hold, or a project status that does not count) that leaves the time free. Default true. */
+  countsAsWork?: boolean;
+  note?: string | null;
+  externalRef?: string | null;
+  billable?: boolean | null;
 }
 
 /** A hand-typed row that a synced row replaced (same person, day and project). */
@@ -74,7 +79,7 @@ export async function replaceSyncedWeek(
   for (const d of rows) {
     const key = norm(d.date, d.project);
     const prev = merged.get(key);
-    merged.set(key, { date: d.date, project: prev?.project ?? d.project, hours: Math.round(((prev?.hours ?? 0) + d.hours) * 100) / 100 });
+    merged.set(key, { ...(prev ?? d), hours: Math.round(((prev?.hours ?? 0) + d.hours) * 100) / 100 });
   }
   if (merged.size === 0) return { written: 0, replaced: [] };
   const manual = await tx
@@ -102,6 +107,10 @@ export async function replaceSyncedWeek(
         allocation_date: d.date,
         project_name: d.project,
         hours: d.hours,
+        counts_as_work: d.countsAsWork === false ? 0 : 1,
+        note: d.note ?? null,
+        external_ref: d.externalRef ?? null,
+        billable: d.billable === undefined || d.billable === null ? null : d.billable ? 1 : 0,
         source: 'RESOURCE_SYNC' as const,
       })),
     )

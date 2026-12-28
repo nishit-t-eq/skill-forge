@@ -146,7 +146,8 @@ export async function startFakeTracker(initial: Partial<FakePlanData> = {}) {
 
 /** The plan answer for a range: bookings overlapping it, leave and holidays inside it. */
 function plan(data: FakePlanData, from: string, to: string) {
-  const allocations = data.allocations.filter((a) => String(a.start_date) <= to && String(a.end_date) >= from);
+  const listed = new Set(data.people.map((p) => p.id));
+  const allocations = data.allocations.filter((a) => listed.has(a.resource_id) && String(a.start_date) <= to && String(a.end_date) >= from);
   const booked = new Set(allocations.map((a) => a.project_id));
   return {
     contract_version: 1,
@@ -157,7 +158,7 @@ function plan(data: FakePlanData, from: string, to: string) {
     people: data.people,
     projects: data.projects.filter((p) => booked.has(p.id)),
     allocations,
-    leaves: data.leaves.filter((l) => String(l.date) >= from && String(l.date) <= to),
+    leaves: data.leaves.filter((l) => listed.has(l.resource_id) && String(l.date) >= from && String(l.date) <= to),
     holidays: data.holidays.filter((h) => String(h.date) >= from && String(h.date) <= to),
   };
 }

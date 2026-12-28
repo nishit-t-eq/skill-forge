@@ -316,6 +316,11 @@
         "description": "TypeScript type `FlashcardSessionResponse` in `packages/shared/src/flashcards.ts`. Its fields are listed there.",
         "x-typescript-type": "FlashcardSessionResponse"
       },
+      "HolidaySourceResponse": {
+        "type": "object",
+        "description": "TypeScript type `HolidaySourceResponse` in `packages/shared/src/tracker.ts`. Its fields are listed there.",
+        "x-typescript-type": "HolidaySourceResponse"
+      },
       "IntegrityPolicyView": {
         "type": "object",
         "description": "TypeScript type `IntegrityPolicyView` in `packages/shared/src/integrity.ts`. Its fields are listed there.",
@@ -509,6 +514,11 @@
         "type": "object",
         "description": "TypeScript type `TemporaryPasswordResult` in `packages/shared/src/passwords.ts`. Its fields are listed there.",
         "x-typescript-type": "TemporaryPasswordResult"
+      },
+      "TrackerSyncOverview": {
+        "type": "object",
+        "description": "TypeScript type `TrackerSyncOverview` in `packages/shared/src/tracker.ts`. Its fields are listed there.",
+        "x-typescript-type": "TrackerSyncOverview"
       },
       "TrainingStatusResponse": {
         "type": "object",
@@ -3565,6 +3575,34 @@
         "required": [
           "minPassMinutes"
         ]
+      },
+      "TrackerBackfill": {
+        "type": "object",
+        "properties": {
+          "overwrite": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "TrackerLocalAccount": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 190,
+            "format": "email"
+          },
+          "local": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "email",
+          "local"
+        ],
+        "additionalProperties": false
       },
       "WorkPattern": {
         "type": "object",
@@ -7276,6 +7314,40 @@
         }
       }
     },
+    "/api/v1/holidays/source": {
+      "get": {
+        "operationId": "Holiday_source",
+        "summary": "Whether holidays come from the resource tracker (the holiday screen is then read-only)",
+        "description": "**Access:** any signed-in user.",
+        "tags": [
+          "Calendar and working hours"
+        ],
+        "security": [
+          {
+            "accessToken": []
+          }
+        ],
+        "x-access": "signed-in",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HolidaySourceResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/holidays/{id}": {
       "delete": {
         "operationId": "Holiday_remove",
@@ -10829,6 +10901,321 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ScormSettingsView"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/tracker-sync": {
+      "get": {
+        "operationId": "TrackerSync_overview",
+        "summary": "Resource tracker sync: settings, state, recent runs, problems, holiday comparison and local accounts",
+        "description": "**Access:** permission `integration:manage` (by default: Super Admin).",
+        "tags": [
+          "Integrations"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "integration:manage"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "integration:manage",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrackerSyncOverview"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/tracker-sync/adopt-holidays": {
+      "post": {
+        "operationId": "TrackerSync_adoptHolidays",
+        "summary": "Take the tracker's holiday list from the next run on (until then holidays are only compared)",
+        "description": "**Access:** permission `integration:manage` (by default: Super Admin).",
+        "tags": [
+          "Integrations"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "integration:manage"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "integration:manage",
+        "responses": {
+          "204": {
+            "description": "Done. No content."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/tracker-sync/apply-braked": {
+      "post": {
+        "operationId": "TrackerSync_applyBraked",
+        "summary": "Let the next Sync now apply even if the safety brake would stop it (used once)",
+        "description": "**Access:** permission `integration:manage` (by default: Super Admin).",
+        "tags": [
+          "Integrations"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "integration:manage"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "integration:manage",
+        "responses": {
+          "204": {
+            "description": "Done. No content."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/tracker-sync/backfill": {
+      "post": {
+        "operationId": "TrackerSync_backfill",
+        "summary": "Start the one-off backfill from TRACKER_BACKFILL_FROM to the start of the regular window",
+        "description": "Four weeks a minute in the worker. Weeks synced before are left alone unless `overwrite` is true.\n\n**Access:** permission `integration:manage` (by default: Super Admin).",
+        "tags": [
+          "Integrations"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "integration:manage"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "integration:manage",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrackerBackfill"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-typescript-type": "{ from: string; until: string }"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/tracker-sync/local-accounts": {
+      "put": {
+        "operationId": "TrackerSync_localAccount",
+        "summary": "Mark or unmark a person as a local account (signs in with the SkillForge password)",
+        "description": "Super Admin only; ends the person's sessions. 422 `NO_LOCAL_PASSWORD` (give a temporary password first), `NOT_IN_TRACKER` (no active tracker account seen by the last sync) or `LAST_LOCAL_SUPER_ADMIN`.\n\n**Access:** permission `integration:manage` (by default: Super Admin).",
+        "tags": [
+          "Integrations"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "integration:manage"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "integration:manage",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrackerLocalAccount"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-typescript-type": "TrackerSyncOverview['localAccounts']"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/tracker-sync/pause": {
+      "post": {
+        "operationId": "TrackerSync_pause",
+        "summary": "Pause the scheduled tracker sync runs",
+        "description": "**Access:** permission `integration:manage` (by default: Super Admin).",
+        "tags": [
+          "Integrations"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "integration:manage"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "integration:manage",
+        "responses": {
+          "204": {
+            "description": "Done. No content."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/tracker-sync/resume": {
+      "post": {
+        "operationId": "TrackerSync_resume",
+        "summary": "Resume the tracker sync; also clears a refused key and a rate-limit wait",
+        "description": "**Access:** permission `integration:manage` (by default: Super Admin).",
+        "tags": [
+          "Integrations"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "integration:manage"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "integration:manage",
+        "responses": {
+          "204": {
+            "description": "Done. No content."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/tracker-sync/sync-now": {
+      "post": {
+        "operationId": "TrackerSync_syncNow",
+        "summary": "Sync now: start a run of the full window in the background",
+        "description": "Answers 202 with the run id at once; the status page shows the run until it ends. 409 `SYNC_RUNNING` while another run holds the lock, 409 `TRACKER_SYNC_OFF` while the sync is off or not set up.\n\n**Access:** permission `integration:manage` (by default: Super Admin).",
+        "tags": [
+          "Integrations"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "integration:manage"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "integration:manage",
+        "responses": {
+          "202": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-typescript-type": "{ runId: string; status: 'RUNNING' }"
                 }
               }
             }

@@ -219,6 +219,12 @@ describe('tracker settings', () => {
     expect(s.signIn).toBe('incomplete');
   });
 
+  it('needs the password form for tracker sign-in', () => {
+    const s = trackerSettings(loadConfig({ ...base, TRACKER_SIGN_IN: 'on', TRACKER_BASE_URL: 'http://127.0.0.1:5000/api', TRACKER_API_KEY: FAKE_TRACKER_KEY, AUTH_PASSWORD_LOGIN: 'false' }));
+    expect(s.signIn).toBe('incomplete');
+    expect(s.problems.join(' ')).toContain('AUTH_PASSWORD_LOGIN=true');
+  });
+
   it('refuses a key in the wrong form and too wide a window at start-up', () => {
     expect(() => loadConfig({ ...base, TRACKER_API_KEY: 'secret' })).toThrow(/TRACKER_API_KEY must be the key printed by the tracker/);
     expect(() => loadConfig({ ...base, TRACKER_WEEKS_BACK: '8', TRACKER_WEEKS_AHEAD: '12' })).toThrow(/at most 16/);

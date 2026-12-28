@@ -247,8 +247,29 @@ export const ROUTE_DOCS: Record<string, RouteDoc> = {
   },
   'PUT /api/v1/directory-sync/org-units': { summary: 'Link a Google org unit to a department', response: 'DirectoryDepartment[]' },
 
+  // ---- Resource tracker sync (ADR-033, ADR-034) ----
+  'GET /api/v1/tracker-sync': { summary: 'Resource tracker sync: settings, state, recent runs, problems, holiday comparison and local accounts', response: 'TrackerSyncOverview' },
+  'POST /api/v1/tracker-sync/sync-now': {
+    summary: 'Sync now: start a run of the full window in the background',
+    description: 'Answers 202 with the run id at once; the status page shows the run until it ends. 409 `SYNC_RUNNING` while another run holds the lock, 409 `TRACKER_SYNC_OFF` while the sync is off or not set up.',
+  },
+  'POST /api/v1/tracker-sync/pause': { summary: 'Pause the scheduled tracker sync runs' },
+  'POST /api/v1/tracker-sync/resume': { summary: 'Resume the tracker sync; also clears a refused key and a rate-limit wait' },
+  'POST /api/v1/tracker-sync/adopt-holidays': { summary: "Take the tracker's holiday list from the next run on (until then holidays are only compared)" },
+  'POST /api/v1/tracker-sync/backfill': {
+    summary: 'Start the one-off backfill from TRACKER_BACKFILL_FROM to the start of the regular window',
+    description: 'Four weeks a minute in the worker. Weeks synced before are left alone unless `overwrite` is true.',
+  },
+  'POST /api/v1/tracker-sync/apply-braked': { summary: 'Let the next Sync now apply even if the safety brake would stop it (used once)' },
+  'PUT /api/v1/tracker-sync/local-accounts': {
+    summary: 'Mark or unmark a person as a local account (signs in with the SkillForge password)',
+    description:
+      'Super Admin only; ends the person\'s sessions. 422 `NO_LOCAL_PASSWORD` (give a temporary password first), `NOT_IN_TRACKER` (no active tracker account seen by the last sync) or `LAST_LOCAL_SUPER_ADMIN`.',
+  },
+
   // ---- Calendar ----
   'GET /api/v1/holidays': { summary: 'List public holidays for a year' },
+  'GET /api/v1/holidays/source': { summary: 'Whether holidays come from the resource tracker (the holiday screen is then read-only)', response: 'HolidaySourceResponse' },
   'POST /api/v1/holidays': {
     summary: 'Add a public holiday',
     response: {

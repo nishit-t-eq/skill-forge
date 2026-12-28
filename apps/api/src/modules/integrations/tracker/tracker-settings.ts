@@ -21,6 +21,7 @@ type TrackerConfig = Pick<
   | 'TRACKER_SIGN_IN_TIMEOUT_MS'
   | 'TRACKER_RETRIES'
   | 'TRACKER_MAX_RESPONSE_MB'
+  | 'AUTH_PASSWORD_LOGIN'
 >;
 
 export interface TrackerSettings {
@@ -84,9 +85,15 @@ export function trackerSettings(config: TrackerConfig): TrackerSettings {
   if (!apiKey && wanted) problems.push('TRACKER_API_KEY is empty: set the integration key the tracker printed.');
   const ready = Boolean(baseUrl && apiKey);
   const state = (v: 'on' | 'off'): TrackerSwitchState => (v === 'off' ? 'off' : ready ? 'on' : 'incomplete');
+  let signIn = state(config.TRACKER_SIGN_IN);
+  if (signIn === 'on' && !config.AUTH_PASSWORD_LOGIN) {
+    // Tracker passwords are typed into the password form, which this setting hides.
+    problems.push('TRACKER_SIGN_IN needs AUTH_PASSWORD_LOGIN=true (the password form).');
+    signIn = 'incomplete';
+  }
   return {
     sync: state(config.TRACKER_SYNC),
-    signIn: state(config.TRACKER_SIGN_IN),
+    signIn,
     problems: wanted ? problems : [],
     baseUrl,
     apiKey,
