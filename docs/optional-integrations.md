@@ -110,7 +110,9 @@ After changing the settings file, restart: `systemctl restart skillforge-api ski
   is shown but not counted, work from home is not leave and comp off taken is leave. Weekends and holidays are
   skipped. Only confirmed bookings on counted project statuses count as work (default `Active,Pipeline`); holds and
   bookings on other statuses are shown as muted markers that leave the time free. The same project booked twice on
-  one day is added up and listed.
+  one day is added up and listed. Hours are the booking's percentage of the person's tracker day, as on the
+  tracker's own screens; over-booking (above 100%) stays visible. A booking or leave row SkillForge cannot read is
+  set aside and listed, and that person's weeks keep what is stored.
 - **Who provides what**:
   - Tracker owner: merges the tracker changes listed in [the tracker contract](resource-tracker-contract.md) (read-only
     integration endpoints served only on a Unix socket, a hashed integration key, a rate-limited password check),

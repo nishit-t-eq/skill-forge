@@ -1528,6 +1528,11 @@ is stored on the account; when the tracker later names a different person for th
 (`TRACKER_PERSON_CHANGED`) and the panel lists it under **Tracker links to confirm** until a Super Admin confirms
 (audited `tracker_sync.link_changed`, `tracker_sign_in.link_confirmed`). People are never offboarded automatically.
 
+**Hours**: a booking is its percentage (empty = 100) of the person's tracker day, as on the tracker's own screens;
+above 100% is kept as over-booking and shows in the Weekly Matrix. Only an approved half-day leave caps it. When the
+SkillForge work pattern differs from the tracker day, SkillForge keeps its work pattern as capacity and lists
+**Working hours differ**; align one of the two.
+
 **Safety brake**: a run is held back (status **Held back**; leavers are still handled, nothing else applied) when the
 tracker answers with no active people, when fewer than half of SkillForge's resources on the domain are found (with
 at least 5), when counted booking days for the same dates drop to less than half of what earlier runs stored (with
@@ -1542,7 +1547,9 @@ only the next Sync now.
 | Run **Failed**: "did not answer within …" or "answered with an error (5xx)" | tracker down or slow | check the tracker service on the same server; runs resume by themselves. Bookings stay as last read; the Weekly Matrix shows a banner when data is more than 3 near-intervals old |
 | "The tracker refused the integration key"; runs stop | key wrong, revoked or rotated | fix `TRACKER_API_KEY`, restart, press **Resume** |
 | Waiting after "rate limited" | the tracker answered 429 | nothing; the worker waits for its `Retry-After` (at most an hour), or press **Resume** |
-| "The tracker socket is not there" / "can be written by every user" | tracker stopped, or the socket folder's permissions are wrong | start the tracker; check `ls -ld /run/resource-tracker` (`drwxr-x---`, group SkillForge is in) and the socket (`srw-rw----`) |
+| "The tracker socket is not there" / "can be written by every user" | tracker stopped, or the socket folder's permissions are wrong | start the tracker (pm2); check `ls -ld /run/resource-tracker` (`drwxr-s---` from tmpfiles.d mode 2750, group `skillforge`) and the socket (`srw-rw----`). Docker: started without `deploy/docker-compose.tracker.yml`, or `TRACKER_SOCKET_GID` wrong |
+| Run problem **Booking or leave row outside the contract** | the tracker sent a row SkillForge cannot read | that person's weeks keep what is stored; tell the tracker owner (the row id is in the detail). More than 10 such rows (and over 5%) fail the whole run |
+| Run **Failed**: "refused the date range (400 BAD_RANGE …)" | the window has more than 120 days or a list more than 20,000 rows | lower `TRACKER_WEEKS_BACK` / `TRACKER_WEEKS_AHEAD` |
 | Run problem **Sessions not ended** | Redis was unavailable when a leaver's sessions were to end | check Redis (section 6); the next run retries. The person is not marked until it works |
 | Panel: **Tracker links to confirm** | an account's email now belongs to another tracker person | check the tracker; press **Confirm** if the new person is right; otherwise fix the email in the tracker or SkillForge |
 | Backfill "stopped after three failed pieces" | the tracker failed three backfill pieces in a row | fix the cause (see the run's error), press **Backfill** again |

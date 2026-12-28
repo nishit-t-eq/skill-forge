@@ -43,6 +43,8 @@ export const TRACKER_PROBLEM_KINDS = [
   'TRACKER_PERSON_CHANGED',
   'SESSIONS_NOT_ENDED',
   'LINKED_PERSON_INACTIVE',
+  'REJECTED_ROW',
+  'DUPLICATE_LEAVE',
 ] as const;
 export type TrackerProblemKind = (typeof TRACKER_PROBLEM_KINDS)[number];
 
@@ -53,7 +55,7 @@ export const TRACKER_PROBLEM_TITLES: Record<TrackerProblemKind, string> = {
   NOT_IN_TRACKER: 'In SkillForge, not in the tracker',
   TRACKER_LEAVER: 'Inactive in the tracker',
   DUPLICATE_BOOKING: 'Same project booked twice on one day',
-  OVER_ALLOCATED: 'Booked for more than the working day',
+  OVER_ALLOCATED: 'Booked for more than the day in the tracker',
   NOT_COUNTED: 'Booking on a project status that does not count',
   HELD: 'Held (tentative) booking',
   CAPACITY_DIFFERENCE: 'Working hours differ',
@@ -65,6 +67,8 @@ export const TRACKER_PROBLEM_TITLES: Record<TrackerProblemKind, string> = {
   TRACKER_PERSON_CHANGED: 'A different tracker person now has this email or employee ID',
   SESSIONS_NOT_ENDED: 'Sessions could not be ended (tried again at the next run)',
   LINKED_PERSON_INACTIVE: 'Their tracker record was deactivated, deleted or no longer matches',
+  REJECTED_ROW: 'Booking or leave row outside the contract (set aside; the week is left as stored)',
+  DUPLICATE_LEAVE: 'Two leave rows on one date in the tracker (added up, at most a full day)',
 };
 
 /** Why the safety brake held a run back (security review M4, M5). */

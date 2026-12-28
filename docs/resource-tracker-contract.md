@@ -14,11 +14,18 @@ Contract version: **1**. All examples use made-up people.
   M8). A TCP port on the loopback address does not prove who answers: if the tracker is down or restarting, any local
   program could listen on its port and collect the passwords SkillForge sends to the password check. A socket file in
   a folder only the tracker can write cannot be taken over that way.
-  - The tracker creates the socket in a folder owned by its own user, for example systemd `RuntimeDirectory=resource-tracker`
-    with `RuntimeDirectoryMode=0750` and group `skillforge`, and sets the socket to `0660` (group `skillforge`), so
-    SkillForge can connect and no one else can.
+  - The tracker runs under pm2 as the user `nodejs`, so systemd-tmpfiles creates its socket folder at every boot
+    (tracker `system_documentation.md` section 7): `/etc/tmpfiles.d/resource-tracker.conf` holds
+    `d /run/resource-tracker 2750 nodejs skillforge -`. The setgid bit (`2`) gives the socket the group `skillforge`;
+    the tracker makes the socket `0660`. So SkillForge's user (in group `skillforge`) can connect and no one else can.
+    Alternative, if the tracker gets its own systemd service: `RuntimeDirectory=resource-tracker`,
+    `RuntimeDirectoryMode=0750`, `Group=skillforge` (add `RuntimeDirectoryPreserve=yes` when SkillForge runs in
+    Docker, so a tracker restart does not replace the folder under the containers' mount).
   - SkillForge refuses the socket (treats the tracker as unavailable) when the path is not a socket, or when the
-    socket or its folder can be written by every user.
+    socket or its folder can be written by every user. Mode `2750` on the folder and `0660` on the socket pass.
+  - SkillForge in Docker reaches the socket through a bind mount of the folder (not of the socket file, which is
+    replaced at each tracker restart) and the host's `skillforge` group id added to the API and worker containers:
+    `deploy/docker-compose.tracker.yml` and the admin deployment guide.
   - The integration routes are served **only** on the socket, never on the tracker's public TCP port, so they are not
     reachable through nginx or from the network at all.
 - Outside production (development, staging tests) `TRACKER_BASE_URL=http://127.0.0.1:<port>/api` on the loopback
@@ -98,20 +105,26 @@ ahead every 60 minutes, and 4-week pieces for the one-off backfill from 2026-01-
 | `timezone` | IANA zone; must equal SkillForge's company time zone (default `Asia/Kolkata`), otherwise the run fails |
 | `range` | must equal the `from` and `to` asked for |
 | `change_marker` | `audit_max_id` integer or null, `holidays_count` integer ≥ 0; logged only, never relied on |
-| `people[]` | every person, **active and inactive** (so leavers can be listed); rows soft-deleted with the legacy `is_deleted = 1` are sent with `is_active: false`. People hard-deleted from `resources` are simply absent: SkillForge treats a linked person who is missing from the answer as inactive (security review H2), so deleting someone in the tracker never leaves them signed in to SkillForge. `id` positive integer; `email` lower case, valid; `employee_id` string ≤ 64 or null; `full_name` ≤ 255; `employment_model` ≤ 64 or null; `daily_capacity_hours` 0–24; `is_active` boolean; `reporting_manager_email` valid email or null. No passwords, roles, phone numbers, photos or addresses |
+| `people[]` | every person **with a usable email**, **active and inactive** (so leavers can be listed). People without a usable email are left out together with their bookings and leave, and so is the older record when two people share one email; the tracker's log line for the call lists their ids. SkillForge refuses an answer with one email twice. A linked person who is left out because their email became empty or unusable is treated like a deleted one: marked inactive and signed out (they could not pass the password check either, and SkillForge cannot tell whether they still work there) until the email is fixed; rows soft-deleted with the legacy `is_deleted = 1` are sent with `is_active: false`. People hard-deleted from `resources` are simply absent: SkillForge treats a linked person who is missing from the answer as inactive (security review H2), so deleting someone in the tracker never leaves them signed in to SkillForge. `id` positive integer; `email` lower case, valid; `employee_id` string ≤ 64 or null; `full_name` ≤ 255; `employment_model` ≤ 64 or null; `daily_capacity_hours` 0–24; `is_active` boolean; `reporting_manager_email` valid email or null. No passwords, roles, phone numbers, photos or addresses |
 | `projects[]` | only projects booked in the range. `status` is the tracker's text (`Active`, `Pipeline`, `On Hold`, `Completed`, `InActive`, `Deleted`), ≤ 40; `billing_type` `BILLABLE` or `INTERNAL`; `client_name` ≤ 255 or null |
-| `allocations[]` | every booking that overlaps the range (dates may reach outside it). `start_date` ≤ `end_date`; `allocated_hours` 0–24 or null; `allocation_percentage` 0–100; `booking_status` `CONFIRMED` or `TENTATIVE`; `hold_until` date or null; `is_billable` the effective flag (override, else the project's billing type) |
-| `leaves[]` | one row per person per date, **only `APPROVED` and `PENDING`**, in the range. `leave_type` `FULL_DAY` or `HALF_DAY`. Comp off taken is a leave row like any other (pay type is not sent). No reason, no pay type |
+| `allocations[]` | every booking that overlaps the range (dates may reach outside it). `start_date` ≤ `end_date`; `allocated_hours` number or null, **not used** (it is often filled assuming 8 h; see section 7); `allocation_percentage` 0–1000 or null, the share of the person's tracker day as saved: above 100 is real over-booking (10 h for an 8 h person is 125), and empty or 0 counts as 100, as on the tracker's Bench Board; `booking_status` `CONFIRMED` or `TENTATIVE`; `hold_until` date or null; `is_billable` the effective flag (override, else the project's billing type) |
+| `leaves[]` | **only `APPROVED` and `PENDING`**, in the range. The tracker's database does not stop two rows for one person and date; SkillForge adds them up as the tracker does (half = 50%, full = 100%, at most a full day) and reports it. `leave_type` `FULL_DAY` or `HALF_DAY`. Comp off taken is a leave row like any other (pay type is not sent). No reason, no pay type |
 | `holidays[]` | every holiday in the range; two rows on one date are allowed (SkillForge merges them and reports it) |
-| arrays | each at most 20,000 entries |
+| arrays | each at most 20,000 entries; above that the tracker answers `400 BAD_RANGE` instead of a partial list |
 
-Every `resource_id` and `project_id` in `allocations` and `leaves` must refer to an entry in `people` and `projects`;
-otherwise the whole answer is refused as invalid and nothing is applied.
+**What is all or nothing, and what is per row.** The envelope, `people`, `projects` and `holidays` must match
+exactly, with no person id, email or project id twice; otherwise the whole answer is refused and nothing is applied.
+A single `allocations` or `leaves` row that breaks the rules above (a bad value, or a `resource_id` or `project_id`
+not in the answer) is set aside and reported (`REJECTED_ROW`), and the rest is applied; the weeks that row touches
+for its person keep what SkillForge has stored (every week of the run when its dates are unreadable), so a row
+SkillForge cannot read never deletes stored bookings. More than 10 such rows that are also more than 5% of the
+booking and leave rows refuse the whole answer, so a broken tracker cannot empty SkillForge row by row, and the
+safety brake compares stored rows without the kept weeks.
 
 **Errors**
 | Status | Body `code` | When | SkillForge does |
 |---|---|---|---|
-| 400 | `BAD_RANGE` | missing or bad dates, `to` before `from`, more than 120 days | run fails, reason shown (a SkillForge bug or setting) |
+| 400 | `BAD_RANGE` | missing or bad dates, `to` before `from`, more than 120 days, or more than 20,000 rows in a list | run fails, reason shown (a SkillForge bug or setting; lower the window) |
 | 401 | `INTEGRATION_KEY` | key missing or wrong | stops scheduled runs; panel shows "key refused" |
 | 429 | `RATE_LIMITED` | more than the per-key limit (section 5); `Retry-After` in seconds | waits that long (at most 1 hour), then resumes |
 | 5xx | any | tracker error | retried twice with backoff (1 s, then 3 s), then the run fails; next run as scheduled |
@@ -141,7 +154,7 @@ Nothing else is in the answer: no name, role or token. `person_id` is only in an
 **Errors**
 | Status | Body `code` | When | SkillForge does |
 |---|---|---|---|
-| 400 | `BAD_REQUEST` | body not `{ email, password }` strings | "The email or password is wrong." and an error in SkillForge's log (a SkillForge bug); never break-glass |
+| 400 | `BAD_REQUEST` | body larger than 4 KB, not JSON, or not `{ email, password }` non-empty strings | "The email or password is wrong." and an error in SkillForge's log (a SkillForge bug); never break-glass |
 | 401 | `INTEGRATION_KEY` | key missing or wrong | tracker unavailable (503 to the person; Super Admin break-glass allowed) |
 | 429 | `TOO_MANY_ATTEMPTS` | **only** the per-email failed sign-in limit (10 in 15 minutes, the same counter as the tracker's sign-in page); `Retry-After` in seconds | "Too many sign-in attempts. Try again in N minutes." No fallback |
 | 429 | `RATE_LIMITED` | the per-key limit (section 5) | tracker unavailable (503; Super Admin break-glass allowed): one person's sign-in must not lock out everyone (security review M6) |
@@ -177,13 +190,13 @@ merged), titled "Read-only integration key, plan export and password check". Che
 | `src/controllers/authController.js` (1 line) | `module.exports.loginLimiter = loginLimiter` (it is `accounts.createLimiter({ max: 10, windowMs: 15 * 60 * 1000 })`, created from `createLimiter` in `src/utils/passwordRules.js`), so the password check and the sign-in page share one failure counter |
 | `src/middleware/security.js` (small) | `passwordCheckLimiter` (per key name, 120 a minute, `PASSWORD_CHECK_PER_MINUTE`) and `planLimiter` (per key name, 60 a minute, `PLAN_PER_MINUTE`), both with the existing `limiter()` helper and `keyGenerator: (req) => 'key:' + req.integration.name`, so they answer `429 { code: 'RATE_LIMITED' }` with `Retry-After` |
 | `scripts/new-integration-key.js` (new, ~20 lines) | prints a new key (for SkillForge's settings file, `TRACKER_API_KEY`) and the `name:sha256hex` line for the tracker's `.env` |
-| `.env.example` | `INTEGRATION_KEYS=`, `INTEGRATION_SOCKET=/run/resource-tracker/integration.sock`, `PASSWORD_CHECK_PER_MINUTE=120`, `PLAN_PER_MINUTE=60`, with comments |
+| `.env.example` (new file; staging has none) | `INTEGRATION_KEYS=`, `INTEGRATION_SOCKET=/run/resource-tracker/integration.sock`, `PASSWORD_CHECK_PER_MINUTE=120`, `PLAN_PER_MINUTE=60`, with comments |
 | `test/integrationKey.test.js` (new, `node --test`) | right key, wrong key, missing key, `Authorization` token refused, two keys during a change, malformed `INTEGRATION_KEYS` |
 | `test/integrationApp.test.js` (new) | the integration app answers on a socket in a temporary folder, socket mode `0660`; the public app answers 404 for `/api/integration/v1/plan`, `/API/Integration/v1/plan` and `//api/integration/v1/plan` |
 | `test/integrationController.test.js` (new) | range rules; plan answer shape from a stubbed database, including a soft-deleted person sent as inactive; password check answers `OK` with `person_id`, `WRONG` (unknown email and wrong password give the same body), `INACTIVE` and `MUST_CHANGE` only after a matching password; per-email limit answers `TOO_MANY_ATTEMPTS` and the per-key limit `RATE_LIMITED`; limiter shared with sign-in; nothing written to the console contains the password |
 | `e2e/localintegration.js` (new, like the other `e2e/local*.js`) | against a seeded local tracker over its socket: plan for a small week (holiday, half-day leave, a hold, an inactive person), more than 120 days refused, password check for each result |
 | `system_documentation.md` | new section: both endpoints, `INTEGRATION_KEYS`, `INTEGRATION_SOCKET` and its folder (`RuntimeDirectory=resource-tracker`, `RuntimeDirectoryMode=0750`, group `skillforge`), making and changing a key, and that the routes are never on the public port |
-| systemd unit for the tracker (server configuration, not the repository) | `RuntimeDirectory=resource-tracker`, `RuntimeDirectoryMode=0750`, `Group=` a group that also contains SkillForge's user (or `SupplementaryGroups=`), and `Environment=INTEGRATION_SOCKET=/run/resource-tracker/integration.sock` |
+| socket folder (server configuration, not the repository) | the tracker runs under pm2 as `nodejs`: `/etc/tmpfiles.d/resource-tracker.conf` with `d /run/resource-tracker 2750 nodejs skillforge -`, then `sudo systemd-tmpfiles --create /etc/tmpfiles.d/resource-tracker.conf`; `INTEGRATION_SOCKET=/run/resource-tracker/integration.sock` in the tracker's `.env`. With its own systemd service instead: `RuntimeDirectory=resource-tracker`, `RuntimeDirectoryMode=0750`, `Group=skillforge` |
 | nginx site for `resources.equest.solutions` (server configuration, not the repository) | belt and braces, before the other regex locations: `location ~* ^/+api/+integration(/\|$) { return 404; }` (case-insensitive and tolerant of doubled slashes, matching how Express routes) |
 
 **Security summary for the tracker owner**
@@ -219,7 +232,7 @@ merged), titled "Read-only integration key, plan export and password check". Che
 | `daily_capacity_hours` | compared with the SkillForge work pattern; differences listed (SkillForge stays the master) |
 | `reporting_manager_email` | compared with the SkillForge manager; differences listed (SkillForge stays the master) |
 | `employment_model` | current week only: Dedicated → DEDICATED; Floating, Buffer, Contract → FLOATING; no counted booking all week (with working time that week) → BENCH; other text reported, model unchanged; people set to UNASSIGNED in SkillForge are left alone |
-| booking | one row per working day: weekends, holidays and approved full-day leave skipped; hours = `allocated_hours` if above 0, else percentage × the SkillForge day; approved half-day leave caps the day at half; counted only if `CONFIRMED` and the project status is in `TRACKER_COUNTED_PROJECT_STATUSES` (default Active, Pipeline); holds and other statuses are kept as markers that leave the time free; the same project twice on one day is added up and reported; more than the day is reported |
-| leave | approved full day: no free hours; approved half day: half; pending: shown, not counted |
+| booking | one row per working day: weekends, holidays and approved full-day leave skipped. Hours follow the tracker's own rule (`dayBench`, `src/utils/benchRules.js`) so both systems show the same numbers: percentage (empty or 0 = 100) × the person's tracker `daily_capacity_hours` (8 when 0), never `allocated_hours`. On an approved half-day leave the counted work is capped at the half day left (the tracker's "worked" hours); otherwise nothing is capped, so over-booking above 100% is stored as it is, shows in the Weekly Matrix and is reported. SkillForge's work pattern stays the capacity: if it differs from the tracker day, the booked hours are still the tracker's, the difference shows as free or over-booked time, and `CAPACITY_DIFFERENCE` is listed; a booking on a day the work pattern has no hours is kept, not dropped; counted only if `CONFIRMED` and the project status is in `TRACKER_COUNTED_PROJECT_STATUSES` (default Active, Pipeline); holds and other statuses are kept as markers that leave the time free; the same project twice on one day is added up and reported |
+| leave | rows on one date added up (two half days are a full day); approved full day: no free hours; approved half day: half; pending: shown, not counted |
 | holiday | compared first; after a Super Admin adopts the tracker's list, it is written for the sync window and the holiday screen is read-only. Before adoption, SkillForge's own list decides which days are skipped |
 | safety brake | a run is held back when it would drop far fewer people, matched people or counted booking days for the same dates than are stored, or remove adopted holidays. Leavers are still handled. A Super Admin can review and apply it once with the next Sync now within 30 minutes |

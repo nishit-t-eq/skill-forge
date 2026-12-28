@@ -189,21 +189,41 @@ describe('normalisePlan: leave, half days and capping', () => {
       leaves: [{ id: 1, resource_id: 2, date: '2027-01-27', leave_type: 'HALF_DAY', status: 'APPROVED' }],
     });
     const r = normalisePlan(input(plan, { people: [sf('u-bilal', 'bilal')] }));
-    expect(r.weeks[0]!.rows).toMatchObject([{ hours: 4, note: 'Capped to the working day' }]);
+    expect(r.weeks[0]!.rows).toMatchObject([{ hours: 4, note: 'Capped by half-day leave' }]);
   });
 
-  it('reports bookings beyond the working day and caps them', () => {
+  it('keeps over-booking as it is, so it shows in SkillForge, and reports it (125% is 10 h of an 8 h day)', () => {
     const plan = planOf({
       people: [trackerPerson(1, `asha${D}`)],
       projects: [trackerProject(10, 'Atlas'), trackerProject(11, 'Birch')],
-      allocations: [trackerBooking(100, 1, 10, '2027-01-25', '2027-01-25', { allocated_hours: 6 }), trackerBooking(101, 1, 11, '2027-01-25', '2027-01-25', { allocated_hours: 6 })],
+      allocations: [
+        trackerBooking(100, 1, 10, '2027-01-25', '2027-01-25', { allocation_percentage: 75, allocated_hours: 8 }),
+        trackerBooking(101, 1, 11, '2027-01-25', '2027-01-25', { allocation_percentage: 50, allocated_hours: 8 }),
+      ],
     });
     const r = normalisePlan(input(plan, { people: [sf('u-asha', 'asha')] }));
-    expect(r.weeks[0]!.rows.map((x) => [x.project, x.hours])).toEqual([
-      ['Atlas', 6],
-      ['Birch', 2],
+    // allocated_hours is ignored: the tracker's own screens use the percentage of its day.
+    expect(r.weeks[0]!.rows.map((x) => [x.project, x.hours, x.note])).toEqual([
+      ['Atlas', 6, null],
+      ['Birch', 4, null],
     ]);
-    expect(r.problems.find((p) => p.kind === 'OVER_ALLOCATED')?.detail).toBe('Booked 12 h on a 8 h day');
+    expect(r.problems.find((p) => p.kind === 'OVER_ALLOCATED')?.detail).toBe('Booked 125% (10 h) of a 8 h tracker day');
+  });
+
+  it('adds up two leave rows on one date, as the tracker does (two half days are a full day)', () => {
+    const plan = planOf({
+      people: [trackerPerson(1, `asha${D}`)],
+      projects: [trackerProject(10, 'Atlas')],
+      allocations: [trackerBooking(100, 1, 10, '2027-01-25', '2027-01-25')],
+      leaves: [
+        { id: 1, resource_id: 1, date: '2027-01-25', leave_type: 'HALF_DAY', status: 'APPROVED' },
+        { id: 2, resource_id: 1, date: '2027-01-25', leave_type: 'HALF_DAY', status: 'APPROVED' },
+      ],
+    });
+    const r = normalisePlan(input(plan, { people: [sf('u-asha', 'asha')] }));
+    expect(r.weeks[0]!.absences).toEqual([{ date: '2027-01-25', portion: 'FULL', status: 'APPROVED' }]);
+    expect(r.weeks[0]!.rows).toEqual([]);
+    expect(r.problems.map((p) => p.kind)).toContain('DUPLICATE_LEAVE');
   });
 
   it('ignores leave on a holiday or weekend', () => {
@@ -335,20 +355,125 @@ describe('normalisePlan: projects and holidays', () => {
     expect(r.problems.map((p) => p.kind)).toContain('DUPLICATE_HOLIDAY');
   });
 
-  it('uses the percentage of the SkillForge day when the booking has no hours', () => {
+  it("uses the tracker's day, not the SkillForge work pattern, and keeps the difference warning", () => {
+    // Tracker: 8 h a day. SkillForge: 6 h. The booking is 4 h in both systems; SkillForge shows 2 h free.
     const plan = planOf({
-      people: [trackerPerson(3, `dev${D}`)],
+      people: [trackerPerson(3, `dev${D}`, { daily_capacity_hours: 8 })],
       projects: [trackerProject(11, 'Birch')],
       allocations: [trackerBooking(100, 3, 11, '2027-01-25', '2027-01-25', { allocation_percentage: 50, allocated_hours: null })],
     });
-    expect(normalisePlan(input(plan, { people: [sf('u-dev', 'dev')] })).weeks[0]!.rows[0]!.hours).toBe(3);
+    const r = normalisePlan(input(plan, { people: [sf('u-dev', 'dev')] }));
+    expect(r.weeks[0]!.rows[0]!.hours).toBe(4);
+    expect(r.problems.map((p) => p.kind)).toContain('CAPACITY_DIFFERENCE');
+  });
+
+  it("keeps a booking on a day the SkillForge work pattern has no hours, rather than dropping it", () => {
+    const plan = planOf({
+      people: [trackerPerson(1, `asha${D}`)],
+      projects: [trackerProject(11, 'Birch')],
+      allocations: [trackerBooking(100, 1, 11, '2027-01-29', '2027-01-29')],
+    });
+    const r = normalisePlan(input(plan, { people: [sf('u-asha', 'asha')], patternHours: (_u, d) => (d === '2027-01-29' ? 0 : capacityForDay(d, { week: null })) }));
+    expect(r.weeks[0]!.rows).toMatchObject([{ date: '2027-01-29', hours: 8, countsAsWork: true }]);
+  });
+});
+
+/**
+ * Worked examples from the tracker's own dayBench (src/utils/benchRules.js), run against the tracker code on
+ * 2026-12-28: allocated and worked hours as the tracker computes them. SkillForge stores the worked hours on a
+ * leave day and the allocated hours otherwise (so over-booking stays visible).
+ */
+describe("normalisePlan: the tracker's dayBench worked examples", () => {
+  const cases: { name: string; dayHours: number; leave: ('HALF_DAY' | 'FULL_DAY')[]; pcts: (number | null)[]; allocated: number; worked: number; stored: number }[] = [
+    { name: '50% of 8 h', dayHours: 8, leave: [], pcts: [50], allocated: 4, worked: 4, stored: 4 },
+    { name: '125% of 8 h', dayHours: 8, leave: [], pcts: [125], allocated: 10, worked: 8, stored: 10 },
+    { name: '50% of 6 h', dayHours: 6, leave: [], pcts: [50], allocated: 3, worked: 3, stored: 3 },
+    { name: 'empty % of 8 h counts as 100', dayHours: 8, leave: [], pcts: [null], allocated: 8, worked: 8, stored: 8 },
+    { name: '0% of 8 h counts as 100', dayHours: 8, leave: [], pcts: [0], allocated: 8, worked: 8, stored: 8 },
+    { name: 'no day hours counts as 8', dayHours: 0, leave: [], pcts: [50], allocated: 4, worked: 4, stored: 4 },
+    { name: '40% of 7.5 h', dayHours: 7.5, leave: [], pcts: [40], allocated: 3, worked: 3, stored: 3 },
+    { name: '60% + 60% on two projects', dayHours: 8, leave: [], pcts: [60, 60], allocated: 9.6, worked: 8, stored: 9.6 },
+    { name: 'half-day leave, 100%', dayHours: 8, leave: ['HALF_DAY'], pcts: [100], allocated: 8, worked: 4, stored: 4 },
+    { name: 'half-day leave, 25%', dayHours: 8, leave: ['HALF_DAY'], pcts: [25], allocated: 2, worked: 2, stored: 2 },
+    { name: 'half-day leave, 125%', dayHours: 8, leave: ['HALF_DAY'], pcts: [125], allocated: 10, worked: 4, stored: 4 },
+    { name: 'two half-day leave rows, 100%', dayHours: 8, leave: ['HALF_DAY', 'HALF_DAY'], pcts: [100], allocated: 8, worked: 0, stored: 0 },
+    { name: 'full-day leave, 100%', dayHours: 8, leave: ['FULL_DAY'], pcts: [100], allocated: 8, worked: 0, stored: 0 },
+  ];
+  it.each(cases)('$name', ({ dayHours, leave, pcts, allocated, worked, stored }) => {
+    const plan = planOf({
+      people: [trackerPerson(1, `asha${D}`, { daily_capacity_hours: dayHours })],
+      projects: pcts.map((_, i) => trackerProject(10 + i, `P${i}`)),
+      allocations: pcts.map((pct, i) => trackerBooking(100 + i, 1, 10 + i, '2027-01-25', '2027-01-25', { allocation_percentage: pct, allocated_hours: 8 })),
+      leaves: leave.map((t, i) => ({ id: i + 1, resource_id: 1, date: '2027-01-25', leave_type: t, status: 'APPROVED' })),
+    });
+    const r = normalisePlan(input(plan, { people: [sf('u-asha', 'asha')] }));
+    const total = roundHours(r.weeks[0]!.rows.filter((x) => x.countsAsWork).reduce((n, x) => n + x.hours, 0));
+    expect(total).toBe(stored);
+    expect(stored).toBe(leave.length ? worked : allocated);
+    expect(r.problems.some((p) => p.kind === 'OVER_ALLOCATED')).toBe(pcts.reduce<number>((n, p) => n + (p || 100), 0) > 100 && worked > 0);
+  });
+});
+
+describe('normalisePlan: rows outside the contract', () => {
+  const bad = { id: 101, resource_id: 1, project_id: 10, start_date: '2027-01-26', end_date: '2027-02-03', allocated_hours: null, allocation_percentage: 'lots', booking_status: 'CONFIRMED', hold_until: null, is_billable: true };
+  const base = () => ({
+    people: [trackerPerson(1, `asha${D}`), trackerPerson(2, `bilal${D}`)],
+    projects: [trackerProject(10, 'Atlas')],
+  });
+
+  it('sets one bad booking aside, reports it, keeps the weeks it touches as stored, and applies the rest', () => {
+    const plan = planOf(
+      { ...base(), allocations: [trackerBooking(100, 2, 10, '2027-01-25', '2027-01-29'), bad] },
+      '2027-01-25',
+      '2027-02-07',
+    );
+    expect(plan.rejected).toMatchObject([{ list: 'allocations', id: 101, resourceId: 1, from: '2027-01-26', to: '2027-02-03' }]);
+    const r = normalisePlan(input(plan, { people: [sf('u-asha', 'asha'), sf('u-bilal', 'bilal')], to: '2027-02-07' }));
+    expect(r.frozen).toEqual([
+      { userId: 'u-asha', weekStart: '2027-01-25' },
+      { userId: 'u-asha', weekStart: '2027-02-01' },
+    ]);
+    expect(r.weeks.filter((w) => w.userId === 'u-asha')).toEqual([]);
+    expect(r.weeks.filter((w) => w.userId === 'u-bilal').flatMap((w) => w.rows)).toHaveLength(5);
+    expect(r.problems.find((p) => p.kind === 'REJECTED_ROW')?.detail).toContain('Booking 101 set aside: allocation_percentage');
+    expect(r.counts).toMatchObject({ rejectedRows: 1, frozenWeeks: 2 });
+  });
+
+  it('keeps every week of a person whose bad row has unreadable dates, and changes nothing for a row naming nobody', () => {
+    const plan = planOf({
+      ...base(),
+      leaves: [
+        { id: 7, resource_id: 1, date: 'soon', leave_type: 'FULL_DAY', status: 'APPROVED' },
+        { id: 8, resource_id: 99, date: '2027-01-27', leave_type: 'FULL_DAY', status: 'APPROVED' },
+      ],
+    });
+    const r = normalisePlan(input(plan, { people: [sf('u-asha', 'asha'), sf('u-bilal', 'bilal')] }));
+    expect(r.frozen).toEqual([{ userId: 'u-asha', weekStart: FROM }]);
+    expect(r.weeks.map((w) => w.userId)).toEqual(['u-bilal']);
+    expect(r.counts.rejectedRows).toBe(2);
+  });
+
+  it('accepts percentages up to 1000 and refuses the whole answer when many rows are outside the contract', () => {
+    expect(planOf({ ...base(), allocations: [trackerBooking(100, 1, 10, FROM, TO, { allocation_percentage: 1000 })] }).allocations).toHaveLength(1);
+    expect(planOf({ ...base(), allocations: [trackerBooking(100, 1, 10, FROM, TO, { allocation_percentage: 1001 })] }).rejected).toHaveLength(1);
+    const many = Array.from({ length: 11 }, (_, i) => ({ ...bad, id: 200 + i }));
+    expect(() => planOf({ ...base(), allocations: many })).toThrow(/11 of 11 booking and leave rows are outside the contract/);
+    // A few bad rows among many good ones do not.
+    const good = Array.from({ length: 300 }, (_, i) => trackerBooking(1000 + i, 2, 10, FROM, FROM));
+    expect(planOf({ ...base(), allocations: [...good, ...many] }).rejected).toHaveLength(11);
+  });
+
+  it('still refuses structural errors: a duplicate email or person id', () => {
+    expect(() => planOf({ people: [trackerPerson(1, `asha${D}`), trackerPerson(2, `ASHA${D}`)] })).toThrow(/the same email appears twice/);
+    expect(() => planOf({ people: [trackerPerson(1, `asha${D}`), trackerPerson(1, `bilal${D}`)] })).toThrow(/the same person id appears twice/);
   });
 });
 
 describe('contract dates (review I3)', () => {
   it('refuses a date that does not exist, instead of reading 2027-02-30 as 2 March', () => {
     expect(() => planOf({ holidays: [{ id: 1, date: '2027-02-30', name: 'Nope' }] })).toThrow();
-    expect(() => planOf({ leaves: [{ id: 1, resource_id: 1, date: '2027-01-32', leave_type: 'FULL_DAY', status: 'APPROVED' }], people: [trackerPerson(1, `asha${D}`)] })).toThrow();
+    // A leave row with an impossible date is set aside on its own (it is one row, not the structure).
+    expect(planOf({ leaves: [{ id: 1, resource_id: 1, date: '2027-01-32', leave_type: 'FULL_DAY', status: 'APPROVED' }], people: [trackerPerson(1, `asha${D}`)] }).rejected).toMatchObject([{ id: 1, from: null }]);
     expect(planOf({ holidays: [{ id: 1, date: '2027-01-26', name: 'Republic Day' }] }).holidays).toHaveLength(1);
   });
 });

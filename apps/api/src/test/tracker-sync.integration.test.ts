@@ -427,6 +427,62 @@ describe('resource tracker sync (ADR-033)', () => {
     }
   });
 
+  it('sets one bad booking aside, keeps that person-week as stored and applies the rest', async () => {
+    await run();
+    const raviBefore = await synced(users.ravi!);
+    expect(raviBefore.length).toBeGreaterThan(0);
+    // Ravi's week gets a new booking and a bad one; Kiran's booking changes. Ravi's week must stay as stored.
+    const bad = { ...trackerBooking(300, 1, 10, '2026-12-15', '2026-12-15'), allocation_percentage: 'lots' };
+    const extra = trackerBooking(301, 1, 12, '2026-12-14', '2026-12-14', { allocation_percentage: 25 });
+    const kiranBooking = tracker.state.data.allocations.find((a) => a.id === 102)!;
+    tracker.state.data.allocations.push(bad, extra);
+    kiranBooking.allocation_percentage = 50;
+    try {
+      const out = await run();
+      expect(out.status).toBe('SUCCEEDED');
+      expect(out.counts).toMatchObject({ rejectedRows: 1, frozenWeeks: 1 });
+      expect(await synced(users.ravi!)).toEqual(raviBefore);
+      expect((await synced(users.kiran!)).every((r) => Number(r.hours) === 4)).toBe(true);
+      const problems = (await db.selectFrom('tracker_sync_runs').select('problems').where('id', '=', out.runId).executeTakeFirstOrThrow()).problems as { kind: string; detail: string }[];
+      expect(problems.find((p) => p.kind === 'REJECTED_ROW')?.detail).toContain('Booking 300 set aside');
+    } finally {
+      tracker.state.data.allocations = tracker.state.data.allocations.filter((a) => a !== bad && a !== extra);
+      kiranBooking.allocation_percentage = 100;
+    }
+    await run();
+  });
+
+  it('refuses the whole answer when many rows are outside the contract, so the brake cannot be fooled', async () => {
+    await run();
+    const before = await synced(users.ravi!);
+    const saved = tracker.state.data.allocations;
+    tracker.state.data.allocations = saved.map((a) => ({ ...a, booking_status: 'MAYBE' }));
+    tracker.state.data.allocations.push(...Array.from({ length: 12 }, (_, i) => ({ ...trackerBooking(400 + i, 1 + (i % 7), 10, '2026-12-14', '2026-12-18'), booking_status: 'MAYBE' })));
+    try {
+      const out = await run();
+      expect(out.status).toBe('FAILED');
+      expect(out.error).toContain('booking and leave rows are outside the contract');
+      expect(await synced(users.ravi!)).toEqual(before);
+    } finally {
+      tracker.state.data.allocations = saved;
+    }
+  });
+
+  it('signs out a linked person whose email becomes empty in the tracker (the tracker leaves them out)', async () => {
+    await run();
+    const tomas = tracker.state.data.people.find((p) => p.email === at('tomas'))!;
+    tomas.email = '';
+    try {
+      await run();
+      const row = await db.selectFrom('users').select(['tracker_inactive_since', 'tracker_person_id']).where('id', '=', users.tomas!).executeTakeFirstOrThrow();
+      expect(row).toMatchObject({ tracker_person_id: 3 });
+      expect(row.tracker_inactive_since).not.toBeNull();
+    } finally {
+      tomas.email = at('tomas');
+    }
+    await run();
+  });
+
   it('stops before writing when the run lost its lock (review L5)', async () => {
     const out = await service.sync.run({ tenantId, kind: 'NEAR', ...near, startedBy: null, force: true, lockLost: () => true });
     expect(out).toMatchObject({ status: 'FAILED', error: expect.stringContaining('lost its lock') });

@@ -347,19 +347,21 @@ Before you start, the tracker owner must have merged the tracker changes in the
 [resource tracker contract](resource-tracker-contract.md), set up the socket folder, and given you the integration
 key (printed once by `node scripts/new-integration-key.js` on the tracker).
 
-1. Let SkillForge open the tracker's socket. The tracker's systemd unit has `RuntimeDirectory=resource-tracker`,
-   `RuntimeDirectoryMode=0750` and a group that SkillForge's user is in; for example, with group `skillforge`:
+1. Let SkillForge open the tracker's socket. The tracker runs under pm2 as the user `nodejs`; its socket folder is
+   made at every boot by `/etc/tmpfiles.d/resource-tracker.conf` with the line
+   `d /run/resource-tracker 2750 nodejs skillforge -` (tracker `system_documentation.md` section 7; run
+   `sudo systemd-tmpfiles --create /etc/tmpfiles.d/resource-tracker.conf` once). SkillForge's user must be in the
+   group `skillforge` (it is, when installed as in this guide). Check:
    ```bash
    ls -ld /run/resource-tracker /run/resource-tracker/integration.sock
-   # drwxr-x--- tracker skillforge ... /run/resource-tracker
-   # srw-rw---- tracker skillforge ... /run/resource-tracker/integration.sock
+   # drwxr-s--- nodejs skillforge ... /run/resource-tracker
+   # srw-rw---- nodejs skillforge ... /run/resource-tracker/integration.sock
    sudo -u skillforge curl -s -o /dev/null -w '%{http_code}\n' --unix-socket /run/resource-tracker/integration.sock \
      -H "X-Integration-Key: $KEY" "http://localhost/api/integration/v1/plan?from=2027-01-04&to=2027-01-10"
    # 200 = ready; 401 = wrong key; 404 = tracker changes not deployed yet; "Couldn't connect" = socket or group
    ```
    SkillForge refuses the socket if it or its folder can be written by every user.
-2. Add to `/etc/skillforge/skillforge.env` (Docker: `deploy/.env.prod`, and mount `/run/resource-tracker` into the API
-   and worker containers with the group in `SKILLFORGE_GID`), placeholders only:
+2. Add to `/etc/skillforge/skillforge.env` (Docker: see the steps below), placeholders only:
    ```
    TRACKER_SOCKET_PATH=/run/resource-tracker/integration.sock
    TRACKER_API_KEY=rtk_xxxxxxxx_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
@@ -367,6 +369,19 @@ key (printed once by `node scripts/new-integration-key.js` on the tracker).
    TRACKER_SYNC=on
    #TRACKER_SIGN_IN=on
    ```
+   **With Docker**: put `TRACKER_SYNC`, `TRACKER_SIGN_IN`, `TRACKER_API_KEY`, `TRACKER_EMAIL_DOMAIN` and
+   `TRACKER_SOCKET_GID` (the host group id of the folder: `getent group skillforge | cut -d: -f3`) in
+   `deploy/.env.prod`, and start with the extra file, which mounts the folder and adds that group to the API and
+   worker containers:
+   ```bash
+   docker compose -f deploy/docker-compose.prod.yml -f deploy/docker-compose.tracker.yml --env-file deploy/.env.prod up -d
+   docker compose -f deploy/docker-compose.prod.yml -f deploy/docker-compose.tracker.yml --env-file deploy/.env.prod \
+     exec worker node -e "require('net').connect('/run/resource-tracker/integration.sock').on('connect',()=>{console.log('ok');process.exit(0)}).on('error',e=>{console.log(e.code);process.exit(1)})"
+   # ok = reachable; EACCES = group id wrong; ENOENT = tracker not running or folder not mounted
+   ```
+   Use the same two `-f` files for every later `docker compose` command. The folder, not the socket file, is
+   mounted, because the tracker replaces the socket when it restarts.
+
    Plain `http://` in `TRACKER_BASE_URL` is refused in production (`https://` is allowed if SkillForge ever moves
    to another server). Then `systemctl restart skillforge-api skillforge-worker`. The worker log shows
    `resource tracker sync on`, and **Integrations → Resource tracker** shows **On** with a first run within a minute.

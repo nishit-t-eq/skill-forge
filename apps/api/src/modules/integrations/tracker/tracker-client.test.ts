@@ -127,6 +127,18 @@ describe('TrackerClient against a fake tracker', () => {
     tracker.state.passwordMode = null;
   });
 
+  it('reports BAD_RANGE (more than 120 days, or more than 20,000 rows) as a failed run, and a malformed body as 400', async () => {
+    const tooLong = await failure(client().getPlan('2027-01-04', '2027-05-31'));
+    expect(tooLong).toMatchObject({ kind: 'bad_request', message: expect.stringContaining('BAD_RANGE') });
+    const raw = await fetch(`${tracker.baseUrl}/integration/v1/password-check`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Integration-Key': FAKE_TRACKER_KEY },
+      body: JSON.stringify({ email: 'asha@equestsolutions.net', password: 'x'.repeat(5000) }),
+    });
+    expect(raw.status).toBe(400);
+    expect(await failure(client().checkPassword('asha@equestsolutions.net', 'x'.repeat(5000)))).toMatchObject({ kind: 'bad_request' });
+  });
+
   it('refuses an answer for another range or another contract version', async () => {
     tracker.state.answerRange = { from: '2027-01-18', to: TO };
     expect((await failure(client().getPlan(FROM, TO))).message).toContain('answered for 2027-01-18');
@@ -302,6 +314,15 @@ describe('TrackerClient over the tracker socket (review M8)', () => {
     expect((await c.getPlan(FROM, TO)).people).toHaveLength(1);
     expect(await c.checkPassword('asha@equestsolutions.net', 'Correct horse 42')).toEqual({ result: 'OK', personId: 5 });
     expect(tracker.state.requests.at(-1)!.headers['x-integration-key']).toBe(FAKE_TRACKER_KEY);
+  });
+
+  it("accepts the tracker's tmpfiles.d folder, mode 2750 (setgid, so the socket gets SkillForge's group)", async () => {
+    await chmod(dir, 0o2750);
+    try {
+      expect((await client(tracker.socketPath!).getPlan(FROM, TO)).people).toHaveLength(1);
+    } finally {
+      await chmod(dir, 0o750);
+    }
   });
 
   it('refuses a socket whose folder anyone could write to (another program could pose as the tracker)', async () => {
