@@ -1,13 +1,15 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { text } from 'node:stream/consumers';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ScormBoot } from '@skillforge/shared';
 import { LocalDiskStorage } from '../content/storage/local-disk.storage';
 import { parseManifest, ScormPackageError } from './manifest';
 import { injectRuntime, mimeFor, packageHeaders } from './package-files';
 import { importScormZip, looksLikeZip } from './package-import';
-import { listZip } from './zip-reader';
+import { extractZip, listZip } from './zip-reader';
 import { buildZip, type ZipInput } from './zip-writer';
 
 const TENANT = '0190f5c2-7d7a-7c3e-8a4b-1234567890ab';
@@ -160,6 +162,16 @@ describe('SCORM ZIP safety', () => {
   it('refuses an entry whose real size is larger than its header claims', async () => {
     const p = await zipFile([...good, { name: 'liar.bin', data: Buffer.alloc(50_000), claimedSize: 10 }]);
     await expect(importScormZip(storage, p, TENANT, PACKAGE, LIMITS)).rejects.toBeInstanceOf(ScormPackageError);
+  });
+
+  it('refuses it also when the disk is slow to open the file, without an error nobody handles', async () => {
+    const slow = async (_entry: unknown, stream: NodeJS.ReadableStream) => {
+      await sleep(50);
+      return (await text(stream)).length;
+    };
+    const liar = await zipFile([{ name: 'liar.bin', data: Buffer.alloc(50_000), claimedSize: 10 }]);
+    await expect(extractZip(liar, LIMITS, slow)).rejects.toMatchObject({ problems: [expect.stringMatching(/damaged/)] });
+    await expect(extractZip(await zipFile([{ name: 'a.txt', data: 'hello' }]), LIMITS, slow)).resolves.toEqual({ files: 1, bytes: 5 });
   });
 
   it('explains a manifest inside a folder, and a ZIP with no manifest', async () => {
