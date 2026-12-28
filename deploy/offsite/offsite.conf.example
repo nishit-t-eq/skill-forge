@@ -1,0 +1,33 @@
+# Off-server copies of the backups (deploy/offsite-copy.sh, runbook section 6). Off until this file is in place
+# and the timers are turned on.
+#   sudo install -m 600 offsite.conf.example /etc/skillforge/offsite.conf   # then edit it
+# Format: KEY=value, one per line, comments on their own line. There are no passwords in this file.
+
+# host = without Docker, docker = with Docker (as in backup.sh)
+BACKUP_MODE=host
+#BACKUP_DIR=/var/backups/skillforge
+# host only; the user also needs REPLICATION CLIENT, which the backup user already has:
+#MYSQL_DEFAULTS_FILE=/etc/skillforge/mysql-backup.cnf
+
+# Where to copy to: one of these, or both. Make the marker file once, so an unmounted disk or a wrong path is
+# noticed: touch <folder>/.skillforge-offsite
+# A mounted folder (backup disk or network share):
+#OFFSITE_DIR=/mnt/backup/skillforge
+# Another server over SSH; only rsync is used there:
+#OFFSITE_SSH=skillforge-backup@backup.internal.example:/srv/skillforge-backups
+#OFFSITE_SSH_PORT=22
+#OFFSITE_SSH_KEY=/etc/skillforge/offsite-ssh-key
+#OFFSITE_SSH_KNOWN_HOSTS=/etc/skillforge/offsite-known-hosts
+
+# Encryption (recommended): a file with the PUBLIC key made by age-keygen on another computer. The private key
+# never goes on this server, so this server cannot open its own copies. Lose the private key and the copies are lost.
+#OFFSITE_AGE_RECIPIENTS=/etc/skillforge/offsite-age-public-key.txt
+
+# Dumps older than this are removed at the destination (0 = never)...
+#OFFSITE_KEEP_DAYS=90
+# ...but the newest good ones always stay:
+#OFFSITE_KEEP_LAST=7
+# Binary logs, never less than the oldest of those dumps needs (0 = never removed):
+#OFFSITE_BINLOG_KEEP_DAYS=35
+# The run fails when the newest nightly backup on this server is older than this:
+#OFFSITE_MAX_AGE_HOURS=24

@@ -92,8 +92,8 @@ still works with the newer schema. Never edit an applied migration (the runner r
   the SkillForge database user is not enough ("needs RELOAD or FLUSH_TABLES"). The dump is written as `.partial` and renamed only when it
   finished: a failed run keeps no dump, prints `BACKUP FAILED: <reason>` and exits non-zero, so cron mails the error. It writes a compressed dump with a SHA-256 file (check a copy with `sha256sum -c <file>.sha256` in the folder holding both) and keeps 30 days, then copies the uploaded files to `/var/backups/skillforge/files/`
   (files deleted in the app stay in that copy, so an older dump never points at a missing file). The copy includes the
-  purge archives in `retention-archives/` (section 18). **Copy backups off the server**, files folder included (rsync
-  line at the end of the script).
+  purge archives in `retention-archives/` (section 18). **Copy backups off the server**, files folder included
+  ("Off-server copies" below).
 - **Permissions** (security review 2026-12-23, M3): the dumps hold the whole database (password hashes, personal
   data, results, audit log). The script runs with `umask 077`, keeps `/var/backups/skillforge` (and `files/`) at mode
   700 and writes every dump, `.partial` and `.sha256` file at mode 600, in Docker and host mode alike. **Upgrading an
@@ -107,9 +107,92 @@ still works with the newer schema. Never edit an applied migration (the runner r
   `/etc/skillforge/mysql-backup.cnf`), `FILES_DIR` (uploaded files; default `FILE_STORAGE_HOST_DIR` from `.env.prod`
   with Docker, otherwise `/var/lib/skillforge/files`). For example a test run into a scratch folder:
   `sudo BACKUP_MODE=host BACKUP_DIR=/tmp/sf-backup-test /opt/skillforge/current/deploy/backup.sh`.
-- Every 5 minutes: copy new MySQL binary logs off the server (for point-in-time recovery).
-- Restore drill (quarterly): start a scratch MySQL, load the latest dump, replay binary logs up to a chosen time with `mysqlbinlog --stop-datetime`, run `migrate`, copy `files/` from the backup into the files folder (owned by the service user), start the API against it,
+- Every 5 minutes: copy the MySQL binary logs off the server (for point-in-time recovery, "Off-server copies" below).
+- Restore drill (quarterly): start a scratch MySQL, restore into it as in "Restore from the off-server copies" below, run `migrate`, copy `files/` from the backup into the files folder (owned by the service user), start the API against it,
   sign in, open the matrix and one course file. Record time taken.
+
+### Off-server copies
+`deploy/offsite-copy.sh` copies the backups to a mounted folder, to another server over SSH (rsync), or both. **It is
+off until you set it up**: without `/etc/skillforge/offsite.conf` it does nothing and says so.
+
+| Command | How often | What it does |
+|---|---|---|
+| `offsite-copy.sh backups` | nightly, after `backup.sh` | Copies finished dumps (those with a `.sha256`) and new uploaded files, then removes old copies |
+| `offsite-copy.sh binlogs` | every 5 minutes | Copies the MySQL binary logs, the one being written included. At most about 5 minutes of work can be lost |
+
+Set it up on the server that runs MySQL, as root:
+1. `apt install rsync age` (`age` only for encryption, `openssh-client` for SSH).
+2. The destination: make a folder only its owner can open (`chmod 700`) and an empty file `.skillforge-offsite` in it.
+   Nothing is written to a place without that file, so an unmounted disk is noticed. On another server, use an account
+   that only serves this purpose; rsync must be installed there.
+3. For SSH: `ssh-keygen -t ed25519 -N '' -f /etc/skillforge/offsite-ssh-key`, add the `.pub` line to that account's
+   `authorized_keys`, and save the server's key with `ssh-keyscan <server> > /etc/skillforge/offsite-known-hosts`
+   (compare it with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` run on the backup server). An unknown or
+   changed server key is refused.
+4. Encryption (recommended): on **another** computer run `age-keygen -o skillforge-backup-key.txt`. Keep that file in
+   the company password manager; without it the copies cannot be opened. Put only its `age1...` public key in
+   `/etc/skillforge/offsite-age-public-key.txt` on this server. This server cannot open its own copies, and the script
+   refuses a file that holds a private key. File names and sizes stay visible.
+5. Copy `offsite/offsite.conf.example` (in the `deploy/` folder) to `/etc/skillforge/offsite.conf` (mode 600) and edit
+   it. Use `BACKUP_MODE=docker` with Docker. The file is read as text, never run.
+6. Run `offsite-copy.sh backups` and `offsite-copy.sh binlogs` once by hand. The first run copies everything there is.
+7. Turn on the timers: copy the four `offsite/skillforge-offsite-*` files to `/etc/systemd/system/`, then
+   `systemctl daemon-reload && systemctl enable --now skillforge-offsite-backups.timer skillforge-offsite-binlogs.timer`.
+   With Docker, first change the path in both `.service` files to `/opt/skillforge/deploy/offsite-copy.sh`. Or use
+   root's crontab, with the same path change for Docker:
+   ```
+   30 2 * * *   /opt/skillforge/current/deploy/offsite-copy.sh backups > /dev/null
+   */5 * * * *  /opt/skillforge/current/deploy/offsite-copy.sh binlogs > /dev/null
+   ```
+
+**Checks and clean-up**: a dump is checked against its own checksum before it is sent, and every copy is compared with
+the original by checksum on both sides. Dumps older than `OFFSITE_KEEP_DAYS` (90) are removed only after a run without
+problems, and the newest `OFFSITE_KEEP_LAST` (7) good ones always stay, however old. In a folder those are read again
+and checked every night; over SSH only that both files are there. Binary logs are kept `OFFSITE_BINLOG_KEEP_DAYS` (35)
+and never less than the oldest of those dumps needs. Uploaded files are never removed at the destination.
+
+**When it fails** it prints `OFFSITE COPY FAILED: <reason>` and exits with an error: cron mails it; with the timers see
+`systemctl --failed` and `journalctl -u skillforge-offsite-backups` (or `-binlogs`), and **have your monitoring watch
+those two services**, because systemd sends no mail. One destination failing does not stop the other.
+
+| Message | Do this |
+|---|---|
+| `has no .skillforge-offsite marker file` | The disk is not mounted, the path is wrong or the server cannot be reached; the end of the message says which |
+| `the newest nightly backup is ... more than 24 hours old` | `backup.sh` did not run; see its cron mail |
+| `does not match its checksum file` | The dump on this server is damaged. Run `backup.sh` again, and check the disk |
+| `the copy dumps/... is damaged` | Delete that copy and its `.sha256` at the destination and run again |
+| `gap in the binary logs` | Shown once: a log was removed before it was copied, or numbering started again. Run `backup.sh`, then `offsite-copy.sh backups` |
+| `the previous ... run is still going` | Normal once after a large first copy; otherwise the destination is slow |
+
+A person with root on this server can also delete the copies it can reach. If that matters, let the backup server or
+storage keep its own snapshots.
+
+### Restore from the off-server copies
+To the state just before a mistake, on a **new or scratch** MySQL 8 server that holds no `skillforge` database.
+Stop the SkillForge API and worker first when it is the live server. Times are UTC.
+1. Copy `dumps/`, `binlogs/` and `files/` to a private folder and check them, in `dumps/` and in `binlogs/`:
+   `sha256sum -c -- *.sha256`. The newest binary log has no checksum file yet; that is normal.
+2. When encrypted: `for f in *.age; do age -d -i skillforge-backup-key.txt -o "${f%.age}" "$f"; done` in both folders
+   (and for the files in `files/`, `find files -name '*.age'`).
+3. Choose the newest dump from **before** the mistake, and load it:
+   ```bash
+   mysql -e 'CREATE DATABASE skillforge CHARACTER SET utf8mb4'
+   gunzip -c dumps/skillforge-<time>.sql.gz | mysql skillforge
+   ```
+4. Find where the binary logs continue: `gunzip -c dumps/skillforge-<time>.sql.gz | head -n 60 | grep LOG_POS` shows a
+   log name and a position, for example `mysql-bin.000042` and `157`.
+5. Copies are named `<time started>-<log name>`. Give `mysqlbinlog` the newest copy of that log started at or before the
+   dump, and every later one, in order, **in one command**. It stops before the first change at or after the time given:
+   ```bash
+   cd binlogs && TZ=UTC mysqlbinlog --start-position=157 --stop-datetime='2026-12-28 09:14:00' \
+     20261228T011501Z-mysql-bin.000042 20261228T060000Z-mysql-bin.000043 | mysql
+   ```
+   `--start-position` applies to the first log only. The logs hold every database of the server; to restore into a
+   server that has others, add `--database=skillforge`.
+6. Copy `files/` into the files folder (`chown -R skillforge:skillforge`, or `SKILLFORGE_UID:SKILLFORGE_GID`), check the
+   database user exists and has its rights, run the migrations, start the API, and sign in. Then run `backup.sh`.
+
+`deploy/offsite/test-offsite.sh` runs all of this with made-up data on MySQL servers of its own in a temporary folder.
 
 ## 7. Incident playbooks
 | Symptom | Check | Action |

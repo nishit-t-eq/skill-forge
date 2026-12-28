@@ -1,0 +1,22 @@
+# SkillForge: copies of the nightly backups to another place (runbook section 6). Off until you turn on its timer:
+#   sudo cp skillforge-offsite-backups.service skillforge-offsite-backups.timer /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now skillforge-offsite-backups.timer
+# With Docker, change ExecStart to /opt/skillforge/deploy/offsite-copy.sh backups
+# A failed run: systemctl --failed, and journalctl -u skillforge-offsite-backups
+[Unit]
+Description=SkillForge copies of the nightly backups to another place
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/skillforge/offsite.conf
+
+[Service]
+Type=oneshot
+ExecStart=/opt/skillforge/current/deploy/offsite-copy.sh backups
+UMask=0077
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=6h
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true

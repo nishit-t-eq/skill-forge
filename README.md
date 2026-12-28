@@ -770,6 +770,8 @@ the dump fails it keeps nothing, prints `BACKUP FAILED` and exits non-zero:
 ```
 15 1 * * *  BACKUP_MODE=host /opt/skillforge/current/deploy/backup.sh
 ```
+To copy the backups and the MySQL binary logs to another place (off by default), see
+[Off-server copies](docs/operations-runbook.md#off-server-copies).
 
 ## Architecture decisions
 Recorded as ADRs in the project's 10x-Team state (`.10x/adrs/`, kept in the team's Google Drive folder); the

@@ -1,0 +1,10 @@
+# Runs after the nightly backup.sh (cron, 01:15). See skillforge-offsite-backups.service.
+[Unit]
+Description=SkillForge: copy the nightly backups to another place
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
