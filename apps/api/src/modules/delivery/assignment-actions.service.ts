@@ -90,6 +90,10 @@ export class AssignmentActionsService {
         eb.exists(eb.selectFrom('enrollments as fe').select('fe.id').whereRef('fe.assignment_id', '=', 'a.id').where('fe.course_id', '=', courseId)),
       );
     }
+    if (q.enrollmentId) {
+      const enrollmentId = q.enrollmentId;
+      qb = qb.where((eb) => eb.exists(eb.selectFrom('enrollments as ie').select('ie.id').whereRef('ie.assignment_id', '=', 'a.id').where('ie.id', '=', enrollmentId)));
+    }
     if (q.status === 'OVERDUE') qb = qb.where('a.status', '=', 'ACTIVE').where('a.due_date', '<', today);
     else if (q.status) qb = qb.where('a.status', '=', q.status);
     if (q.dueFrom) qb = qb.where('a.due_date', '>=', q.dueFrom);

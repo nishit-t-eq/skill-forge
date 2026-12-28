@@ -1,4 +1,7 @@
-import { Global, Module } from '@nestjs/common';
+import { Global, Logger, Module } from '@nestjs/common';
+import { CONFIG, type AppConfig } from '../../config/config';
+import { TRACKER_CLIENT, TrackerClient } from '../integrations/tracker/tracker-client';
+import { trackerSettings, type TrackerSettings } from '../integrations/tracker/tracker-settings';
 import { AccessRevocation } from './access-revocation';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
@@ -27,7 +30,19 @@ import { UserPasswordController } from './user-password.controller';
     AuthGuard,
     PolicyGuard,
     RateLimitGuard,
+    { provide: TRACKER_CLIENT, inject: [CONFIG], useFactory: (config: AppConfig) => signInClient(trackerSettings(config)) },
   ],
-  exports: [AccessRevocation, AuthService, PasswordService, TokenService, RefreshStore, ScopeService, ApiKeyAuthenticator, AuthGuard, PolicyGuard, RateLimitGuard],
+  exports: [TRACKER_CLIENT, AccessRevocation, AuthService, PasswordService, TokenService, RefreshStore, ScopeService, ApiKeyAuthenticator, AuthGuard, PolicyGuard, RateLimitGuard],
 })
 export class IamModule {}
+
+/**
+ * The client for tracker sign-in, with its own circuit breaker (review I5). Null unless sign-in is fully set up;
+ * an incomplete setup is logged loudly at start-up and fails closed (review M1).
+ */
+function signInClient(s: TrackerSettings): TrackerClient | null {
+  if (s.signIn === 'incomplete') {
+    new Logger('TrackerSignIn').error(`TRACKER_SIGN_IN is on but cannot be used: ${s.problems.join(' ')}`);
+  }
+  return s.signIn === 'on' ? TrackerClient.fromSettings(s) : null;
+}

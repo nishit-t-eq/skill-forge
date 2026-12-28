@@ -1,0 +1,113 @@
+# Resource tracker and SkillForge together on one computer, with made-up people. Guide: local-test/README.md
+#   docker compose up -d                 start (the first time takes several minutes)
+#   docker compose run --rm check        test the connection between the two apps
+#   docker compose down                  stop, keep the data
+#   docker compose down --volumes        stop and delete everything this kit made
+#
+# Your code folders are mounted read-only. The apps sit on a network without internet access, so nothing here can
+# send an email or reach a real database; only `setup` (downloads packages) and `gateway` (your browser) are outside it.
+name: skillforge-local-test
+
+x-node: &node
+  image: ${NODE_IMAGE:-node:22-bookworm-slim}
+  networks: [private]
+  volumes:
+    - work:/work
+    - state:/state
+    - socket:/run/resource-tracker
+    - files:/files
+    - ./kit.mjs:/kit/kit.mjs:ro
+  environment: &ports
+    TRACKER_WEB_PORT: ${TRACKER_WEB_PORT:-3100}
+    TRACKER_API_PORT: ${TRACKER_API_PORT:-5100}
+    SKILLFORGE_PORT: ${SKILLFORGE_PORT:-5180}
+
+x-app: &app
+  <<: *node
+  user: node
+  init: true
+  depends_on:
+    setup: { condition: service_completed_successfully }
+
+services:
+  mysql:
+    image: ${MYSQL_IMAGE:-mysql:8.4}
+    # The tracker signs in to MySQL the older way; no binary log, so it may create its duplicate-booking triggers.
+    command: --mysql-native-password=ON --skip-log-bin --innodb-buffer-pool-size=256M
+    environment:
+      MYSQL_ROOT_PASSWORD: local-test-only
+    networks: [private]
+    volumes: [mysql:/var/lib/mysql]
+    healthcheck:
+      test: ['CMD', 'mysqladmin', 'ping', '-h', '127.0.0.1', '-uroot', '-plocal-test-only', '--silent']
+      interval: 3s
+      timeout: 5s
+      retries: 60
+
+  redis:
+    image: ${REDIS_IMAGE:-redis:7-alpine}
+    networks: [private]
+
+  setup:
+    <<: *node
+    command: node /kit/kit.mjs setup
+    networks: [private, outside]
+    depends_on:
+      mysql: { condition: service_healthy }
+      redis: { condition: service_started }
+    volumes:
+      - work:/work
+      - state:/state
+      - socket:/run/resource-tracker
+      - files:/files
+      - ./kit.mjs:/kit/kit.mjs:ro
+      - ./schema:/schema:ro
+      - { type: bind, source: '${SKILLFORGE_DIR:-..}', target: /src/skillforge, read_only: true, bind: { create_host_path: false } }
+      - { type: bind, source: '${TRACKER_BACKEND_DIR:-../../resource_tracker_backend}', target: /src/tracker-api, read_only: true, bind: { create_host_path: false } }
+      - { type: bind, source: '${TRACKER_FRONTEND_DIR:-../../resource_tracker_frontend}', target: /src/tracker-web, read_only: true, bind: { create_host_path: false } }
+
+  tracker-api:
+    <<: *app
+    command: node /kit/kit.mjs run tracker-api
+  tracker-web:
+    <<: *app
+    command: node /kit/kit.mjs run tracker-web
+  skillforge-api:
+    <<: *app
+    command: node /kit/kit.mjs run skillforge-api
+  skillforge-worker:
+    <<: *app
+    command: node /kit/kit.mjs run skillforge-worker
+  skillforge-web:
+    <<: *app
+    command: node /kit/kit.mjs run skillforge-web
+
+  # The only way in, and only from this computer.
+  gateway:
+    <<: *app
+    command: node /kit/kit.mjs gateway
+    networks: [private, outside]
+    ports:
+      - '127.0.0.1:${TRACKER_WEB_PORT:-3100}:3100'
+      - '127.0.0.1:${TRACKER_API_PORT:-5100}:5100'
+      - '127.0.0.1:${SKILLFORGE_PORT:-5180}:5180'
+
+  # Does not start setup, so it never rebuilds code under running apps.
+  check:
+    <<: *node
+    user: node
+    init: true
+    profiles: [check]
+    command: node /kit/kit.mjs check
+
+networks:
+  private:
+    internal: true
+  outside:
+
+volumes:
+  mysql:
+  work:
+  state:
+  socket:
+  files:

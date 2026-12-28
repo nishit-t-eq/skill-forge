@@ -316,6 +316,11 @@
         "description": "TypeScript type `FlashcardSessionResponse` in `packages/shared/src/flashcards.ts`. Its fields are listed there.",
         "x-typescript-type": "FlashcardSessionResponse"
       },
+      "HolidaySourceResponse": {
+        "type": "object",
+        "description": "TypeScript type `HolidaySourceResponse` in `packages/shared/src/tracker.ts`. Its fields are listed there.",
+        "x-typescript-type": "HolidaySourceResponse"
+      },
       "IntegrityPolicyView": {
         "type": "object",
         "description": "TypeScript type `IntegrityPolicyView` in `packages/shared/src/integrity.ts`. Its fields are listed there.",
@@ -340,6 +345,16 @@
         "type": "object",
         "description": "TypeScript type `LearningRecord` in `packages/shared/src/guided.ts`. Its fields are listed there.",
         "x-typescript-type": "LearningRecord"
+      },
+      "MatrixFilterOptions": {
+        "type": "object",
+        "description": "TypeScript type `MatrixFilterOptions` in `packages/shared/src/matrix-views.ts`. Its fields are listed there.",
+        "x-typescript-type": "MatrixFilterOptions"
+      },
+      "MonthlyMatrixResponse": {
+        "type": "object",
+        "description": "TypeScript type `MonthlyMatrixResponse` in `packages/shared/src/matrix-views.ts`. Its fields are listed there.",
+        "x-typescript-type": "MonthlyMatrixResponse"
       },
       "MyAssignment": {
         "type": "object",
@@ -382,6 +397,11 @@
         "type": "object",
         "description": "TypeScript type `PersonDetail` in `packages/shared/src/people.ts`. Its fields are listed there.",
         "x-typescript-type": "PersonDetail"
+      },
+      "PersonOverview": {
+        "type": "object",
+        "description": "TypeScript type `PersonOverview` in `packages/shared/src/matrix-views.ts`. Its fields are listed there.",
+        "x-typescript-type": "PersonOverview"
       },
       "PersonWithPassword": {
         "type": "object",
@@ -509,6 +529,16 @@
         "type": "object",
         "description": "TypeScript type `TemporaryPasswordResult` in `packages/shared/src/passwords.ts`. Its fields are listed there.",
         "x-typescript-type": "TemporaryPasswordResult"
+      },
+      "TrackerLocalAccountResult": {
+        "type": "object",
+        "description": "TypeScript type `TrackerLocalAccountResult` in `packages/shared/src/tracker.ts`. Its fields are listed there.",
+        "x-typescript-type": "TrackerLocalAccountResult"
+      },
+      "TrackerSyncOverview": {
+        "type": "object",
+        "description": "TypeScript type `TrackerSyncOverview` in `packages/shared/src/tracker.ts`. Its fields are listed there.",
+        "x-typescript-type": "TrackerSyncOverview"
       },
       "TrainingStatusResponse": {
         "type": "object",
@@ -1093,9 +1123,18 @@
               "ALL",
               "BENCH_ONLY",
               "IN_PROGRESS",
-              "OVERDUE"
+              "OVERDUE",
+              "FLAGGED"
             ],
             "default": "ALL"
+          },
+          "courseId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "bundleId": {
+            "type": "string",
+            "format": "uuid"
           },
           "q": {
             "type": "string",
@@ -3572,6 +3611,56 @@
           "minPassMinutes"
         ]
       },
+      "TrackerBackfill": {
+        "type": "object",
+        "properties": {
+          "overwrite": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "TrackerConfirmLink": {
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "trackerPersonId": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          }
+        },
+        "required": [
+          "userId",
+          "trackerPersonId"
+        ],
+        "additionalProperties": false
+      },
+      "TrackerLocalAccount": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 190,
+            "format": "email"
+          },
+          "local": {
+            "type": "boolean"
+          },
+          "issueTemporaryPassword": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "email",
+          "local"
+        ],
+        "additionalProperties": false
+      },
       "WorkPattern": {
         "type": "object",
         "properties": {
@@ -4589,6 +4678,15 @@
           {
             "schema": {
               "type": "string",
+              "format": "uuid"
+            },
+            "required": false,
+            "name": "enrollmentId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
               "enum": [
                 "ACTIVE",
                 "COMPLETED",
@@ -5417,7 +5515,7 @@
       "post": {
         "operationId": "Auth_passwordLogin",
         "summary": "Sign in with email and password",
-        "description": "With a temporary password the answer is `{ passwordChangeRequired: true, changeToken, email }` instead of a session.\n\n**Access:** public, no sign-in. Limited per network address and minute (`auth`).",
+        "description": "With a temporary password the answer is `{ passwordChangeRequired: true, changeToken, email }` instead of a session. While tracker sign-in is on (ADR-034) the password is checked by the resource tracker, except for local accounts: 503 `TRACKER_UNAVAILABLE` when the tracker cannot be reached (or its settings are incomplete), 429 `TOO_MANY_ATTEMPTS` when the tracker limits this address, 401 `TRACKER_PERSON_CHANGED` when the email now belongs to another tracker person (a Super Admin confirms on the Integrations page).\n\n**Access:** public, no sign-in. Limited per network address and minute (`auth`).",
         "tags": [
           "Sign-in and passwords"
         ],
@@ -7282,6 +7380,40 @@
         }
       }
     },
+    "/api/v1/holidays/source": {
+      "get": {
+        "operationId": "Holiday_source",
+        "summary": "Whether holidays come from the resource tracker (the holiday screen is then read-only)",
+        "description": "**Access:** any signed-in user.",
+        "tags": [
+          "Calendar and working hours"
+        ],
+        "security": [
+          {
+            "accessToken": []
+          }
+        ],
+        "x-access": "signed-in",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HolidaySourceResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/holidays/{id}": {
       "delete": {
         "operationId": "Holiday_remove",
@@ -7432,11 +7564,245 @@
         }
       }
     },
+    "/api/v1/matrix/filter-options": {
+      "get": {
+        "operationId": "Matrix_filterOptions",
+        "summary": "Courses and bundles for the matrix filter",
+        "description": "Only those assigned to people the viewer sees on the matrix in the week (`weekStart`, default the current week) or `month` given.\n\n**Access:** permission `matrix:read` (by default: Super Admin, L&D Admin, Manager, Auditor).",
+        "tags": [
+          "Weekly Matrix"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "matrix:read"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "matrix:read",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+            },
+            "required": false,
+            "name": "weekStart",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+            },
+            "required": false,
+            "name": "month",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatrixFilterOptions"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/matrix/monthly": {
+      "get": {
+        "operationId": "Matrix_monthly",
+        "summary": "The matrix for one month, by week",
+        "description": "The same people, filters and hours as the week view, per working week. A week across two months is whole in both. `month` is `YYYY-MM`, default the current month.\n\n**Access:** permission `matrix:read` (by default: Super Admin, L&D Admin, Manager, Auditor).",
+        "tags": [
+          "Weekly Matrix"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "matrix:read"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "matrix:read",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 120
+            },
+            "required": false,
+            "name": "stack",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": false,
+            "name": "managerId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ALL",
+                "BENCH_ONLY",
+                "IN_PROGRESS",
+                "OVERDUE",
+                "FLAGGED"
+              ],
+              "default": "ALL"
+            },
+            "required": false,
+            "name": "status",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": false,
+            "name": "courseId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": false,
+            "name": "bundleId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "required": false,
+            "name": "q",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+            },
+            "required": false,
+            "name": "month",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MonthlyMatrixResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/matrix/people/{userId}/overview": {
+      "get": {
+        "operationId": "Matrix_overview",
+        "summary": "One person’s work and learning together",
+        "description": "From this week on, 9 weeks by default (`weeks`, at most 13). Anyone the viewer does not see on the matrix is 404.\n\n**Access:** permission `matrix:read` (by default: Super Admin, L&D Admin, Manager, Auditor).",
+        "tags": [
+          "Weekly Matrix"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "matrix:read"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "matrix:read",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "userId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 13,
+              "default": 9
+            },
+            "required": false,
+            "name": "weeks",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonOverview"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/matrix/weekly": {
       "get": {
         "operationId": "Matrix_weekly",
         "summary": "The Weekly Matrix for one week",
-        "description": "Managers see their own team only.\n\n**Access:** permission `matrix:read` (by default: Super Admin, L&D Admin, Manager, Auditor).",
+        "description": "Managers see their own team only. `status=FLAGGED` (people with an open item in the review queue) needs `review:decide`, else 403. `workMissing` on a row means the resource tracker sync has not loaded that person’s week.\n\n**Access:** permission `matrix:read` (by default: Super Admin, L&D Admin, Manager, Auditor).",
         "tags": [
           "Weekly Matrix"
         ],
@@ -7484,12 +7850,31 @@
                 "ALL",
                 "BENCH_ONLY",
                 "IN_PROGRESS",
-                "OVERDUE"
+                "OVERDUE",
+                "FLAGGED"
               ],
               "default": "ALL"
             },
             "required": false,
             "name": "status",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": false,
+            "name": "courseId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": false,
+            "name": "bundleId",
             "in": "query"
           },
           {
@@ -9177,7 +9562,7 @@
       "post": {
         "operationId": "People_create",
         "summary": "Add a person with a temporary password",
-        "description": "Employee is always granted. Super Admins may add any role; L&D Admins only Manager. The temporary password is in the answer only once. Answers 409 `EMAIL_TAKEN` when the email is in use.\n\n**Access:** permission `user:manage` (by default: Super Admin, L&D Admin). Limited per network address and minute (`auth`).",
+        "description": "Employee is always granted. Super Admins may add any role; L&D Admins only Manager. The temporary password is in the answer only once; it is null when the person will sign in with the resource tracker password (ADR-034). Answers 409 `EMAIL_TAKEN` when the email is in use.\n\n**Access:** permission `user:manage` (by default: Super Admin, L&D Admin). Limited per network address and minute (`auth`).",
         "tags": [
           "People and departments"
         ],
@@ -10273,6 +10658,15 @@
           },
           {
             "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": false,
+            "name": "enrollmentId",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "integer",
               "minimum": 1,
               "maximum": 10000,
@@ -11048,6 +11442,363 @@
         }
       }
     },
+    "/api/v1/tracker-sync": {
+      "get": {
+        "operationId": "TrackerSync_overview",
+        "summary": "Resource tracker sync: settings, state, recent runs, problems, holiday comparison and local accounts",
+        "description": "**Access:** permission `integration:manage` (by default: Super Admin).",
+        "tags": [
+          "Integrations"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "integration:manage"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "integration:manage",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrackerSyncOverview"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/tracker-sync/adopt-holidays": {
+      "post": {
+        "operationId": "TrackerSync_adoptHolidays",
+        "summary": "Take the tracker's holiday list from the next run on (until then holidays are only compared)",
+        "description": "**Access:** permission `integration:manage` (by default: Super Admin).",
+        "tags": [
+          "Integrations"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "integration:manage"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "integration:manage",
+        "responses": {
+          "204": {
+            "description": "Done. No content."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/tracker-sync/apply-braked": {
+      "post": {
+        "operationId": "TrackerSync_applyBraked",
+        "summary": "Reviewed: let the next Sync now apply the held-back change once",
+        "description": "Only for the run held back last and the same kind of brake, and only for 30 minutes. 409 `NOTHING_HELD_BACK` when the last run was not held back.\n\n**Access:** permission `integration:manage` (by default: Super Admin).",
+        "tags": [
+          "Integrations"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "integration:manage"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "integration:manage",
+        "responses": {
+          "204": {
+            "description": "Done. No content."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/tracker-sync/backfill": {
+      "post": {
+        "operationId": "TrackerSync_backfill",
+        "summary": "Start the one-off backfill from TRACKER_BACKFILL_FROM to the start of the regular window",
+        "description": "Four weeks a minute in the worker. Weeks synced before are left alone unless `overwrite` is true.\n\n**Access:** permission `integration:manage` (by default: Super Admin).",
+        "tags": [
+          "Integrations"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "integration:manage"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "integration:manage",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrackerBackfill"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-typescript-type": "{ from: string; until: string }"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/tracker-sync/confirm-link": {
+      "post": {
+        "operationId": "TrackerSync_confirmLink",
+        "summary": "Confirm that an account now belongs to a different tracker person",
+        "description": "After checking the tracker (for example, an email given to someone new). 409 `LINK_CHANGED` when the pending tracker person is no longer the one sent.\n\n**Access:** permission `integration:manage` (by default: Super Admin).",
+        "tags": [
+          "Integrations"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "integration:manage"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "integration:manage",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrackerConfirmLink"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Confirmed; they can sign in with the tracker password again."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/tracker-sync/local-accounts": {
+      "put": {
+        "operationId": "TrackerSync_localAccount",
+        "summary": "Mark or unmark a person as a local account (signs in with the SkillForge password)",
+        "description": "Super Admin only; ends the person's sessions. With `issueTemporaryPassword` a temporary password is given in the same step and returned once. 422 `NO_LOCAL_PASSWORD` (no SkillForge password and none asked for), `NOT_IN_TRACKER` (no active tracker account with this email seen by the last sync) or `LAST_LOCAL_SUPER_ADMIN`.\n\n**Access:** permission `integration:manage` (by default: Super Admin).",
+        "tags": [
+          "Integrations"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "integration:manage"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "integration:manage",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrackerLocalAccount"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrackerLocalAccountResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/tracker-sync/pause": {
+      "post": {
+        "operationId": "TrackerSync_pause",
+        "summary": "Pause the scheduled tracker sync runs",
+        "description": "**Access:** permission `integration:manage` (by default: Super Admin).",
+        "tags": [
+          "Integrations"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "integration:manage"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "integration:manage",
+        "responses": {
+          "204": {
+            "description": "Done. No content."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/tracker-sync/resume": {
+      "post": {
+        "operationId": "TrackerSync_resume",
+        "summary": "Resume the tracker sync; also clears a refused key and a rate-limit wait",
+        "description": "**Access:** permission `integration:manage` (by default: Super Admin).",
+        "tags": [
+          "Integrations"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "integration:manage"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "integration:manage",
+        "responses": {
+          "204": {
+            "description": "Done. No content."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/tracker-sync/sync-now": {
+      "post": {
+        "operationId": "TrackerSync_syncNow",
+        "summary": "Sync now: start a run of the full window in the background",
+        "description": "Answers 202 with the run id at once; the status page shows the run until it ends. 409 `SYNC_RUNNING` while another run holds the lock, 409 `TRACKER_SYNC_OFF` while the sync is off or not set up.\n\n**Access:** permission `integration:manage` (by default: Super Admin).",
+        "tags": [
+          "Integrations"
+        ],
+        "security": [
+          {
+            "accessToken": [
+              "integration:manage"
+            ]
+          }
+        ],
+        "x-access": "permission",
+        "x-permission": "integration:manage",
+        "responses": {
+          "202": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-typescript-type": "{ runId: string; status: 'RUNNING' }"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/users": {
       "get": {
         "operationId": "Org_listUsers",
@@ -11247,7 +11998,7 @@
       "post": {
         "operationId": "UserPassword_setTemporary",
         "summary": "Set a temporary password for a person",
-        "description": "**Access:** permission `user:manage` (by default: Super Admin, L&D Admin). Limited per network address and minute (`auth`).",
+        "description": "While tracker sign-in is on, only for Super Admins and local accounts: 422 `TRACKER_PASSWORD` for anyone else (make them local on the Integrations page, with a temporary password in the same step).\n\n**Access:** permission `user:manage` (by default: Super Admin, L&D Admin). Limited per network address and minute (`auth`).",
         "tags": [
           "Sign-in and passwords"
         ],

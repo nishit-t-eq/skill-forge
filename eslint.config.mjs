@@ -24,4 +24,9 @@ export default tseslint.config(
     files: ['loadtest/**/*.mjs'],
     languageOptions: { globals: { process: 'readonly', console: 'readonly', fetch: 'readonly', performance: 'readonly' } },
   },
+  {
+    // The local test kit's script, run by Node in a container.
+    files: ['local-test/**/*.mjs'],
+    languageOptions: { globals: { process: 'readonly', console: 'readonly', setTimeout: 'readonly' } },
+  },
 );

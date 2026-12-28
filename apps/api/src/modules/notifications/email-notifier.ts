@@ -1,4 +1,4 @@
-import { addDays, emailRetryDelayMinutes, RETENTION_DATA_CLASS_LABELS, REVIEW_ACTION_LABELS, type RetentionDataClass, type EmailSkipReason, type EmailTemplate } from '@skillforge/shared';
+import { addDays, ALWAYS_SENT_EMAILS, emailRetryDelayMinutes, RETENTION_DATA_CLASS_LABELS, REVIEW_ACTION_LABELS, type RetentionDataClass, type EmailSkipReason, type EmailTemplate } from '@skillforge/shared';
 import { sql } from 'kysely';
 import type { AppConfig } from '../../config/config';
 import type { DB } from '../../db/database';
@@ -65,11 +65,11 @@ export class EmailNotifier {
     return this.opts.enabled && this.transport !== null;
   }
 
-  private skipReason(user: Recipient | undefined): EmailSkipReason | null {
+  private skipReason(user: Recipient | undefined, template: EmailTemplate): EmailSkipReason | null {
     if (!this.enabled) return 'EMAIL_OFF';
     if (!user || user.status !== 'ACTIVE' || user.deleted_at !== null) return 'INACTIVE';
     if (!user.email.trim()) return 'NO_EMAIL';
-    if (!user.email_notifications) return 'OPTED_OUT';
+    if (!user.email_notifications && !ALWAYS_SENT_EMAILS.includes(template)) return 'OPTED_OUT';
     return null;
   }
 
@@ -89,7 +89,7 @@ export class EmailNotifier {
   async queue<T extends EmailTemplate>(input: { tenantId: string; userId: string; template: T; dedupeKey: string; data: TemplateData[T]; sendAt?: Date }): Promise<QueueResult> {
     const user = await this.recipient(input.tenantId, input.userId);
     if (!user) return 'no-user';
-    const skip = this.skipReason(user);
+    const skip = this.skipReason(user, input.template);
     try {
       await this.db
         .insertInto('email_notifications')
@@ -124,6 +124,7 @@ export class EmailNotifier {
     else if (event.event_type === 'assignment.updated') await this.onAssignmentUpdated(event);
     else if (event.event_type === 'assignment.cancelled') await this.onAssignmentCancelled(event);
     else if (event.event_type === 'retention.purge_finished') await this.onPurgeFinished(event.tenant_id, event.aggregate_id);
+    else if (event.event_type === 'auth.break_glass_used') await this.onBreakGlassUsed(event);
   };
 
   /** The attempt with its person, course and the person's manager (review emails, ADR-024). */
@@ -393,6 +394,36 @@ export class EmailNotifier {
     });
   }
 
+  /** A security alert to every active Super Admin, the one who signed in included, at most once an hour each. */
+  private async onBreakGlassUsed(event: DomainEvent): Promise<void> {
+    const admin = await this.db.selectFrom('users').select('full_name').where('id', '=', event.aggregate_id).where('tenant_id', '=', event.tenant_id).executeTakeFirst();
+    if (!admin) return;
+    const superAdmins = await this.db
+      .selectFrom('users as u')
+      .innerJoin('user_roles as ur', 'ur.user_id', 'u.id')
+      .innerJoin('roles as r', 'r.id', 'ur.role_id')
+      .select(['u.id', 'u.full_name'])
+      .distinct()
+      .where('u.tenant_id', '=', event.tenant_id)
+      .where('u.status', '=', 'ACTIVE')
+      .where('u.deleted_at', 'is', null)
+      .where('r.code', '=', 'SUPER_ADMIN')
+      .where('ur.scope_type', '=', 'TENANT')
+      .execute();
+    const at = new Date(event.occurred_at);
+    const zone = await companyTimeZone(this.db, event.tenant_id);
+    const when = `${new Intl.DateTimeFormat('en-GB', { dateStyle: 'long', timeStyle: 'short', timeZone: zone }).format(at)} (${zone})`;
+    for (const s of superAdmins) {
+      await this.queue({
+        tenantId: event.tenant_id,
+        userId: s.id,
+        template: 'BREAK_GLASS_USED',
+        dedupeKey: `break-glass:${event.aggregate_id}:${at.toISOString().slice(0, 13)}:${s.id}`,
+        data: { name: s.full_name, adminName: admin.full_name, at: when, ownAccount: s.id === event.aggregate_id },
+      });
+    }
+  }
+
   private async onCertificateIssued(tenantId: string, certificateId: string): Promise<void> {
     const c = await this.db
       .selectFrom('certificates as c')
@@ -532,7 +563,7 @@ export class EmailNotifier {
     });
     for (const row of claimed) {
       const user = await this.recipient(row.tenant_id, row.user_id);
-      const skip = this.skipReason(user);
+      const skip = this.skipReason(user, row.template as EmailTemplate);
       if (skip) {
         await this.db.updateTable('email_notifications').set({ status: 'SKIPPED', skip_reason: skip }).where('id', '=', row.id).execute();
         continue;

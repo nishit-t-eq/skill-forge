@@ -1,4 +1,4 @@
-import type { Readable } from 'node:stream';
+import { PassThrough, pipeline, type Readable } from 'node:stream';
 import yauzl from 'yauzl';
 import { safePackagePath } from '../content/storage/file-storage';
 import { ScormPackageError } from './manifest';
@@ -108,11 +108,15 @@ export async function extractZip(
           reject(new ScormPackageError(['The ZIP contains a file with an unsafe name or path.'], 'unsafe_path'));
           return;
         }
-        zip.openReadStream(entry, (err, stream) => {
-          if (err || !stream) {
+        zip.openReadStream(entry, (err, source) => {
+          if (err || !source) {
             reject(new ScormPackageError(['The ZIP archive is damaged and cannot be read.'], 'damaged_zip'));
             return;
           }
+          // Unpacking starts at once, but `write` opens its file first. A damaged entry can fail in between, and an
+          // 'error' event nobody listens to stops the process: listen now, `write` still gets the error when it reads.
+          const stream = new PassThrough().on('error', () => undefined);
+          pipeline(source, stream, () => undefined);
           write({ path: safe, size: entry.uncompressedSize }, stream).then(
             (n) => {
               files++;

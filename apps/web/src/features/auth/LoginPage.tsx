@@ -104,6 +104,9 @@ export function LoginPage() {
             <h2 id="password-heading" className="mb-3 text-sm font-semibold uppercase tracking-wide text-fg-secondary">
               {config.data.googleEnabled ? 'Or sign in with a password' : 'Sign in with a password'}
             </h2>
+            {config.data.trackerSignIn && (
+              <p className="mb-3 text-sm text-fg-secondary">People with an @{config.data.trackerSignIn.emailDomain} email use their resource tracker password here.</p>
+            )}
             <PasswordSignIn onSession={startSession} />
           </section>
         )}

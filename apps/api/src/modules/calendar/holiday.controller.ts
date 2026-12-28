@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
-import { createHolidaySchema, holidayQuerySchema, type PublicHoliday } from '@skillforge/shared';
+import { createHolidaySchema, holidayQuerySchema, type HolidaySourceResponse, type PublicHoliday } from '@skillforge/shared';
 import type { Actor, RequestMeta } from '../../common/actor';
 import { Authenticated, CurrentActor, ReqMeta, RequirePermission } from '../../common/decorators';
 import { parse } from '../../common/zod';
@@ -20,6 +20,13 @@ export class HolidayController {
   async list(@CurrentActor() actor: Actor, @Query() query: unknown): Promise<PublicHoliday[]> {
     const { year = Number((await companyToday(this.db, actor.tenantId)).slice(0, 4)) } = parse(holidayQuerySchema, query);
     return this.holidays.between(actor.tenantId, `${year}-01-01`, `${year}-12-31`);
+  }
+
+  /** Whether holidays come from the resource tracker (the screen is then read-only). */
+  @Authenticated()
+  @Get('source')
+  source(@CurrentActor() actor: Actor): Promise<HolidaySourceResponse> {
+    return this.holidays.source(actor.tenantId);
   }
 
   @RequirePermission('holiday:manage')

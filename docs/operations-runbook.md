@@ -506,7 +506,8 @@ CSV and Excel limit is unchanged.
   the employee's work pattern (8 by default), 0 on public holidays. Bench available = working hours minus project
   hours per day, never below 0. Training scheduled = learning blocks in the range. Training completed = blocks of
   courses the employee has passed, or blocks marked done (the app does not mark single days done yet).
-  Utilization = scheduled ÷ available, at most 100%. People on the matrix only (active, with a resource model).
+  Utilization = scheduled ÷ available, at most 100%. People on the matrix only: active, with a resource
+  model, or `UNASSIGNED` with a project booking or planned training in the range (ADR-035).
 - *Course effectiveness*: enrollments of assignments starting in the range. Completed = passed. Average attempts
   counts enrollments with at least one attempt; first-attempt pass rate counts first attempts that are finished.
   Average time spent = average per person with measured time (test attempts from start to hand-in, SCORM reported
@@ -624,7 +625,8 @@ At start the worker logs `email notifications on` with host, port and limit, or 
 
 **How it works**
 - Events from the outbox (`assignment.created`, `assignment.updated`, `assignment.cancelled`, `certificate.issued`,
-  `attempt.flagged`, `attempt.grading`, `review.decided`, `review.overridden`, `retention.purge_finished`) and an hourly due-date check become rows in
+  `attempt.flagged`, `attempt.grading`, `review.decided`, `review.overridden`, `retention.purge_finished`,
+  `auth.break_glass_used`) and an hourly due-date check become rows in
   `email_notifications`, one per dedupe key (`assignment.created:<assignment>`, `certificate.issued:<certificate>`,
   `due-soon:<assignment>`, `overdue:<assignment>`, `overdue-manager:<assignment>`). A restart or a replayed event
   never queues a second email.
@@ -850,10 +852,13 @@ secrets; until then deliveries fail with "The signing secret cannot be read".
   short.
 - Keys act for one company. Writes are audited with `actor_id` empty and `actor_email` `api-key:sfk_<id>_ (<name>)`.
 
-**Inbound allocation sync** (`POST /api/v1/integrations/resource-sync`): updates `users.resource_model` and replaces the
-person's `resource_allocations` rows with `source = 'RESOURCE_SYNC'` for the week sent; manual rows stay. The Weekly
-Matrix and the bench report read the same rows. Each call is one `integration.resource_sync` audit entry with the
-counts. A record reported `invalid` or `unknown_employee` changed nothing.
+**Inbound allocation sync** (`POST /api/v1/integrations/resource-sync`): replaces the person's `resource_allocations`
+rows with `source = 'RESOURCE_SYNC'` for the week sent, and updates `users.resource_model` only from the week that
+contains today. Manual rows stay, except a manual row on the same day and project as a synced row, which is replaced
+(listed in the answer and in the audit entry as `replaced`). The Weekly Matrix and the bench report read the same
+rows. Each call is one `integration.resource_sync` audit entry with the counts. A record reported `invalid`,
+`unknown_employee` or `failed` changed nothing; each record runs in its own savepoint, so a `failed` record does not
+undo the others (before 2026-12-24 one clash undid the whole call).
 To see what a system sent for a person:
 `SELECT allocation_date, project_name, hours, updated_at FROM resource_allocations WHERE user_id = '<id>' AND source = 'RESOURCE_SYNC' ORDER BY allocation_date DESC LIMIT 20;`
 
@@ -915,7 +920,7 @@ Worker logs: `tried to send webhooks` with the count, or `sending webhooks faile
 |---|---|---|---|
 | API key created | `api_key.create` | the Super Admin | name, permissions, expiry, key prefix (never the key) |
 | API key revoked | `api_key.revoke` | the Super Admin | name, key prefix |
-| Allocations synced | `integration.resource_sync` | the API key (or the signed-in admin) | records, updated, unknown_employee, invalid, key id and name |
+| Allocations synced | `integration.resource_sync` | the API key (or the signed-in admin) | records, updated, unknown_employee, invalid, failed, replaced hand-typed rows (count and up to 50 listed), key id and name |
 | Endpoint added | `webhook.create` | the Super Admin | name, address, events (never the secret) |
 | Endpoint changed, turned off or on | `webhook.update` | the Super Admin | before and after of what changed |
 | New secret | `webhook.rotate_secret` | the Super Admin | name |
@@ -1575,3 +1580,131 @@ at their next session renewal (within 15 minutes) or reload. Between midnight an
 items can flip between "due today" and "overdue"; nothing stored changes. To check:
 `SELECT id, name, time_zone FROM tenants;`
 `SELECT created_at, actor_email, details FROM audit_logs WHERE action = 'company_settings.update' ORDER BY id DESC LIMIT 10;`
+
+## 30. Resource tracker sync and sign-in (optional)
+
+Reads project bookings, leave and holidays from the company resource tracker, and (separately) lets people sign in
+with their tracker password (ADR-033, ADR-034). Both are off by default. What it is and who does what:
+[Optional integrations](optional-integrations.md#resource-tracker-sync-and-sign-in). The tracker's side (endpoints,
+JSON, errors, the change list for the tracker): [resource tracker contract](resource-tracker-contract.md).
+
+**Settings** (`/etc/skillforge/skillforge.env`; restart the API and the worker after a change)
+| Setting | Default | Meaning |
+|---|---|---|
+| `TRACKER_SYNC` | `off` | `on` runs the sync in the worker and shows the panel's controls |
+| `TRACKER_SIGN_IN` | `off` | `on`: people on `TRACKER_EMAIL_DOMAIN` sign in with the tracker password; needs `AUTH_PASSWORD_LOGIN=true` and `TRACKER_SYNC=on` |
+| `TRACKER_SOCKET_PATH` | empty | production: the tracker's Unix socket, for example `/run/resource-tracker/integration.sock` (absolute path). Refused if the socket or its folder can be written by every user. Wins over `TRACKER_BASE_URL` |
+| `TRACKER_BASE_URL` | empty | without a socket: `https://` to the tracker, or, outside production only, `http://127.0.0.1:<port>/api` (plain http only for `127.0.0.1`, `::1` or `localhost`). Plain http is refused in production. No user name, password or query string |
+| `TRACKER_API_KEY` | empty | the integration key the tracker printed (`rtk_` + 8 hex + `_` + 43 characters). Never shown in the app or the logs |
+| `TRACKER_EMAIL_DOMAIN` | `equestsolutions.net` | people are matched by email on this domain; the company whose primary domain it is gets the sync and the sign-in |
+| `TRACKER_SYNC_NEAR_MINUTES` | `5` | this week and next, every N minutes (1–60) |
+| `TRACKER_SYNC_FULL_MINUTES` | `60` | the full window, every N minutes (5–1440) |
+| `TRACKER_WEEKS_BACK` / `TRACKER_WEEKS_AHEAD` | `1` / `8` | the full window; together at most 16 weeks |
+| `TRACKER_BACKFILL_FROM` | `2026-01-01` | the one-off backfill starts here |
+| `TRACKER_COUNTED_PROJECT_STATUSES` | `Active,Pipeline` | project statuses whose confirmed bookings count as work |
+| `TRACKER_TIMEOUT_MS` / `TRACKER_RETRIES` | `15000` / `2` | export call timeout; retries with 1 s and 3 s waits, only when the tracker is unreachable or answers 5xx |
+| `TRACKER_SIGN_IN_TIMEOUT_MS` | `5000` | password check timeout; never retried |
+| `TRACKER_MAX_RESPONSE_MB` | `10` | larger export answers are refused (password check: 16 KB) |
+
+A setting that is `on` but missing the address or key shows **Not set up** with the reason on the panel and in the
+worker log line `resource tracker sync not set up: …`; nothing runs and no password is sent. With
+`TRACKER_SIGN_IN=on` and incomplete settings, sign-in **fails closed** (security review M1): people on the domain get
+"Sign-in is not available right now", only local accounts and Super Admin break-glass work, and the API logs
+`TRACKER_SIGN_IN is on but cannot be used` at start-up. Fix the settings; do not turn sign-in off to get people in,
+because that brings back their old SkillForge passwords.
+
+**How it runs**: the worker checks every minute. One run at a time per company, across all processes, through a
+Redis lock (`<REDIS_KEY_PREFIX>lock:tracker-sync:<tenant id>`, renewed while the run is alive, gone 2 minutes after a
+crash). **Sync now** starts a run of the full window in the background and returns at once; the panel refreshes
+until it ends. Each person-week is written in its own transaction; unchanged weeks are skipped by a fingerprint. Each
+run is one row in `tracker_sync_runs` and one audit entry `tracker_sync.run` with counts, holiday and model changes
+(never one per row). A run that loses its Redis lock stops before its next write. Runs older than 30 days are deleted;
+only the newest run of each kind keeps its problem list. The backfill runs four weeks a minute until it reaches the
+regular window; weeks synced before are left alone. After three failed pieces in a row it stops (the panel says so);
+press **Backfill** again to retry.
+
+**Leavers and links** (security review H2, M2): a person whose tracker record is inactive, soft-deleted, or linked
+but missing from the answer is marked inactive (`users.tracker_inactive_since`, audited `tracker_sync.leaver_marked`).
+While tracker sign-in is on and they are not a local account, their sessions are ended **before** the mark is saved,
+and they cannot sign in or renew a session in any way (break-glass and temporary passwords included). If ending the
+sessions fails (Redis down), the run lists **Sessions not ended** and the next run tries again. The tracker person id
+is stored on the account; when the tracker later names a different person for that email, sign-in is refused
+(`TRACKER_PERSON_CHANGED`) and the panel lists it under **Tracker links to confirm** until a Super Admin confirms
+(audited `tracker_sync.link_changed`, `tracker_sign_in.link_confirmed`). People are never offboarded automatically.
+
+**Hours**: a booking is its percentage (empty = 100) of the person's tracker day, as on the tracker's own screens;
+above 100% is kept as over-booking and shows in the Weekly Matrix. Only an approved half-day leave caps it. When the
+SkillForge work pattern differs from the tracker day, SkillForge keeps its work pattern as capacity and lists
+**Working hours differ**; align one of the two.
+
+**Safety brake**: a run is held back (status **Held back**; leavers are still handled, nothing else applied) when the
+tracker answers with no active people, when fewer than half of SkillForge's resources on the domain are found (with
+at least 5), when counted booking days for the same dates drop to less than half of what earlier runs stored (with
+at least 20), or when it would remove two or more adopted holidays (or any, when the tracker lists none). Read the
+reason; if the change is real, a Super Admin presses **I checked the tracker: apply once** (audited
+`tracker_sync.brake_override`) and then **Sync now** within 30 minutes. The review covers only that kind of brake and
+only the next Sync now.
+
+**Failure modes**
+| What you see | Cause | What to do |
+|---|---|---|
+| Run **Failed**: "did not answer within …" or "answered with an error (5xx)" | tracker down or slow | check the tracker service on the same server; runs resume by themselves. Bookings stay as last read; the Weekly Matrix shows a banner when data is more than 3 near-intervals old |
+| "The tracker refused the integration key"; runs stop | key wrong, revoked or rotated | fix `TRACKER_API_KEY`, restart, press **Resume** |
+| Waiting after "rate limited" | the tracker answered 429 | nothing; the worker waits for its `Retry-After` (at most an hour), or press **Resume** |
+| "The tracker socket is not there" / "can be written by every user" | tracker stopped, or the socket folder's permissions are wrong | start the tracker (pm2); check `ls -ld /run/resource-tracker` (`drwxr-s---` from tmpfiles.d mode 2750, group `skillforge`) and the socket (`srw-rw----`). Docker: started without `deploy/docker-compose.tracker.yml`, or `TRACKER_SOCKET_GID` wrong |
+| Run problem **Booking or leave row outside the contract** | the tracker sent a row SkillForge cannot read | that person's weeks keep what is stored; tell the tracker owner (the row id is in the detail). More than 10 such rows (and over 5%) fail the whole run |
+| Run **Failed**: "refused the date range (400 BAD_RANGE …)" | the window has more than 120 days or a list more than 20,000 rows | lower `TRACKER_WEEKS_BACK` / `TRACKER_WEEKS_AHEAD` |
+| Run problem **Sessions not ended** | Redis was unavailable when a leaver's sessions were to end | check Redis (section 6); the next run retries. The person is not marked until it works |
+| Panel: **Tracker links to confirm** | an account's email now belongs to another tracker person | check the tracker; press **Confirm** if the new person is right; otherwise fix the email in the tracker or SkillForge |
+| Backfill "stopped after three failed pieces" | the tracker failed three backfill pieces in a row | fix the cause (see the run's error), press **Backfill** again |
+| "does not match the contract" / "is not JSON" | tracker version or proxy page in between | compare with the [contract](resource-tracker-contract.md); check `TRACKER_BASE_URL` points at the backend, not nginx's web page |
+| "works in <zone> but SkillForge's company time zone is <zone>" | zones differ, dates would shift | set the same zone in both (SkillForge: Company Settings) |
+| "Stopped before it finished" | the process restarted during a run | nothing; the next run covers it |
+| Sign-in: "Sign-in is not available right now because the resource tracker cannot be reached" | tracker down, slow, key refused, odd answer, or 5 failures in a row opened the 30-second circuit breaker | fix the tracker; Super Admins can still sign in with their SkillForge password (audited `auth.login.break_glass`) |
+| Sign-in: "Too many sign-in attempts. Try again in N minutes." | the tracker's own limit for that email, or SkillForge's lockout for an address it has no account for | wait |
+| Sign-in: "Sign-in is not available right now…" for everyone, tracker up | the tracker's per-key limit (`RATE_LIMITED`); someone is sending many sign-ins | check `auth.sign_in_failed` for the addresses; local accounts and break-glass still work |
+| Sign-in: "Choose a new password in the resource tracker first" | the tracker requires a password change | the person changes it in the tracker |
+
+**Weeks without tracker data on the Weekly Matrix** (ADR-035)
+| What people see | Meaning | What to do |
+|---|---|---|
+| "Work not loaded for this week" | no finished full, manual or backfill run covers that week | normal before the backfill start and beyond `TRACKER_WEEKS_AHEAD`; run **Backfill** or **Sync now**, or raise the setting |
+| "Not in the resource tracker" | the week is loaded, but the person was never matched by email | fix the email in the tracker or in SkillForge, then **Sync now** |
+| Banner "the resource tracker is not connected" | `TRACKER_SYNC` is off | only hours already saved (pushed or typed in) are shown |
+
+A person-week that failed inside a run that otherwise finished counts as loaded; it is listed as a problem on the panel.
+The Month view and the overview use a fixed number of queries (11 for a month, for 1 or 508 people; 0.1 to 0.2 s for about 500).
+
+**Checks**
+```sql
+SELECT kind, status, started_at, finished_at, error_message, JSON_EXTRACT(counts, '$.matched') AS matched
+  FROM tracker_sync_runs ORDER BY started_at DESC LIMIT 10;
+SELECT * FROM tracker_sync_state;
+SELECT created_at, action, actor_email, details FROM audit_logs
+ WHERE action LIKE 'tracker_s%' OR action IN ('auth.login.tracker', 'auth.login.break_glass') ORDER BY id DESC LIMIT 20;
+SELECT email FROM users WHERE local_sign_in = 1;
+```
+Sign-in failures are `auth.sign_in_failed` with `method: tracker` and a reason (`wrong_password`, `no_account`,
+`tracker_unavailable`, `tracker_inactive`, `tracker_must_change`, `tracker_rate_limited`, `tracker_person_changed`, …).
+Break-glass sign-ins are `auth.login.break_glass` with `breakGlass: true` and a warning in the API log. When email is on,
+every active Super Admin also gets an email, at most one an hour for each person who signs in this way. It is a security
+message, so turning off training emails does not stop it. No password is
+ever written to a log, the database or the audit trail.
+
+**Known limits** (ADR-034): a password changed in the tracker does not end SkillForge sessions (they end within the
+session length or when the person is marked inactive); and the lockout after wrong passwords lets someone who knows an
+address lock that person out for 15 minutes, and shows by its answer which addresses have accounts.
+
+**How to turn it off**: set `TRACKER_SYNC=off` and/or `TRACKER_SIGN_IN=off`, restart the API and the worker. To
+pause runs without a restart, press **Pause** on the panel. Synced data stays. To remove it (after turning the sync
+off), in one transaction:
+```sql
+DELETE FROM resource_allocations WHERE source = 'RESOURCE_SYNC';
+DELETE FROM user_absences WHERE source = 'RESOURCE_SYNC';
+DELETE FROM tracker_sync_fingerprints;
+-- holidays taken from the tracker stay; remove any you do not want on the holiday screen.
+```
+Note that the integration API's push endpoint (section 19) writes the same `RESOURCE_SYNC` rows; do not use both.
+
+**Changing the key**: create a new key in the tracker, put it in `TRACKER_API_KEY`, restart, check one run succeeds,
+then revoke the old key in the tracker.

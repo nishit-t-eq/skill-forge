@@ -482,6 +482,8 @@ export type ReviewFilter = (typeof REVIEW_FILTERS)[number];
 export const reviewQueueQuerySchema = z
   .object({
     filter: z.enum(REVIEW_FILTERS).default('waiting'),
+    /** Only this enrollment's attempts (from a Weekly Matrix training block). */
+    enrollmentId: z.string().uuid().optional(),
     page: z.coerce.number().int().min(1).max(10_000).default(1),
     pageSize: z.coerce.number().int().min(1).max(100).default(25),
   })

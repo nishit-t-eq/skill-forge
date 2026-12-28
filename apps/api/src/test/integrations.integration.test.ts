@@ -5,6 +5,7 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import { API_KEY_FAILED_CHECKS_PER_MINUTE } from '@skillforge/shared';
 import type { BundleSummary, CreatedApiKey, LearnerAttempt, ResourceSyncResponse, TrainingStatusResponse, WeeklyMatrixResponse, WebhookListResponse, WebhookWithSecret } from '@skillforge/shared';
 import Redis from 'ioredis';
+import { sql } from 'kysely';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { DB } from '../db/database';
@@ -201,7 +202,7 @@ describe('integration API (ADR-023)', () => {
         ],
       };
       const res = (await http().post('/api/v1/integrations/resource-sync').set(key(token)).send(body).expect(200)).body as ResourceSyncResponse;
-      expect(res.summary).toEqual({ updated: 1, unknown_employee: 1, invalid: 3 });
+      expect(res.summary).toEqual({ updated: 1, unknown_employee: 1, invalid: 3, failed: 0 });
       expect(res.results.map((r) => r.status)).toEqual(['updated', 'unknown_employee', 'invalid', 'invalid', 'invalid']);
       expect(res.results[0]).toMatchObject({ index: 0, employee_email: 'ravi@skillforge.test', week_start: '2026-12-14' });
       expect(res.results[0]!.reasons.join(' ')).toContain('bench_hours is not stored');
@@ -228,6 +229,82 @@ describe('integration API (ADR-023)', () => {
       expect(audit.actor_id).toBeNull();
       expect(audit.actor_email).toContain('api-key:sfk_');
       expect(audit.details).toMatchObject({ records: 1, updated: 1, apiKey: { name: 'Resource system' } });
+    });
+
+    it('replaces a hand-typed row on the same day and project instead of undoing the whole call (ADR-033 S1)', async () => {
+      const { token } = await createKey(['resource-sync:write'], 'Resource system');
+      await db.deleteFrom('resource_allocations').where('allocation_date', '>=', '2026-12-21').where('allocation_date', '<=', '2026-12-27').execute();
+      await db
+        .insertInto('resource_allocations')
+        .values([
+          { id: '00000000-0000-4000-8000-00000000a001', tenant_id: tenantId, user_id: users.ravi!, allocation_date: '2026-12-21', project_name: 'Clash Project', hours: 3, source: 'MANUAL' },
+          { id: '00000000-0000-4000-8000-00000000a002', tenant_id: tenantId, user_id: users.ravi!, allocation_date: '2026-12-22', project_name: 'Kept By Hand', hours: 2, source: 'MANUAL' },
+        ])
+        .execute();
+      const body = {
+        records: [
+          { employee_email: 'ravi@skillforge.test', week_start: '2026-12-21', model: 'FLOATING', daily_allocations: [{ date: '2026-12-21', project: 'clash project', hours: 5 }, { date: '2026-12-21', project: 'Clash Project', hours: 1 }] },
+          { employee_email: 'kiran@skillforge.test', week_start: '2026-12-21', model: 'FLOATING', daily_allocations: [{ date: '2026-12-21', project: 'Harbor Analytics', hours: 4 }] },
+        ],
+      };
+      const res = (await http().post('/api/v1/integrations/resource-sync').set(key(token)).send(body).expect(200)).body as ResourceSyncResponse;
+      expect(res.summary).toEqual({ updated: 2, unknown_employee: 0, invalid: 0, failed: 0 });
+      expect(res.results[0]!.reasons).toContain('replaced the hand-typed row on 2026-12-21 for Clash Project (3 h)');
+      const ravi = await db.selectFrom('resource_allocations').select(['allocation_date', 'project_name', 'hours', 'source']).where('user_id', '=', users.ravi!).where('allocation_date', '>=', '2026-12-21').orderBy('allocation_date').execute();
+      expect(ravi).toEqual([
+        { allocation_date: '2026-12-21', project_name: 'clash project', hours: 6, source: 'RESOURCE_SYNC' },
+        { allocation_date: '2026-12-22', project_name: 'Kept By Hand', hours: 2, source: 'MANUAL' },
+      ]);
+      const kiran = await db.selectFrom('resource_allocations').select(['project_name', 'hours']).where('user_id', '=', users.kiran!).where('allocation_date', '=', '2026-12-21').execute();
+      expect(kiran).toEqual([{ project_name: 'Harbor Analytics', hours: 4 }]);
+      const audit = await db.selectFrom('audit_logs').selectAll().where('action', '=', 'integration.resource_sync').orderBy('id', 'desc').executeTakeFirstOrThrow();
+      expect(audit.details).toMatchObject({ updated: 2, replacedManualRows: 1, replaced: [{ employee_email: 'ravi@skillforge.test', date: '2026-12-21', project: 'Clash Project', hours: 3 }] });
+    });
+
+    it('marks only the record that could not be saved as failed; the others are saved (ADR-033 S1)', async () => {
+      const { token } = await createKey(['resource-sync:write'], 'Resource system');
+      await db.deleteFrom('resource_allocations').where('allocation_date', '>=', '2026-12-28').execute();
+      await db.insertInto('resource_allocations').values({ id: '00000000-0000-4000-8000-00000000a003', tenant_id: tenantId, user_id: users.kiran!, allocation_date: '2026-12-30', project_name: 'Synced Before', hours: 2, source: 'RESOURCE_SYNC' }).execute();
+      // A rule the database enforces but the record check does not know: stands in for any unexpected error.
+      await sql`ALTER TABLE resource_allocations ADD CONSTRAINT chk_test_boom CHECK (project_name <> 'Boom Project')`.execute(db);
+      try {
+        const body = {
+          records: [
+            { employee_email: 'ravi@skillforge.test', week_start: '2026-12-28', model: 'FLOATING', daily_allocations: [{ date: '2026-12-28', project: 'Northwind Portal', hours: 4 }] },
+            { employee_email: 'kiran@skillforge.test', week_start: '2026-12-28', model: 'FLOATING', daily_allocations: [{ date: '2026-12-28', project: 'Fine First', hours: 1 }, { date: '2026-12-29', project: 'Boom Project', hours: 4 }] },
+            { employee_email: 'ravi@skillforge.test', week_start: '2027-01-04', model: 'FLOATING', daily_allocations: [{ date: '2027-01-04', project: 'Northwind Portal', hours: 2 }] },
+          ],
+        };
+        const res = (await http().post('/api/v1/integrations/resource-sync').set(key(token)).send(body).expect(200)).body as ResourceSyncResponse;
+        expect(res.summary).toEqual({ updated: 2, unknown_employee: 0, invalid: 0, failed: 1 });
+        expect(res.results[1]).toMatchObject({ status: 'failed', employee_email: 'kiran@skillforge.test' });
+        expect(res.results[1]!.reasons[0]).toContain('the other records were saved');
+        expect(res.results[1]!.reasons[0]).not.toContain('Boom');
+        // The failed record is undone as a whole: its earlier delete of the week is rolled back too.
+        const kiran = await db.selectFrom('resource_allocations').select('project_name').where('user_id', '=', users.kiran!).where('allocation_date', '>=', '2026-12-28').execute();
+        expect(kiran).toEqual([{ project_name: 'Synced Before' }]);
+        const ravi = await db.selectFrom('resource_allocations').select(['allocation_date', 'hours']).where('user_id', '=', users.ravi!).where('allocation_date', '>=', '2026-12-28').orderBy('allocation_date').execute();
+        expect(ravi).toEqual([{ allocation_date: '2026-12-28', hours: 4 }, { allocation_date: '2027-01-04', hours: 2 }]);
+        const audit = await db.selectFrom('audit_logs').selectAll().where('action', '=', 'integration.resource_sync').orderBy('id', 'desc').executeTakeFirstOrThrow();
+        expect(audit.details).toMatchObject({ records: 3, updated: 2, failed: 1 });
+      } finally {
+        await sql`ALTER TABLE resource_allocations DROP CHECK chk_test_boom`.execute(db);
+      }
+    });
+
+    it('sets the resource model from the current week only, whatever order the weeks come in (ADR-033 S1)', async () => {
+      const { token } = await createKey(['resource-sync:write'], 'Resource system');
+      await db.updateTable('users').set({ resource_model: 'BENCH' }).where('id', '=', users.kiran!).execute();
+      const week = (week_start: string, model: string) => ({ employee_email: 'kiran@skillforge.test', week_start, model, daily_allocations: [] });
+      // The clock is pinned to Wednesday 2026-12-16, so the current week starts on 2026-12-14.
+      const body = { records: [week('2026-12-07', 'DEDICATED'), week('2026-12-14', 'FLOATING'), week('2026-12-21', 'DEDICATED')] };
+      const res = (await http().post('/api/v1/integrations/resource-sync').set(key(token)).send(body).expect(200)).body as ResourceSyncResponse;
+      expect(res.summary.updated).toBe(3);
+      const kiran = await db.selectFrom('users').select('resource_model').where('id', '=', users.kiran!).executeTakeFirstOrThrow();
+      expect(kiran.resource_model).toBe('FLOATING');
+      // A call without the current week leaves the model alone.
+      await http().post('/api/v1/integrations/resource-sync').set(key(token)).send({ records: [week('2026-12-21', 'BENCH')] }).expect(200);
+      expect((await db.selectFrom('users').select('resource_model').where('id', '=', users.kiran!).executeTakeFirstOrThrow()).resource_model).toBe('FLOATING');
     });
 
     it('rejects a malformed call as a whole', async () => {

@@ -45,6 +45,11 @@ export function formatWeekRange(weekStart: string): string {
   return `${formatShortDate(weekStart)} – ${formatLongDate(end)}`;
 }
 
+const monthFmt = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+
+/** `December 2026` for `2026-12`. */
+export const formatMonth = (month: string): string => monthFmt.format(utc(`${month}-01`));
+
 /** Whole days from `from` to `to` (both YYYY-MM-DD). */
 export function daysBetween(from: string, to: string): number {
   return Math.round((utc(to).getTime() - utc(from).getTime()) / 86_400_000);

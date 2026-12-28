@@ -146,7 +146,7 @@ export const ROUTE_DOCS: Record<string, RouteDoc> = {
   'POST /api/v1/auth/password-login': {
     summary: 'Sign in with email and password',
     description:
-      'With a temporary password the answer is `{ passwordChangeRequired: true, changeToken, email }` instead of a session.',
+      'With a temporary password the answer is `{ passwordChangeRequired: true, changeToken, email }` instead of a session. While tracker sign-in is on (ADR-034) the password is checked by the resource tracker, except for local accounts: 503 `TRACKER_UNAVAILABLE` when the tracker cannot be reached (or its settings are incomplete), 429 `TOO_MANY_ATTEMPTS` when the tracker limits this address, 401 `TRACKER_PERSON_CHANGED` when the email now belongs to another tracker person (a Super Admin confirms on the Integrations page).',
     response: SESSION,
   },
   'POST /api/v1/auth/password/first': {
@@ -175,6 +175,8 @@ export const ROUTE_DOCS: Record<string, RouteDoc> = {
   'GET /api/v1/auth/me': { summary: 'Who I am: roles, permissions and team' },
   'POST /api/v1/users/{id}/temporary-password': {
     summary: 'Set a temporary password for a person',
+    description:
+      'While tracker sign-in is on, only for Super Admins and local accounts: 422 `TRACKER_PASSWORD` for anyone else (make them local on the Integrations page, with a temporary password in the same step).',
   },
   'POST /api/v1/users/{id}/unlock': { summary: 'Unlock a person locked out after wrong passwords' },
 
@@ -192,7 +194,7 @@ export const ROUTE_DOCS: Record<string, RouteDoc> = {
   'POST /api/v1/people': {
     summary: 'Add a person with a temporary password',
     description:
-      'Employee is always granted. Super Admins may add any role; L&D Admins only Manager. The temporary password is in the answer only once. Answers 409 `EMAIL_TAKEN` when the email is in use.',
+      'Employee is always granted. Super Admins may add any role; L&D Admins only Manager. The temporary password is in the answer only once; it is null when the person will sign in with the resource tracker password (ADR-034). Answers 409 `EMAIL_TAKEN` when the email is in use.',
   },
   'PATCH /api/v1/people/{id}': {
     summary: 'Change a person’s name, email, job title, department or manager',
@@ -247,8 +249,38 @@ export const ROUTE_DOCS: Record<string, RouteDoc> = {
   },
   'PUT /api/v1/directory-sync/org-units': { summary: 'Link a Google org unit to a department', response: 'DirectoryDepartment[]' },
 
+  // ---- Resource tracker sync (ADR-033, ADR-034) ----
+  'GET /api/v1/tracker-sync': { summary: 'Resource tracker sync: settings, state, recent runs, problems, holiday comparison and local accounts', response: 'TrackerSyncOverview' },
+  'POST /api/v1/tracker-sync/sync-now': {
+    summary: 'Sync now: start a run of the full window in the background',
+    description: 'Answers 202 with the run id at once; the status page shows the run until it ends. 409 `SYNC_RUNNING` while another run holds the lock, 409 `TRACKER_SYNC_OFF` while the sync is off or not set up.',
+  },
+  'POST /api/v1/tracker-sync/pause': { summary: 'Pause the scheduled tracker sync runs' },
+  'POST /api/v1/tracker-sync/resume': { summary: 'Resume the tracker sync; also clears a refused key and a rate-limit wait' },
+  'POST /api/v1/tracker-sync/adopt-holidays': { summary: "Take the tracker's holiday list from the next run on (until then holidays are only compared)" },
+  'POST /api/v1/tracker-sync/backfill': {
+    summary: 'Start the one-off backfill from TRACKER_BACKFILL_FROM to the start of the regular window',
+    description: 'Four weeks a minute in the worker. Weeks synced before are left alone unless `overwrite` is true.',
+  },
+  'POST /api/v1/tracker-sync/apply-braked': {
+    summary: 'Reviewed: let the next Sync now apply the held-back change once',
+    description: 'Only for the run held back last and the same kind of brake, and only for 30 minutes. 409 `NOTHING_HELD_BACK` when the last run was not held back.',
+  },
+  'PUT /api/v1/tracker-sync/local-accounts': {
+    summary: 'Mark or unmark a person as a local account (signs in with the SkillForge password)',
+    description:
+      'Super Admin only; ends the person\'s sessions. With `issueTemporaryPassword` a temporary password is given in the same step and returned once. 422 `NO_LOCAL_PASSWORD` (no SkillForge password and none asked for), `NOT_IN_TRACKER` (no active tracker account with this email seen by the last sync) or `LAST_LOCAL_SUPER_ADMIN`.',
+    response: 'TrackerLocalAccountResult',
+  },
+  'POST /api/v1/tracker-sync/confirm-link': {
+    summary: 'Confirm that an account now belongs to a different tracker person',
+    description: 'After checking the tracker (for example, an email given to someone new). 409 `LINK_CHANGED` when the pending tracker person is no longer the one sent.',
+    response: { status: 204, description: 'Confirmed; they can sign in with the tracker password again.' },
+  },
+
   // ---- Calendar ----
   'GET /api/v1/holidays': { summary: 'List public holidays for a year' },
+  'GET /api/v1/holidays/source': { summary: 'Whether holidays come from the resource tracker (the holiday screen is then read-only)', response: 'HolidaySourceResponse' },
   'POST /api/v1/holidays': {
     summary: 'Add a public holiday',
     response: {
@@ -271,8 +303,22 @@ export const ROUTE_DOCS: Record<string, RouteDoc> = {
   // ---- Weekly Matrix ----
   'GET /api/v1/matrix/weekly': {
     summary: 'The Weekly Matrix for one week',
-    description: 'Managers see their own team only.',
+    description:
+      'Managers see their own team only. `status=FLAGGED` (people with an open item in the review queue) needs `review:decide`, else 403. `workMissing` on a row means the resource tracker sync has not loaded that person’s week.',
     response: 'WeeklyMatrixResponse',
+  },
+  'GET /api/v1/matrix/monthly': {
+    summary: 'The matrix for one month, by week',
+    description:
+      'The same people, filters and hours as the week view, per working week. A week across two months is whole in both. `month` is `YYYY-MM`, default the current month.',
+  },
+  'GET /api/v1/matrix/filter-options': {
+    summary: 'Courses and bundles for the matrix filter',
+    description: 'Only those assigned to people the viewer sees on the matrix in the week (`weekStart`, default the current week) or `month` given.',
+  },
+  'GET /api/v1/matrix/people/{userId}/overview': {
+    summary: 'One person’s work and learning together',
+    description: 'From this week on, 9 weeks by default (`weeks`, at most 13). Anyone the viewer does not see on the matrix is 404.',
   },
 
   // ---- Assignments ----

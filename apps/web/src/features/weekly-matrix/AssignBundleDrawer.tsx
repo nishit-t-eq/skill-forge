@@ -27,7 +27,7 @@ const PRIORITIES: Priority[] = ['LOW', 'NORMAL', 'HIGH'];
 export interface AssignBundleDrawerProps {
   open: boolean;
   onClose: () => void;
-  rows: MatrixRow[];
+  rows: Pick<MatrixRow, 'user' | 'summary'>[];
   /** Mon–Fri of the visible week; the start date defaults to its first day still ahead. */
   days: string[];
   /** Public holidays in the visible week. The server skips holidays when scheduling. */

@@ -17,6 +17,7 @@ import { parse } from '../../common/zod';
 import { CONFIG, type AppConfig } from '../../config/config';
 import { AuthService, LoginError } from './auth.service';
 import { GoogleOidcService } from './google-oidc.service';
+import { trackerSettings } from '../integrations/tracker/tracker-settings';
 import { PasswordService } from './password.service';
 import { clientFingerprint, RefreshStore } from './refresh-store';
 import { TokenService } from './token.service';
@@ -44,6 +45,8 @@ export class AuthController {
       devLoginEnabled: this.config.AUTH_DEV_LOGIN,
       googleEnabled: this.google.enabled,
       passwordLoginEnabled: this.config.AUTH_PASSWORD_LOGIN,
+      // Sign-in with the resource tracker password (ADR-034); the form then says which password to use.
+      trackerSignIn: trackerSettings(this.config).signIn === 'on' ? { emailDomain: this.config.TRACKER_EMAIL_DOMAIN.toLowerCase() } : null,
     };
   }
 
@@ -173,6 +176,11 @@ export class AuthController {
       user = await this.auth.activeUserById(outcome.record.userId, outcome.record.tenantId);
     } catch (err) {
       return ended(err);
+    }
+    // Deactivated in the tracker, or a different tracker person now has this email: the session ends here
+    // even if ending it at the time failed or tracker sign-in was turned on later (security review H2, M2).
+    if (await this.auth.trackerAccessEnded(user)) {
+      return ended(AppError.unauthorized('Your session has ended. Please sign in again.', 'SESSION_ENDED'));
     }
     const actor = await this.auth.buildActor(user);
     const accessToken = await this.tokens.sign(actor);

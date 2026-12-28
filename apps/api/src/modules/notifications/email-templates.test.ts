@@ -47,6 +47,15 @@ describe('email templates', () => {
     expect(renderEmail('PURGE_FINISHED', { ...base, completed: false }, BASE).text).toContain('did not finish');
   });
 
+  it('tells Super Admins about an emergency sign-in, with other advice for the person whose account it was', () => {
+    const d = { name: 'Ana', adminName: 'Marcus Reid', at: '28 December 2026 at 14:05 (Asia/Kolkata)' };
+    const other = renderEmail('BREAK_GLASS_USED', { ...d, ownAccount: false }, BASE);
+    expect(other.subject).toBe('Emergency sign-in used: Marcus Reid');
+    expect(other.text).toContain('Marcus Reid, a Super Admin, signed in');
+    expect(other.text).toContain('cannot be turned off');
+    expect(renderEmail('BREAK_GLASS_USED', { ...d, ownAccount: true }, BASE).text).toContain('change your SkillForge password');
+  });
+
   it('escapes every value in the HTML part and keeps the text part readable', () => {
     const e = renderEmail(
       'ASSIGNMENT_CREATED',

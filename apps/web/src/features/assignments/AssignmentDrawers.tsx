@@ -40,7 +40,7 @@ function planText(res: AssignmentActionResult): string {
  * Change the due date and/or the hours per day, and the start date while nothing is started. New hours
  * or a new start re-plan the hours still to do into bench time; the server refuses if they do not fit.
  */
-export function ChangeAssignmentDrawer({ item, onClose, onDone }: DrawerProps) {
+export function ChangeAssignmentDrawer({ item, onClose, onDone, heading = 'Change dates' }: DrawerProps & { heading?: string }) {
   const started = item.progress.pct > 0 || item.progress.passed > 0;
   const [dueDate, setDueDate] = useState(item.dueDate ?? '');
   const [hours, setHours] = useState(item.hoursPerDay == null ? '' : String(item.hoursPerDay));
@@ -85,7 +85,7 @@ export function ChangeAssignmentDrawer({ item, onClose, onDone }: DrawerProps) {
     <Drawer
       open
       onClose={onClose}
-      title={`Change dates · ${item.person.fullName}`}
+      title={`${heading} · ${item.person.fullName}`}
       description={`${item.bundle.title}. New hours or a new start re-plan the training still to do into bench time.`}
       footer={
         <div className="flex items-center justify-end gap-2">

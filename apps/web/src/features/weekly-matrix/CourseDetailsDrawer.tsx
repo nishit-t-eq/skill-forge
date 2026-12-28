@@ -12,6 +12,7 @@ import { toast } from '@/components/ui/Toast';
 import { useCan } from '@/lib/permissions';
 import { CertificateActions, certificateDate, CertificateStatusPill, validityText } from '../certificates/CertificateParts';
 import { attemptsText } from '../my-learning/CoursePlayerPage';
+import { CellActions, type CellAction } from './CellActions';
 import { courseDetailsApi, courseDetailsKeys } from './courseDetailsApi';
 import { matrixKeys } from './matrixApi';
 
@@ -313,10 +314,12 @@ function GuidedRecord({ r }: { r: NonNullable<LearningRecord['guided']> }) {
 export interface CourseDetailsDrawerProps {
   enrollmentId: string | null;
   onClose: () => void;
+  /** Shows the assignment's actions (Weekly Matrix); the page opens the dialog for the one chosen. */
+  onAction?: (action: CellAction) => void;
 }
 
 /** Course details from a Weekly Matrix learning block: attempts, limit changes, and the limit form (ADR-013). */
-export function CourseDetailsDrawer({ enrollmentId, onClose }: CourseDetailsDrawerProps) {
+export function CourseDetailsDrawer({ enrollmentId, onClose, onAction }: CourseDetailsDrawerProps) {
   const canChangeLimit = useCan('attempt:limit');
   const queryClient = useQueryClient();
   const query = useQuery({
@@ -368,6 +371,7 @@ export function CourseDetailsDrawer({ enrollmentId, onClose }: CourseDetailsDraw
               </>
             )}
           </dl>
+          {onAction && <CellActions enrollmentId={data.enrollmentId} employeeId={data.employee.id} onAction={onAction} />}
           {record?.certificate && <CertificateRecord c={record.certificate} />}
           {record?.flashcards && <FlashcardRecord r={record.flashcards} />}
           {record?.guided && <GuidedRecord r={record.guided} />}

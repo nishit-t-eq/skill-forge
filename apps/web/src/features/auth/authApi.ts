@@ -6,6 +6,8 @@ export interface AuthConfig {
   googleEnabled: boolean;
   /** Email and password sign-in, the fallback when Google is unavailable (ADR-015). */
   passwordLoginEnabled?: boolean;
+  /** People on this email domain sign in with their resource tracker password (ADR-034); null when off. */
+  trackerSignIn?: { emailDomain: string } | null;
 }
 
 export const fetchAuthConfig = (): Promise<AuthConfig> => api.get<AuthConfig>('/auth/config');

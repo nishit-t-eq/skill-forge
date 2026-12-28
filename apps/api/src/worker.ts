@@ -18,6 +18,13 @@ import { directorySourceFromConfig } from './modules/directory/directory-sync.se
 import { withNamedLock } from './worker/named-lock';
 import { createRedis } from './common/redis';
 import { RefreshStore } from './modules/iam/refresh-store';
+import { HolidayService } from './modules/calendar/holiday.service';
+import { WorkPatternService } from './modules/calendar/work-pattern.service';
+import { ScopeService } from './modules/iam/scope.service';
+import { TrackerClient } from './modules/integrations/tracker/tracker-client';
+import { RedisRunLock, TrackerScheduler } from './modules/integrations/tracker/tracker-scheduler';
+import { trackerSettings } from './modules/integrations/tracker/tracker-settings';
+import { TrackerSync } from './modules/integrations/tracker/tracker-sync';
 
 const TEMP_SWEEP_EVERY_MS = 60 * 60 * 1000;
 const TEMP_MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -28,6 +35,7 @@ const DUE_DATE_CHECK_EVERY_MS = 60 * 60 * 1000;
 const RETENTION_CHECK_EVERY_MS = 30 * 1000;
 const WEBHOOK_SEND_EVERY_MS = 5 * 1000;
 const DIRECTORY_CHECK_EVERY_MS = 10 * 60 * 1000;
+const TRACKER_TICK_EVERY_MS = 60 * 1000;
 
 /**
  * Background worker process: outbox relay, the hourly sweep of abandoned upload files (ADR-011),
@@ -36,7 +44,8 @@ const DIRECTORY_CHECK_EVERY_MS = 10 * 60 * 1000;
  * events become queued emails, the due-date check runs hourly and queued emails go out every 15 seconds;
  * every 30 seconds, a retention purge a Super Admin confirmed is run (ADR-022), one at a time; webhooks
  * (ADR-023): events become deliveries and due deliveries are sent every 5 seconds; every 10 minutes, whether
- * the nightly Google Directory sync is due (ADR-027, only when it is turned on).
+ * the nightly Google Directory sync is due (ADR-027, only when it is turned on); every minute, whether a
+ * resource tracker sync run is due (ADR-033, only when TRACKER_SYNC=on; one run at a time via a Redis lock).
  */
 async function main() {
   const config = loadConfig();
@@ -200,6 +209,52 @@ async function main() {
   void syncDirectory();
   const directoryTimer = setInterval(() => void syncDirectory(), DIRECTORY_CHECK_EVERY_MS);
   directoryTimer.unref();
+
+  // Resource tracker sync (ADR-033). Logs counts and plain messages only, never tracker data or the key.
+  const tracker = trackerSettings(config);
+  log.info(
+    { trackerSync: tracker.sync, trackerSignIn: tracker.signIn },
+    tracker.sync === 'on' ? 'resource tracker sync on' : tracker.sync === 'off' ? 'resource tracker sync off' : `resource tracker sync not set up: ${tracker.problems.join(' ')}`,
+  );
+  const trackerRedis = tracker.sync === 'on' ? createRedis(config.REDIS_URL, config.REDIS_KEY_PREFIX) : null;
+  let trackerTimer: NodeJS.Timeout | null = null;
+  let trackerBusy = false;
+  if (trackerRedis) {
+    const trackerUow = new UnitOfWork(db);
+    const patterns = new WorkPatternService(db, trackerUow, new ScopeService(db), new HolidayService(db, trackerUow, config));
+    const trackerSessions = new RefreshStore(trackerRedis, config);
+    // Errors ending sessions go back to the run, which keeps the person unmarked and tries again next time
+    // (security review H2); it lists them as SESSIONS_NOT_ENDED.
+    const trackerSync = new TrackerSync(db, trackerUow, tracker, TrackerClient.fromSettings(tracker), patterns, (userId) => trackerSessions.revokeAllForUser(userId));
+    trackerSync.onUnexpected = (err) => log.error({ error: err instanceof Error ? err.message : String(err) }, 'tracker sync: unexpected error');
+    const scheduler = new TrackerScheduler(
+      db,
+      trackerSync,
+      new RedisRunLock(trackerRedis, (err) => log.error({ error: err instanceof Error ? err.message : String(err) }, 'tracker sync: run crashed')),
+    );
+    const tickTracker = async () => {
+      if (trackerBusy) return;
+      trackerBusy = true;
+      try {
+        for (const r of await scheduler.tick()) {
+          if (!r.outcome) continue;
+          const o = r.outcome;
+          const line = { tenantId: r.tenantId, kind: r.ran, runId: o.runId, status: o.status, counts: o.counts };
+          if (o.counts.sessionsNotEnded) log.warn(line, 'tracker sync: some leavers\' sessions could not be ended (Redis); tried again next run');
+          if (o.status === 'SUCCEEDED') log.info(line, 'tracker sync run done');
+          else log.warn({ ...line, error: o.error }, 'tracker sync run did not apply');
+        }
+      } catch (err) {
+        log.error({ error: err instanceof Error ? err.message : String(err) }, 'tracker sync check failed');
+      } finally {
+        trackerBusy = false;
+      }
+    };
+    void tickTracker();
+    trackerTimer = setInterval(() => void tickTracker(), TRACKER_TICK_EVERY_MS);
+    trackerTimer.unref();
+  }
+
   log.info('worker started');
   while (!stopping) {
     try {
@@ -218,9 +273,11 @@ async function main() {
   clearInterval(retentionTimer);
   clearInterval(webhookTimer);
   clearInterval(directoryTimer);
-  while (purging || delivering || syncing) await new Promise((r) => setTimeout(r, 200));
+  if (trackerTimer) clearInterval(trackerTimer);
+  while (purging || delivering || syncing || trackerBusy) await new Promise((r) => setTimeout(r, 200));
   email.transport?.close?.();
   sessionRedis?.disconnect();
+  trackerRedis?.disconnect();
   await db.destroy();
   log.info('worker stopped');
 }

@@ -168,7 +168,7 @@ describe('authentication', () => {
     try {
       await request(off.getHttpServer()).post('/api/v1/auth/dev-login').send({ email: 'ravi@skillforge.test' }).expect(404);
       const cfg = await request(off.getHttpServer()).get('/api/v1/auth/config').expect(200);
-      expect(cfg.body).toEqual({ devLoginEnabled: false, googleEnabled: true, passwordLoginEnabled: true });
+      expect(cfg.body).toEqual({ devLoginEnabled: false, googleEnabled: true, passwordLoginEnabled: true, trackerSignIn: null });
     } finally {
       await off.close();
     }

@@ -31,16 +31,24 @@ export function redactLoggedUrl(url: string | undefined): string | undefined {
   return url;
 }
 
-export async function createApp(config: AppConfig): Promise<NestExpressApplication> {
+/** `logSink`: tests that must read every log line (for example, that no password is logged) pass one. */
+export async function createApp(config: AppConfig, options: { logSink?: (line: string) => void } = {}): Promise<NestExpressApplication> {
   applyClockSetting(config);
+  const sink = options.logSink;
+  const nestToSink = sink ? (level: string) => (...args: unknown[]) => sink(`${level} ${args.map((a) => (a instanceof Error ? `${a.message} ${a.stack}` : String(a))).join(' ')}`) : null;
   const app = await NestFactory.create<NestExpressApplication>(AppModule.forConfig(config), {
-    logger: config.NODE_ENV === 'test' ? false : ['error', 'warn'],
+    logger: nestToSink
+      ? { log: nestToSink('log'), error: nestToSink('error'), warn: nestToSink('warn'), debug: nestToSink('debug'), verbose: nestToSink('verbose'), fatal: nestToSink('fatal') }
+      : config.NODE_ENV === 'test'
+        ? false
+        : ['error', 'warn'],
     bodyParser: true,
   });
-  const logger = pino({
-    level: config.NODE_ENV === 'test' ? 'silent' : config.LOG_LEVEL,
+  const logOptions = {
+    level: sink ? 'trace' : config.NODE_ENV === 'test' ? 'silent' : config.LOG_LEVEL,
     redact: ['req.headers.authorization', 'req.headers.cookie', 'res.headers["set-cookie"]'],
-  });
+  };
+  const logger = sink ? pino(logOptions, { write: (line: string) => sink(line) }) : pino(logOptions);
   app.use(auditContextMiddleware);
   app.set('trust proxy', config.TRUST_PROXY);
   app.disable('x-powered-by');

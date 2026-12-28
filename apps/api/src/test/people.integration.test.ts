@@ -120,7 +120,7 @@ describe('People screen: people, roles and leavers', () => {
         .send({ email: `Zara.Ahmed@${D}`, fullName: 'ZARA AHMED', jobTitle: 'QA Lead', departmentId: dept.Engineering, managerId: users.mgrEng, roles: ['MANAGER'] })
         .expect(201);
       const body = res.body as PersonWithPassword;
-      expect(body.temporaryPassword.length).toBeGreaterThanOrEqual(12);
+      expect(body.temporaryPassword!.length).toBeGreaterThanOrEqual(12);
       expect(body.person).toMatchObject({ email: `zara.ahmed@${D}`, roles: ['MANAGER', 'EMPLOYEE'], passwordStatus: 'TEMPORARY', department: { name: 'Engineering' }, manager: { id: users.mgrEng } });
       users.zara = body.person.id;
       expect(await roleCodes(users.zara)).toEqual(['EMPLOYEE:SELF', 'MANAGER:TENANT']);

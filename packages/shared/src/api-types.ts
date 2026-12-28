@@ -1,4 +1,5 @@
 import type { BlockKind, MatrixSummary } from './matrix';
+import type { WorkMissing } from './matrix-views';
 import type { PasswordStatus } from './passwords';
 import type { RoleCode } from './permissions';
 
@@ -22,6 +23,8 @@ export interface MatrixBlock {
   progressPct?: number;
   /** Learning blocks: the enrollment, to open its course details and attempt history. */
   enrollmentId?: string;
+  /** Learning blocks: set when the block is marked done or its course has been passed. */
+  completed?: boolean;
 }
 
 export interface MatrixDay {
@@ -35,6 +38,23 @@ export interface MatrixDay {
   freeHours: number;
   /** Hours booked beyond capacity; the manager should re-plan this day. */
   overbookedHours: number;
+  /**
+   * Things shown on the day that do not use its time (ADR-033): holds and bookings on project statuses
+   * that do not count, and leave that is requested but not approved. Only present when there are some.
+   */
+  markers?: MatrixMarker[];
+  /** Approved leave from the resource tracker that lowered this day's capacity. Only present when there is some. */
+  leave?: { portion: 'FULL' | 'HALF' };
+}
+
+export interface MatrixMarker {
+  kind: 'HELD' | 'NOT_COUNTED' | 'LEAVE_REQUESTED';
+  /** Project name for HELD and NOT_COUNTED; "Leave requested" or "Half-day leave requested". */
+  title: string;
+  /** Hours the booking would take; 0 for leave requests. */
+  hours: number;
+  /** Why it does not count, e.g. "Held until 2027-02-05" or "Project On Hold". */
+  note: string | null;
 }
 
 export interface MatrixRow {
@@ -43,6 +63,8 @@ export interface MatrixRow {
   days: MatrixDay[];
   summary: MatrixSummary;
   hasOverdue: boolean;
+  /** The tracker sync is on but this week's work is not known for this person (ADR-035). */
+  workMissing?: WorkMissing;
 }
 
 /** One row of `GET /users`. */
@@ -122,6 +144,10 @@ export interface WeeklyMatrixResponse {
   holidays: PublicHoliday[];
   rows: MatrixRow[];
   filters: { stacks: string[]; managers: { id: string; fullName: string }[] };
+  /** Off: project bookings and leave are not read from the tracker, so free hours are an upper limit (ADR-035). */
+  trackerSyncOn: boolean;
+  /** Present only while the resource tracker sync is on (ADR-033): how old the tracker data is. */
+  trackerData?: { asOf: string | null; stale: boolean };
 }
 
 export interface BundleSummary {

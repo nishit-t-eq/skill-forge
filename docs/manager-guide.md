@@ -17,7 +17,7 @@ certificates and results stay in your reports. The Manager role itself is given 
 |---|---|
 | Resource & Stack | name and tech stack |
 | Reporting Manager | the person's manager |
-| Model | Dedicated, Floating or Bench, as the resource system sends it |
+| Model | Dedicated, Floating or Bench, as the resource system sends it. **Unassigned** people are listed only in a week or month where they have a project booking or planned training |
 | Monday to Friday | project hours, training blocks, public holidays, and the **Bench** hours left |
 | Capacity / Bench | training and bench hours for the week, or **Fully Scheduled** when no bench time is left |
 
@@ -25,10 +25,20 @@ certificates and results stay in your reports. The Manager role itself is given 
 - A day marked **Over by 2h** has more booked than the person's working hours, usually because a project or holiday
   arrived after the training was planned. SkillForge does not move training by itself: re-plan it with the person.
 - Working hours are 8 a day unless an admin set other hours for the person (for example Fridays off).
-- **Move between weeks** with the arrows or the keyboard: Left and Right arrows change the week, `T` goes to this
-  week, `/` jumps to the search box.
-- **Filters**: tech stack or role, manager, status (All, Bench only, In progress, Overdue) and a name search.
-- **Export** downloads the week on screen, with the same filters, as a CSV or Excel file.
+- **Week or Month**: Month shows the same people by week, with work by project, training by course, bench, leave and
+  holidays. Select a week to open it.
+- **Move between weeks or months** with the arrows or the keyboard: Left and Right arrows change the week (or month),
+  `T` goes to the current one, `/` jumps to the search box.
+- **Filters**: tech stack or role, manager, course or bundle (type to search), a name search, and status: All, Bench
+  only, In progress, Overdue, or **Flagged** (a test or hand-in of theirs is waiting in your review queue).
+- **In progress** means training planned in the period that is not passed yet.
+- **Show** hides work or learning blocks. The hours do not change: bench time always counts both.
+- **Select a person's name** for their work and learning together: this week and the next eight, with projects, training
+  and due dates, leave, tentative holds and the bench hours left.
+- **Project work is read only.** It is changed in the resource tracker. "Work not loaded for this week" or "Not in the
+  resource tracker" means the work is unknown, so the bench hours are only an upper limit. A banner tells you when
+  the tracker is not connected or its data is old.
+- **Export** (Week view) downloads the week on screen, with the same filters, as a CSV or Excel file.
 
 ## 2. Assign a bundle
 
@@ -62,6 +72,15 @@ Select a training block on the Weekly Matrix to open **Course details** for that
   the person wrote.
 - **Certificate**: for a passed course that gives one, its status (Valid, Expired or Revoked), the dates,
   **Download PDF** and the **Verification page** anyone can open.
+
+Under the course name you find what you can do with the assignment (the same as on the Assignments page, see
+[section 10](#10-fix-an-assignment-cancel-move-reassign)):
+- **Open review**: the person's newest attempt in your review queue, if there is one.
+- **Schedule hours**: new start date, due date or hours a day. SkillForge plans the open courses into bench time again.
+- **Reassign**: give the bundle to someone else.
+- **Mark complete**: L&D only, with a note.
+
+Schedule hours, Reassign and Mark complete act on the whole bundle, not on one course.
 
 ## 4. Attempts and attempt limits
 

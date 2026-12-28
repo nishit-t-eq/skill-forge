@@ -15,7 +15,11 @@ export const matrixQuerySchema = z.object({
   weekStart: isoDate.optional(),
   stack: z.string().max(120).optional(),
   managerId: z.string().uuid().optional(),
-  status: z.enum(['ALL', 'BENCH_ONLY', 'IN_PROGRESS', 'OVERDUE']).default('ALL'),
+  /** FLAGGED: people with an item still open in the review queue; only for people who decide there (ADR-035). */
+  status: z.enum(['ALL', 'BENCH_ONLY', 'IN_PROGRESS', 'OVERDUE', 'FLAGGED']).default('ALL'),
+  /** People assigned this course, or this bundle (cancelled assignments left out). */
+  courseId: z.string().uuid().optional(),
+  bundleId: z.string().uuid().optional(),
   q: z.string().max(100).optional(),
 });
 export type MatrixQuery = z.infer<typeof matrixQuerySchema>;

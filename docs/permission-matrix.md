@@ -146,6 +146,7 @@ Every route of the API, grouped by what it needs. Paths start with `/api/v1` exc
 - `GET /api/v1/auth/me`
 - `POST /api/v1/auth/password`
 - `GET /api/v1/holidays`
+- `GET /api/v1/holidays/source`
 - `GET /api/v1/my/notification-settings`
 - `PUT /api/v1/my/notification-settings`
 - `GET /api/v1/settings/company`
@@ -253,6 +254,15 @@ Every route of the API, grouped by what it needs. Paths start with `/api/v1` exc
 - `GET /api/v1/admin/webhooks/{id}/deliveries`
 - `POST /api/v1/admin/webhooks/{id}/rotate-secret`
 - `POST /api/v1/admin/webhooks/{id}/test`
+- `GET /api/v1/tracker-sync`
+- `POST /api/v1/tracker-sync/adopt-holidays`
+- `POST /api/v1/tracker-sync/apply-braked`
+- `POST /api/v1/tracker-sync/backfill`
+- `POST /api/v1/tracker-sync/confirm-link`
+- `PUT /api/v1/tracker-sync/local-accounts`
+- `POST /api/v1/tracker-sync/pause`
+- `POST /api/v1/tracker-sync/resume`
+- `POST /api/v1/tracker-sync/sync-now`
 
 **`integrity:configure`**
 
@@ -292,6 +302,9 @@ Every route of the API, grouped by what it needs. Paths start with `/api/v1` exc
 
 **`matrix:read`**
 
+- `GET /api/v1/matrix/filter-options`
+- `GET /api/v1/matrix/monthly`
+- `GET /api/v1/matrix/people/{userId}/overview`
 - `GET /api/v1/matrix/weekly`
 
 **`report:export`**

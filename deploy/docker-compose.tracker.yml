@@ -1,0 +1,23 @@
+# Resource tracker sync and sign-in for the Docker setup (ADR-033, ADR-034; admin deployment guide, "Turn on the
+# resource tracker sync and tracker sign-in"). Use it only when the tracker runs on this server with its socket
+# folder in place:
+#   docker compose -f deploy/docker-compose.prod.yml -f deploy/docker-compose.tracker.yml --env-file deploy/.env.prod up -d
+# The folder is mounted, not the socket file, because the tracker replaces the socket at every restart. The
+# containers get the host's group that owns the folder (tmpfiles.d: d /run/resource-tracker 2750 nodejs skillforge -),
+# so they can open it; nobody else on the server can.
+x-tracker: &tracker
+  group_add:
+    - '${TRACKER_SOCKET_GID:?set TRACKER_SOCKET_GID in deploy/.env.prod: getent group skillforge | cut -d: -f3}'
+  volumes:
+    - ${TRACKER_SOCKET_HOST_DIR:-/run/resource-tracker}:/run/resource-tracker
+  environment:
+    TRACKER_SYNC: ${TRACKER_SYNC:-off}
+    TRACKER_SIGN_IN: ${TRACKER_SIGN_IN:-off}
+    TRACKER_SOCKET_PATH: /run/resource-tracker/integration.sock
+    TRACKER_API_KEY: ${TRACKER_API_KEY:-}
+    TRACKER_EMAIL_DOMAIN: ${TRACKER_EMAIL_DOMAIN:-}
+    TRACKER_COUNTED_PROJECT_STATUSES: ${TRACKER_COUNTED_PROJECT_STATUSES:-}
+
+services:
+  api: *tracker
+  worker: *tracker

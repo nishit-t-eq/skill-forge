@@ -20,6 +20,7 @@ export const reviewKeys = {
   all: ['reviews'] as const,
   queue: (filter: ReviewFilter, page: number) => ['reviews', 'queue', filter, page] as const,
   summary: ['reviews', 'summary'] as const,
+  forEnrollment: (enrollmentId: string) => ['reviews', 'enrollment', enrollmentId] as const,
   detail: (attemptId: string) => ['reviews', 'detail', attemptId] as const,
   policy: ['integrity-policy'] as const,
   scormSettings: ['scorm-settings'] as const,
@@ -28,6 +29,9 @@ export const reviewKeys = {
 export const reviewApi = {
   queue: (filter: ReviewFilter, page: number, signal?: AbortSignal) =>
     api.get<ReviewQueueResponse>('/reviews', { filter, page: String(page), pageSize: String(REVIEW_PAGE_SIZE) }, signal),
+  /** The newest attempt of an enrollment that this viewer can open in the review queue (0 or 1 item). */
+  forEnrollment: (enrollmentId: string, signal?: AbortSignal) =>
+    api.get<ReviewQueueResponse>('/reviews', { filter: 'all', enrollmentId, pageSize: '1' }, signal),
   summary: (signal?: AbortSignal) => api.get<ReviewSummary>('/reviews/summary', undefined, signal),
   detail: (attemptId: string, signal?: AbortSignal) => api.get<ReviewDetail>(`/reviews/${attemptId}`, undefined, signal),
   decide: (attemptId: string, input: ReviewDecisionInput) => api.post<ReviewDetail>(`/reviews/${attemptId}/decision`, input),

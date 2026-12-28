@@ -41,6 +41,10 @@ Errors always have this shape:
 Scope `resource-sync:write`. Up to **500 records** per call. Each record is one person's week. SkillForge updates the
 same data the Weekly Matrix uses: the person's resource model and their project allocations for that week.
 
+For the company resource tracker, SkillForge now pulls the data itself instead (the resource tracker sync, off by
+default: [Optional integrations](optional-integrations.md#resource-tracker-sync-and-sign-in)). Both write the same
+synced rows, so use one or the other, not both.
+
 ```bash
 curl -s https://skillforge.example.test/api/v1/integrations/resource-sync \
   -H "Authorization: Bearer $SKILLFORGE_KEY" -H "Content-Type: application/json" \
@@ -74,7 +78,7 @@ curl -s https://skillforge.example.test/api/v1/integrations/resource-sync \
 |---|---|
 | `employee_email` | The person's email in SkillForge (case does not matter). Matched within your company only |
 | `week_start` | The **Monday** of the week, `YYYY-MM-DD` |
-| `model` | `DEDICATED`, `FLOATING`, `BENCH` or `UNASSIGNED` (`UNASSIGNED` takes the person off the Weekly Matrix) |
+| `model` | `DEDICATED`, `FLOATING`, `BENCH` or `UNASSIGNED` (`UNASSIGNED` people are on the Weekly Matrix only in weeks with a project booking or planned training) |
 | `daily_allocations` | Up to 100 entries; each `date` inside that week, `project` 1 to 150 characters, `hours` above 0 and at most 24. The same project twice on a day is added up; a day may not add up to more than 24 hours |
 | `deployed_hours` | Optional. Checked against the allocations; a mismatch is reported as a note, the allocations are used |
 | `bench_hours` | Optional and not stored: SkillForge works out bench time from the person's working hours (work pattern, public holidays) minus allocations and training, exactly as the Weekly Matrix shows it |
@@ -90,14 +94,22 @@ No other fields are accepted. Answer (`200`):
     { "index": 2, "employee_email": "kiran@skillforge.test", "week_start": "2026-12-15", "status": "invalid",
       "reasons": ["week_start 2026-12-15 is not a Monday"] }
   ],
-  "summary": { "updated": 1, "unknown_employee": 1, "invalid": 1 }
+  "summary": { "updated": 1, "unknown_employee": 1, "invalid": 1, "failed": 0 }
 }
 ```
 
-- One bad record does not stop the others. `index` is the record's position in your list.
+- One bad record does not stop the others. `index` is the record's position in your list. Each record is saved on
+  its own: a record that is well formed but cannot be saved (an unexpected database error) is reported as `failed`
+  with a short reason, nothing of it is kept, and the other records are still saved.
 - **Sending the same week again replaces** that person's synced allocations for that week; it never adds to them.
   To clear a week, send the record with `"daily_allocations": []`.
-- Allocations a manager typed in SkillForge by hand are left alone.
+- `model` is applied only from the record whose week contains today (company time zone). Records for other weeks
+  update their allocations but leave the model alone, so a call with several weeks does not let the last week win.
+- Allocations a manager typed in SkillForge by hand are left alone, except a hand-typed row on the **same day and
+  project** as a synced row: your system is the master for project time, so the synced row replaces it. Each
+  replaced row is listed in the record's `reasons` ("replaced the hand-typed row on 2026-12-21 for Atlas (3 h)") and
+  in the audit entry. Project names are compared as the database compares them: case, accents and trailing spaces
+  do not matter.
 - The call as a whole is refused with `400` when the body is not `{ "records": [...] }`, is empty, or has more than
   500 records.
 - Every call is one audit entry, `integration.resource_sync`, with the counts.

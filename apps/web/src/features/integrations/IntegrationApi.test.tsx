@@ -76,6 +76,7 @@ function stubApi() {
       }
       if (url.endsWith('/admin/webhooks')) return json(webhooks);
       if (url.endsWith('/retention')) return json({ hasPassword: true, jobs: [] });
+      if (url.endsWith('/tracker-sync')) return json({ error: { code: 'FORBIDDEN', message: 'Only a Super Admin can see this.' } }, 403);
       return json(emailOff);
     }),
   );

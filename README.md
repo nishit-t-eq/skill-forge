@@ -28,6 +28,8 @@ docs/            Guides, operations runbook, API description (see Documentation 
 | [Integration API guide](docs/integration-api-guide.md) | teams connecting other systems: API keys, allocation sync, training status, webhooks |
 | [Admin deployment guide](docs/admin-deployment-guide.md) | the Linux admin: installation, updates, rollback, settings |
 | [Operations runbook](docs/operations-runbook.md) | whoever runs SkillForge: monitoring, backups, incidents, every feature's settings and audit entries |
+| [Local test with the resource tracker](local-test/README.md) | testers: both apps connected on one computer, with made-up people |
+| [Resource tracker rollout plan](docs/resource-tracker-rollout.md) | product owner and admins: from the local test to production, with a check and a way back for each step |
 | [Optional integrations](docs/optional-integrations.md) | admins: every part that is built but off by default (Google sign-in, Google Directory sync, email, API keys and webhooks, retention purge), how to turn each on, check it and turn it off |
 | [Open Badges 3.0 design](docs/open-badges-design.md) | product owner and engineers: how certificates could become Open Badges (design only) |
 
@@ -444,6 +446,48 @@ people come from the CSV import.
   `user.offboard` entry per person and one `user.directory_sync` summary, all with the same `syncRunId`. Details:
   [runbook section 24](docs/operations-runbook.md#24-google-directory-sync-optional).
 
+## Features: Weekly Matrix, month view and work with learning
+The Weekly Matrix shows project work and training together (ADR-035).
+
+- **Week / Month**: Month shows the same people by week: work by project, training by course (the largest two of each,
+  "and N more" opens the rest), bench, overbooking, leave, holidays, and training overdue or completed. Select a week to
+  open it in the Week view. The figures come from the same calculation as the Week view.
+- **Filters**: tech stack, manager, status, name, and **Course / Bundle** (type to search; anyone with an assignment
+  that is not cancelled). Status **Flagged** lists people with an open item in the review queue, only for people who can
+  decide there, and only the items they see there.
+- **Who is listed**: active people in the viewer's scope with a resource model, and people without one (**Unassigned**) when
+  they have a project booking or planned training in the period shown. The export and the bench report follow the same rule.
+- **Show**: Work and learning (default), Work only or Learning only. It hides blocks; hours, bench and overbooking
+  always count both. View, period, filters and Show are in the page address, so a view can be shared.
+- **A person's name** opens their overview: this week and the eight after it, with projects, training with progress and
+  due dates, leave, tentative holds, bench left and totals.
+- **A training block** opens Course details with the actions the viewer may use: Open training (their own), Open
+  review, **Schedule hours**, **Reassign** and **Mark complete**. They are the Assignments page's own dialogs.
+- **Project work is read only** here; it is changed in the resource tracker. With the tracker sync on, a week that was not
+  loaded, or a person who is not in the tracker, is marked as such and not shown as bench time. With the sync off, a banner
+  says project work may be incomplete.
+
+## Features: Resource tracker sync (optional, off by default)
+SkillForge can read project bookings, leave and holidays from the company resource tracker, and let people sign in
+with their tracker password (ADR-033, ADR-034). Both are **off** unless a server admin turns them on
+([optional integrations guide](docs/optional-integrations.md#resource-tracker-sync-and-sign-in)); the tracker's side
+is in the [resource tracker contract](docs/resource-tracker-contract.md).
+
+- **Where**: Integrations → **Resource tracker**, for Super Admins with company-wide access: state, last runs with
+  counts, differences and problems (unmatched people, duplicate bookings, different managers or working hours), the
+  holiday comparison, and **Sync now**, **Pause**/**Resume**, **Take holidays from the tracker**, **Backfill**,
+  tracker links to confirm, and local accounts (with a temporary password in the same step).
+- **What comes across**: bookings (confirmed bookings on counted statuses count as work; holds and other statuses are
+  muted markers that leave the time free), approved leave (full day = no free hours, half day = half; pending leave
+  shown, not counted) and, once adopted, holidays (the holiday screen is then read-only). People, roles, managers
+  and working hours stay in SkillForge; differences are listed. The tracker is never changed.
+- **Weekly Matrix**: leave and markers show under each day; a banner warns when the tracker data is old.
+- **Runs**: this week and next every 5 minutes, one week back to eight ahead every hour, one at a time; each run is
+  one audit entry `tracker_sync.run`. A safety brake holds back a run that would wipe most people, bookings or
+  adopted holidays; a Super Admin reviews it and applies it once. Leavers in the tracker are marked and, while
+  tracker sign-in is on, signed out of SkillForge (never offboarded automatically). Details:
+  [runbook section 30](docs/operations-runbook.md#30-resource-tracker-sync-and-sign-in-optional).
+
 ## Features: Email notifications
 SkillForge can email people about their training over SMTP (ADR-021). The company uses Brevo; the Google
 Workspace SMTP relay or a company mail server also work (admin guide, "Turn email on"). **Email is off until `SMTP_HOST` is set**: nothing is sent, the app works as
@@ -571,7 +615,7 @@ another moment calls `clock.pin(...)` and pins `TEST_NOW` again afterwards.
 pnpm e2e
 ```
 Playwright tests in `e2e/` click through the app in Chromium: the Weekly Matrix demo week and the theme switch,
-assigning a bundle, passing the Security Awareness quiz (certificate and verification page), flashcards to mastery,
+its Month view, a person's overview and the actions on a training block, assigning a bundle, passing the Security Awareness quiz (certificate and verification page), flashcards to mastery,
 the Guided Learning step lock, a report preview and CSV download, the retention dry run and wrong phrase, a wrong
 password, a proctored exam (times away from the window put it under review, the manager approves it with a note
 and the certificate appears; a second tab is blocked and the attempt voided), and an accessibility check (axe, WCAG
@@ -623,6 +667,7 @@ made-up people and a year of activity). Steps and the latest result: [`loadtest/
   password reset or a deactivation ends every session of the person, including a renewal running at that moment. Sign-in tries are limited to `AUTH_RATE_LIMIT_PER_MINUTE` (default 20) per network address
   a minute; renewals have their own limit, `REFRESH_RATE_LIMIT_PER_MINUTE` (default 120), and when it is reached the
   app waits and tries again instead of showing the sign-in page.
+- **Resource tracker password** (optional, off by default, ADR-034): with `TRACKER_SIGN_IN=on`, people on the tracker's email domain sign in with their resource tracker password; SkillForge checks it with the tracker and never stores it. Lockout and rate limits still apply. When the tracker cannot be reached, or its settings are incomplete, only Super Admins (break-glass) and local accounts can sign in, with their SkillForge password; every Super Admin gets an email about a break-glass sign-in. A Super Admin marks admins without a tracker account as local; keep at least one Super Admin local. See [optional integrations](docs/optional-integrations.md#resource-tracker-sync-and-sign-in).
 - **Development login**: `AUTH_DEV_LOGIN=true`, accepted only when `NODE_ENV` is explicitly `development` or `test`. `NODE_ENV` defaults to `production`, so a missing setting fails closed.
 
 ## Deployment
