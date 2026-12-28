@@ -108,5 +108,4 @@ else
   echo "files folder not found: $files_dir" >&2
   exit 1
 fi
-# Copy off this server (required for disaster recovery), e.g.:
-# rsync -a "$BACKUP_DIR/" backup-host:/srv/skillforge-backups/
+# Copy off this server (required for disaster recovery): offsite-copy.sh, runbook section 6.

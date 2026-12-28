@@ -1,0 +1,22 @@
+# SkillForge: copies of the MySQL binary logs to another place (runbook section 6). Off until you turn on its timer:
+#   sudo cp skillforge-offsite-binlogs.service skillforge-offsite-binlogs.timer /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now skillforge-offsite-binlogs.timer
+# With Docker, change ExecStart to /opt/skillforge/deploy/offsite-copy.sh binlogs
+# A failed run: systemctl --failed, and journalctl -u skillforge-offsite-binlogs
+[Unit]
+Description=SkillForge copies of the MySQL binary logs to another place
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/skillforge/offsite.conf
+
+[Service]
+Type=oneshot
+ExecStart=/opt/skillforge/current/deploy/offsite-copy.sh binlogs
+UMask=0077
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=30min
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true

@@ -107,7 +107,7 @@ course also has files, the learner views them first; files then count for 20% of
   often as they need; they see their score and which questions were not right, never the right answers.
 - **Reflection**: a prompt and a minimum length. The answer is saved once and cannot be changed.
 
-Steps open one at a time: a step opens only when the one before it is done.
+Steps open one at a time: a step opens only when the one before it is done, and so does its file.
 
 **SCORM packages** (ADR-026). Create a course of type **SCORM package**, then upload the `.zip` your authoring
 tool exports (SCORM 2004, 3rd or 4th Edition, or SCORM 1.2; one lesson per package) on the **Package** tab. The
@@ -226,6 +226,13 @@ Passing a course can give the employee a certificate (ADR-018).
   the score and the company name, signed with `CERT_SIGNING_SECRET`. The email address is not in it.
 - **My Learning** has a **My certificates** section: each certificate with its status, **Download PDF** (A4, with a
   QR code) and a link to its verification page.
+- **Training transcript** (spec 10.3): a PDF of one person's courses with status, company dates, best score, hours
+  and certificate numbers; courses marked complete by hand say *Marked complete by L&D*. Everyone downloads their
+  own in **My Learning**; managers (their direct reports), L&D Admins, Super Admins and Auditors (everyone) use
+  **Transcript** on the Assignments page, and admins also **Download transcript** in the People panel.
+- **Attempt summary** (spec 10.3): **Download summary** on a finished attempt's result page gives a PDF with the
+  result, score, points and grading feedback; under review it says only that. Reviewers get their own version on the
+  review page, with integrity details and decisions. Neither holds questions, answers or correct answers.
 - **Certificates** page (L&D Admin, Super Admin, Auditor; managers see their own team): every certificate, with
   filters for status, course and person, and **Download PDF**. L&D Admins and Super Admins can **Revoke** one:
   they give a reason and type `REVOKE` to confirm. The reason goes to the audit log.
@@ -326,8 +333,9 @@ The **Weekly Matrix** toolbar has an **Export** button: the week and filters on 
 - **PDF** files start with the report title, when and by whom it was run (UTC), the filters and the row count;
   the table repeats its header row on every page, and each page ends with "SkillForge" and the page number. Reports
   with more than six columns use landscape pages and show the main columns only; the PDF says so, and the full set
-  is in the CSV and Excel files. Long text is shortened to two lines. The PDF uses the standard PDF fonts, which
-  cover Western European letters; other letters show as `?` (use CSV or Excel for those).
+  is in the CSV and Excel files. Long text is shortened to two lines. Names and titles print in
+  Latin, Greek, Cyrillic, Devanagari (Hindi, Marathi) and Gujarati letters, on certificates too; letters of other
+  scripts show as `?` (use CSV or Excel for those).
 - *Time spent* is measured from the start to the hand-in of test attempts and from the time SCORM courses report;
   Homework is not measured. *Active learners* are people who started an attempt, saved an answer or whose SCORM
   course saved progress in the period.
@@ -463,6 +471,10 @@ usual, and each email is recorded as **Skipped (email is off)**.
 | Email | Goes to | When |
 |---|---|---|
 | New training assigned | the learner | when a manager or admin assigns a bundle: what was assigned, the courses, start and due date, a link to My Learning |
+| Training dates or hours changed | the learner | 10 minutes after the first change; everything changed in that time goes in one email, and nothing is sent if it was changed back |
+| Training cancelled | the learner | when it is cancelled or given to someone else (who gets "New training assigned"). The reason is not in the email |
+| Result after a review or grading | the learner | when an exam attempt is decided or written work is graded or returned: passed, not passed or try again. It never says why an attempt was reviewed |
+| Data purge finished or failed | the person who started it | when the purge ends |
 | Training due soon | the learner | once, 1 to 3 days before the due date, if courses are still unfinished (not for training assigned the same day) |
 | Training overdue | the learner, and a separate copy to their manager | once, the day after the due date (caught up for up to 7 days if the worker was stopped) |
 | Certificate issued | the learner | when a certificate is issued, with the link anyone can use to check it |
@@ -479,7 +491,7 @@ usual, and each email is recorded as **Skipped (email is off)**.
 - **Delivery**: the worker sends the emails, at most `MAIL_MAX_PER_MINUTE` a minute (20 by default). A failed email
   is tried again after 1, 5, 15 and 40 minutes, then marked Failed. Each email is queued once, even if the worker
   restarts. Sending an email is not written to the audit log; the email list is the record.
-- Not built yet: emails for exam review, finished exports and finished data purges.
+- Not built yet: emails for finished exports.
 
 Settings (all optional; empty `SMTP_HOST` = email off):
 
@@ -546,11 +558,10 @@ signature check in Node.js: [Integration API guide](docs/integration-api-guide.m
   progress, training hours planned today and certificates with their verification links. Flagged exams come with the
   exam integrity engine later.
 - **Webhooks** (Super Admin, **Integrations & Retention → Webhooks**): SkillForge sends `assignment.created`,
-  `assignment.completed` and `certificate.issued` to `https://` addresses, signed with a secret per endpoint
-  (`X-SkillForge-Signature`). Failed messages are tried again after 1 minute, 5 minutes, 30 minutes, 2 hours and 6
+  `assignment.completed`, `attempt.submitted`, `attempt.flagged`, `certificate.issued` and `user.offboarded` to
+  `https://` addresses, signed with a secret per endpoint (`X-SkillForge-Signature`). Failed messages are tried again after 1 minute, 5 minutes, 30 minutes, 2 hours and 6
   hours. After 50 failed tries in a row the endpoint is turned off and the page says so. **Send test event**,
-  **Deliveries** (the last 50), **Turn off/on**, **New secret** and **Delete** are on each endpoint. Exam submitted,
-  exam flagged and person offboarded events come later.
+  **Deliveries** (the last 50), **Turn off/on**, **New secret** and **Delete** are on each endpoint.
 - Webhooks are never sent to private, loopback, link-local or cloud metadata addresses, unless the server
   administrator lists a company system in `WEBHOOK_ALLOW_PRIVATE_HOSTS`. Old delivery records can be removed with the
   retention console (**Webhook delivery history**).
@@ -791,6 +802,8 @@ the dump fails it keeps nothing, prints `BACKUP FAILED` and exits non-zero:
 ```
 15 1 * * *  BACKUP_MODE=host /opt/skillforge/current/deploy/backup.sh
 ```
+To copy the backups and the MySQL binary logs to another place (off by default), see
+[Off-server copies](docs/operations-runbook.md#off-server-copies).
 
 ## Architecture decisions
 Recorded as ADRs in the project's 10x-Team state (`.10x/adrs/`, kept in the team's Google Drive folder); the

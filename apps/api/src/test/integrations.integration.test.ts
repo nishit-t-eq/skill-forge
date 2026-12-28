@@ -3,7 +3,7 @@ import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { API_KEY_FAILED_CHECKS_PER_MINUTE } from '@skillforge/shared';
-import type { BundleSummary, CreatedApiKey, ResourceSyncResponse, TrainingStatusResponse, WeeklyMatrixResponse, WebhookListResponse, WebhookWithSecret } from '@skillforge/shared';
+import type { BundleSummary, CreatedApiKey, LearnerAttempt, ResourceSyncResponse, TrainingStatusResponse, WeeklyMatrixResponse, WebhookListResponse, WebhookWithSecret } from '@skillforge/shared';
 import Redis from 'ioredis';
 import { sql } from 'kysely';
 import request from 'supertest';
@@ -12,6 +12,8 @@ import type { DB } from '../db/database';
 import { WebhookDispatcher } from '../modules/integrations/webhook-dispatcher';
 import { todayInZone } from '../common/company-time';
 import { relayBatch } from '../worker/outbox-relay';
+import { pdf } from './fixtures/files';
+import { enroll, mcq, publishCourse } from './learning-fixtures';
 import { bootApp, login, resetDatabase, TEST_REDIS_URL, testConfig } from './helpers';
 import { clock } from '../common/clock';
 
@@ -356,7 +358,7 @@ describe('integration API (ADR-023)', () => {
         expect(res.status, url).toBe(422);
         expect(res.body.error.code).toBe('WEBHOOK_URL_NOT_ALLOWED');
       }
-      await http().post('/api/v1/admin/webhooks').set(as('admin')).send({ name: 'Bad', url: receiver.url, events: ['attempt.flagged'] }).expect(400);
+      await http().post('/api/v1/admin/webhooks').set(as('admin')).send({ name: 'Bad', url: receiver.url, events: ['user.deleted'] }).expect(400);
     });
 
     it('deliver a signed payload and retry on failure (spec test case 16)', async () => {
@@ -407,6 +409,46 @@ describe('integration API (ADR-023)', () => {
 
       const deliveries = (await http().get(`/api/v1/admin/webhooks/${endpoint.id}/deliveries`).set(as('admin')).expect(200)).body.deliveries;
       expect(deliveries[0]).toMatchObject({ eventType: 'assignment.created', status: 'DELIVERED', statusCode: 200, attempts: 2 });
+    });
+
+    it('tell about attempts handed in and held, and about leavers, with little personal data', async () => {
+      const { endpoint } = await addEndpoint(['attempt.submitted', 'attempt.flagged', 'user.offboarded']);
+      const quiz = await publishCourse(app, tokens.lnd!, {
+        title: 'Webhook Quiz',
+        files: [{ body: pdf(1), name: 'Notes.pdf', role: 'SUPPLEMENTAL' }],
+        questions: [mcq('W1', 'a')],
+        test: { shuffle: false, revealRule: 'NEVER', hintsAllowed: false },
+      });
+      const enrollmentId = await enroll(db, { tenantId, userId: users.omar!, byUserId: users.lnd!, courseId: quiz.courseId });
+      const attempt = (await http().post(`/api/v1/my/enrollments/${enrollmentId}/attempts`).set(as('omar')).expect(201)).body as LearnerAttempt;
+      await http().put(`/api/v1/my/attempts/${attempt.id}/answers/${attempt.questions[0]!.key}`).set(as('omar')).send({ optionIds: ['b'] }).expect(200);
+      await http().post(`/api/v1/my/attempts/${attempt.id}/submit`).set(as('omar')).expect(200);
+      await relayBatch(db, [dispatcher.handleEvent]);
+      const bodies = async () =>
+        (await db.selectFrom('webhook_deliveries').select('body').where('subscription_id', '=', endpoint.id).orderBy('id').execute()).map((d) => JSON.parse(d.body) as { type: string; data: Record<string, unknown> });
+      const about = {
+        id: attempt.id,
+        number: 1,
+        submittedAt: expect.any(String) as string,
+        course: { id: quiz.courseId, title: 'Webhook Quiz' },
+        employee: { id: users.omar, email: 'omar@skillforge.test', fullName: expect.any(String) as string },
+      };
+      expect(await bodies()).toMatchObject([{ type: 'attempt.submitted', data: { attempt: { ...about, result: 'FAILED' } } }]);
+
+      // A held attempt: attempt.submitted says only PENDING; attempt.flagged says held, never why or the score.
+      const event = { tenant_id: tenantId, aggregate_type: 'attempt', aggregate_id: attempt.id, actor_id: null, occurred_at: clock.now(), published_at: null };
+      await dispatcher.handleEvent({ ...event, id: 999_101, event_type: 'attempt.submitted', payload: { status: 'VOIDED' } });
+      await dispatcher.handleEvent({ ...event, id: 999_102, event_type: 'attempt.flagged', payload: { status: 'NEEDS_REVIEW' } });
+      const [, held, flagged] = await bodies();
+      expect(held!.data).toEqual({ attempt: { ...about, result: 'PENDING' } });
+      expect(flagged!.data).toEqual({ attempt: { ...about, status: 'NEEDS_REVIEW' } });
+
+      await http().post(`/api/v1/people/${users.sofia}/offboard`).set(as('admin')).expect(200);
+      await relayBatch(db, [dispatcher.handleEvent]);
+      const last = (await bodies()).at(-1)!;
+      expect(last).toMatchObject({ type: 'user.offboarded', data: { employee: { id: users.sofia, email: 'sofia@skillforge.test' } } });
+      expect(Object.keys(last.data)).toEqual(['employee']);
+      expect(await dispatcher.sendDue()).toBe(4);
     });
 
     it('give up after the last retry, and turn the endpoint off after 50 failures in a row', async () => {

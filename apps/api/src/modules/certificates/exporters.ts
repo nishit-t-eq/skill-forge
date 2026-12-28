@@ -1,6 +1,8 @@
 import type { CertificatePayload } from '@skillforge/shared';
 import PDFDocument from 'pdfkit';
 import QRCode from 'qrcode';
+import { PDF_OPTIONS } from '../../common/pdf/pdf-fonts';
+import { PdfText } from '../../common/pdf/pdf-text';
 
 /** A certificate as the exporters see it (master spec 12.2). */
 export interface CertificateEntity {
@@ -28,12 +30,6 @@ export interface CertificateExporter {
   generate(certificate: CertificateEntity): Promise<ExportedCertificate>;
 }
 
-/**
- * Fonts for every PDF the app draws (certificates, report files): the standard PDF fonts, built into
- * every PDF reader, so nothing is embedded. They cover Western European text (Windows-1252).
- */
-export const PDF_FONTS = { regular: 'Helvetica', bold: 'Helvetica-Bold', mono: 'Courier' } as const;
-
 const longDate = (timeZone = 'UTC') => new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone });
 
 /** A4 landscape PDF with the name, course, date, issuer, certificate number and a QR code to the verification page. */
@@ -43,6 +39,7 @@ export class InternalPdfExporter implements CertificateExporter {
   async generate(c: CertificateEntity): Promise<ExportedCertificate> {
     const qr = await QRCode.toBuffer(c.verificationUrl, { type: 'png', margin: 1, width: 240, errorCorrectionLevel: 'M' });
     const doc = new PDFDocument({
+      ...PDF_OPTIONS,
       size: 'A4',
       layout: 'landscape',
       margin: 0,
@@ -69,32 +66,42 @@ export class InternalPdfExporter implements CertificateExporter {
     doc.rect(24, 24, w - 48, h - 48).lineWidth(3).strokeColor(brand).stroke();
     doc.rect(32, 32, w - 64, h - 64).lineWidth(0.75).strokeColor('#94a3b8').stroke();
 
-    const text = (value: string, y: number, size: number, font: string, color: string) =>
-      doc.font(font).fontSize(size).fillColor(color).text(value, 60, y, { width: w - 120, align: 'center' });
+    const pdf = new PdfText(doc);
+    const width = w - 120;
+    const centred = (value: string, y: number, size: number, bold: boolean, color: string, maxLines = 1) =>
+      pdf.draw(value, 60, y, { size, bold, color, width, align: 'center', maxLines });
+    // Long names and titles get smaller letters, then a second line, so they never run into the next line.
+    const fitted = (value: string, y: number, max: number, min: number, height: number, color: string) => {
+      const size = pdf.fitSize(value, width, max, min, true);
+      const lines = pdf.countLines(value, { size, bold: true, width, maxLines: 2 });
+      centred(value, y + Math.max(0, height - PdfText.height(size, lines)) / 2, size, true, color, 2);
+    };
 
-    text(c.payload.issuer.name.toUpperCase(), 70, 12, PDF_FONTS.bold, muted);
-    text('Certificate of Completion', 100, 36, PDF_FONTS.bold, ink);
-    text('This certifies that', 170, 14, PDF_FONTS.regular, muted);
-    text(c.payload.recipient.full_name, 196, 30, PDF_FONTS.bold, brand);
-    text('has passed the course', 250, 14, PDF_FONTS.regular, muted);
-    text(c.payload.achievement.course_title, 276, 22, PDF_FONTS.bold, ink);
-    text(`Version ${c.payload.achievement.course_version}`, 308, 11, PDF_FONTS.regular, muted);
+    centred(c.payload.issuer.name.toUpperCase(), 68, 12, true, muted);
+    centred('Certificate of Completion', 92, 34, true, ink);
+    centred('This certifies that', 168, 14, false, muted);
+    fitted(c.payload.recipient.full_name, 192, 30, 14, 44, brand);
+    centred('has passed the course', 246, 14, false, muted);
+    fitted(c.payload.achievement.course_title, 270, 22, 11, 34, ink);
+    centred(`Version ${c.payload.achievement.course_version}`, 308, 11, false, muted);
 
     const dates = longDate(c.timeZone);
     const details = [`Issued on ${dates.format(c.issuedAt)}`, c.expiresAt ? `Valid until ${dates.format(c.expiresAt)}` : 'Does not expire'];
-    text(details.join('   ·   '), 350, 12, PDF_FONTS.regular, ink);
+    centred(details.join('   ·   '), 348, 12, false, ink);
 
     const qrSize = 110;
     const qrX = w - 60 - qrSize;
     const qrY = h - 60 - qrSize - 14;
     doc.image(qr, qrX, qrY, { width: qrSize, height: qrSize });
-    doc.font(PDF_FONTS.regular).fontSize(8).fillColor(muted).text('Scan to verify', qrX, qrY + qrSize + 4, { width: qrSize, align: 'center' });
+    pdf.draw('Scan to verify', qrX, qrY + qrSize + 2, { size: 8, color: muted, width: qrSize, align: 'center' });
 
-    doc.font(PDF_FONTS.bold).fontSize(9).fillColor(ink).text('Certificate number', 70, h - 136);
-    doc.font(PDF_FONTS.mono).fontSize(10).fillColor(ink).text(c.credentialUuid, 70, h - 122);
-    doc.font(PDF_FONTS.bold).fontSize(9).fillColor(ink).text('Check this certificate at', 70, h - 100);
-    doc.font(PDF_FONTS.regular).fontSize(9).fillColor(brand).text(c.verificationUrl, 70, h - 86, { width: qrX - 90, link: c.verificationUrl, underline: false });
-    doc.font(PDF_FONTS.regular).fontSize(8).fillColor(muted).text(`Issued by ${c.payload.issuer.name}`, 70, h - 66);
+    const left = { width: qrX - 90 };
+    pdf.draw('Certificate number', 70, h - 138, { ...left, size: 9, bold: true, color: ink });
+    // Hexadecimal digits only, so the reader's own fixed-width font will do.
+    doc.font('Courier').fontSize(10).fillColor(ink).text(c.credentialUuid, 70, h - 122);
+    pdf.draw('Check this certificate at', 70, h - 102, { ...left, size: 9, bold: true, color: ink });
+    pdf.draw(c.verificationUrl, 70, h - 88, { ...left, size: 9, color: brand, maxLines: 2, link: c.verificationUrl });
+    pdf.draw(`Issued by ${c.payload.issuer.name}`, 70, h - 63, { ...left, size: 8, color: muted, maxLines: 1 });
 
     doc.end();
     return { buffer: await done, mimeType: 'application/pdf', extension: 'pdf' };

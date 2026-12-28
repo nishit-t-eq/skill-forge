@@ -236,6 +236,83 @@ describe('email notifications (ADR-021)', () => {
     }
   });
 
+  describe('changed, cancelled and reassigned training', () => {
+    const post = (who: string, path: string, body: object) => http().post(`/api/v1/assignments${path}`).set(as(who)).send(body);
+    const assign = async (assignee: string) => {
+      const res = await post('manager.eng', '', {
+        assigneeIds: [assignee], bundleId: bundles.find((b) => b.title.startsWith('AI-TOOL-USAGE'))!.id, reason: 'BENCH', startDate: '2027-02-01', dueDate: '2027-04-30', hoursPerDay: 2,
+      }).expect(201);
+      const id = res.body.assignmentIds[0] as string;
+      await db.updateTable('domain_events').set({ published_at: new Date() }).where('published_at', 'is', null).execute();
+      return id;
+    };
+    const change = (id: string, body: object) => post('manager.eng', `/${id}/change`, body).expect(200);
+
+    it('puts changes made within 10 minutes in one email, and sends none when they cancel out', async () => {
+      const n = notifier();
+      const id = await assign(users.tomas!);
+      await change(id, { dueDate: '2027-05-14' });
+      await relayBatch(db, [n.handleEvent]);
+      expect(await n.sendDue()).toBe(0);
+      later(5 * 60_000);
+      await change(id, { dueDate: '2027-05-28', hoursPerDay: 3 });
+      await relayBatch(db, [n.handleEvent]);
+      for (const e of await db.selectFrom('domain_events').selectAll().where('event_type', '=', 'assignment.updated').where('aggregate_id', '=', id).orderBy('id').execute()) await n.handleEvent(e);
+      expect(await rows()).toHaveLength(1);
+      later(5 * 60_000);
+      expect(await n.sendDue()).toBe(1);
+      expect(fake.sent[0]!.to).toBe(await emailOf(users.tomas!));
+      expect(fake.sent[0]!.text).toContain('- Due date: Friday, May 28, 2027 (was Friday, April 30, 2027)\n- Hours per day: 3 (was 2)');
+
+      await change(id, { dueDate: '2027-06-11' });
+      await change(id, { dueDate: '2027-05-28' });
+      await relayBatch(db, [n.handleEvent]);
+      later(11 * 60_000);
+      expect(await n.sendDue()).toBe(0);
+      expect((await rows()).map((r) => [r.status, r.skip_reason]).sort()).toEqual([['SENT', null], ['SKIPPED', 'NO_LONGER_NEEDED']]);
+    });
+
+    it('tells the learner once when training is cancelled, without the reason, and drops a change that was waiting', async () => {
+      const n = notifier();
+      const id = await assign(users.priya!);
+      await change(id, { dueDate: '2027-05-14' });
+      await relayBatch(db, [n.handleEvent]);
+      await post('manager.eng', `/${id}/cancel`, { reason: 'Private note about a project' }).expect(200);
+      await relayBatch(db, [n.handleEvent]);
+      later(11 * 60_000);
+      expect(await n.sendDue()).toBe(1);
+      expect(fake.sent[0]!.subject).toBe('Training cancelled: AI-TOOL-USAGE · AI Tools at Work');
+      expect(JSON.stringify(await rows()) + fake.sent[0]!.text).not.toContain('Private note');
+      expect((await rows()).find((r) => r.template === 'ASSIGNMENT_CHANGED')).toMatchObject({ status: 'SKIPPED', skip_reason: 'NO_LONGER_NEEDED' });
+    });
+
+    it('on reassign tells the first person it moved, without a name, and sends the new person the usual email', async () => {
+      const n = notifier();
+      const id = await assign(users.priya!);
+      await post('manager.eng', `/${id}/reassign`, { assigneeId: users.tomas, reason: 'Moved to another project' }).expect(200);
+      await relayBatch(db, [n.handleEvent]);
+      await n.sendDue();
+      const mail = async (who: string) => { const to = await emailOf(users[who]!); return fake.sent.filter((e) => e.to === to); };
+      expect((await mail('tomas')).map((e) => e.subject)).toEqual(['New training for you: AI-TOOL-USAGE · AI Tools at Work']);
+      const [old, ...rest] = await mail('priya');
+      expect(rest).toEqual([]);
+      expect(old!.text).toContain('was given to someone else');
+      expect(old!.text).not.toMatch(/tomas/i);
+    });
+
+    it('does not email someone about training cancelled because they left', async () => {
+      const n = notifier();
+      await assign(users.kiran!);
+      await http().post(`/api/v1/people/${users.kiran}/offboard`).set(as('admin')).send({ reason: 'Left the company' }).expect(200);
+      await relayBatch(db, [n.handleEvent]);
+      await n.sendDue();
+      expect(fake.sent).toHaveLength(0);
+      const all = await rows();
+      expect(all.length).toBeGreaterThan(0);
+      expect(all.every((r) => r.template === 'ASSIGNMENT_CANCELLED' && r.skip_reason === 'INACTIVE')).toBe(true);
+    });
+  });
+
   it('emails the learner the verification link when a certificate is issued', async () => {
     const quiz = await publishCourse(app, tokens.lnd!, {
       title: 'Email Quiz <Basics>',

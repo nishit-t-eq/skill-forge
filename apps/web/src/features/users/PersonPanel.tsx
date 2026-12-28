@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { TriangleAlert, UserCheck, UserX } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { DangerConfirmModal } from '@/components/DangerConfirmModal';
+import { PdfButton } from '@/components/PdfButton';
 import { Button } from '@/components/ui/Button';
 import { Drawer } from '@/components/ui/Drawer';
 import { Pill } from '@/components/ui/Pill';
@@ -11,6 +12,7 @@ import { toast } from '@/components/ui/Toast';
 import { api, ApiError } from '@/lib/apiClient';
 import { useAuthStore } from '@/lib/authStore';
 import { formatInstantDate } from '@/lib/formatters';
+import { useCan } from '@/lib/permissions';
 import { PasswordStatusCell } from './PasswordActions';
 import { PersonFields, RoleCheckboxes, toPersonBody, type PersonFieldValues } from './personForm';
 import { TemporaryPasswordNotice } from './TemporaryPasswordNotice';
@@ -97,6 +99,7 @@ function PersonBody({
   const [confirming, setConfirming] = useState(false);
   const [offboardError, setOffboardError] = useState<string | null>(null);
   const active = person.status === 'ACTIVE';
+  const canExport = useCan('report:export');
 
   const refresh = (detail: PersonDetail) => {
     queryClient.setQueryData(['people', 'detail', detail.id], detail);
@@ -178,6 +181,11 @@ function PersonBody({
           </>
         )}
       </dl>
+      {canExport && (
+        <PdfButton path={`/people/${person.id}/transcript/pdf`} fallbackName="training-transcript.pdf">
+          Download transcript
+        </PdfButton>
+      )}
 
       <section aria-labelledby={`details-${person.id}`} className="space-y-3">
         <h3 id={`details-${person.id}`} className={sectionTitle}>

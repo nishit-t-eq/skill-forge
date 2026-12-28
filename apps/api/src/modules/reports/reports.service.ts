@@ -55,6 +55,7 @@ import {
 import { sql } from 'kysely';
 import type { Actor, RequestMeta } from '../../common/actor';
 import { AppError } from '../../common/errors';
+import { REPORT_EXPORT_AUDIT_ACTION } from '../../common/export-audit';
 import { toUowActor, UnitOfWork } from '../../common/unit-of-work';
 import { parse } from '../../common/zod';
 import { DB } from '../../db/database';
@@ -68,8 +69,6 @@ import { companyDateOf, companyDayStart, companyTimeZone, companyToday } from '.
 
 // Attempts counted below follow the one "attempts used" rule (learning/attempt-count.ts).
 const NO_TEST_TYPES: readonly string[] = ['FLASHCARDS', 'GUIDED_LEARNING'];
-
-export const REPORT_EXPORT_AUDIT_ACTION = 'report.export';
 
 /** One report, filtered and scoped, ready to preview or export. */
 export interface ReportRun {

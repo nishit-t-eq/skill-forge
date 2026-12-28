@@ -354,7 +354,7 @@ export const ROUTE_DOCS: Record<string, RouteDoc> = {
   },
   'GET /api/v1/assets/{id}/file': {
     summary: 'Download or stream a file',
-    description: 'Supports byte ranges for video seeking.',
+    description: 'Supports byte ranges for video seeking. 409 `STEP_LOCKED` for a learner when the file belongs to a Guided Learning step whose turn has not come.',
     response: {
       contentType: 'application/octet-stream',
       description: 'The file, with the stored content type. 206 for a byte range.',
@@ -428,6 +428,12 @@ export const ROUTE_DOCS: Record<string, RouteDoc> = {
       'Optional body `{ sessionId, mobile }`. A proctored exam needs `sessionId` (a UUID the exam tab keeps for its life) and a desktop or laptop: a phone or tablet (the `mobile` flag, the `Sec-CH-UA-Mobile` hint or the user agent) gets 422 `DESKTOP_REQUIRED`. Another tab holding the exam gets 409 `DUPLICATE_SESSION` (recorded on the attempt); without Redis the start answers 503 `EXAM_LOCK_UNAVAILABLE`.',
   },
   'GET /api/v1/my/attempts/{id}': { summary: 'One of my test attempts' },
+  'GET /api/v1/my/attempts/{id}/pdf': {
+    summary: 'Download a summary of my attempt as PDF',
+    description:
+      'Result, score, points and, for graded written work, the feedback. While the result is held it says so and gives no score. Never holds questions or answers. 409 `ATTEMPT_NOT_FINISHED` before it is handed in. Recorded in the audit log.',
+    response: { contentType: 'application/pdf', description: 'The summary, as an attachment.' },
+  },
   'PUT /api/v1/my/attempts/{id}/answers/{questionKey}': {
     summary: 'Save an answer',
     description: 'For a proctored attempt, send the tab’s session id in the `X-Exam-Session` header.',
@@ -514,6 +520,17 @@ export const ROUTE_DOCS: Record<string, RouteDoc> = {
       contentType: 'text/csv',
       description: 'The file: `text/csv`, the Excel content type or `application/pdf`, as an attachment.',
     },
+  },
+
+  'GET /api/v1/my/transcript/pdf': {
+    summary: 'Download my training transcript as PDF',
+    description: 'Courses, status, dates in the company time zone, best score, hours and certificate numbers. Recorded in the audit log.',
+    response: { contentType: 'application/pdf', description: 'The transcript, as an attachment.' },
+  },
+  'GET /api/v1/people/{id}/transcript/pdf': {
+    summary: 'Download a person’s training transcript as PDF',
+    description: 'For people in your scope: managers their direct reports; L&D Admins, Super Admins and Auditors everyone. 404 for anyone else. Recorded in the audit log.',
+    response: { contentType: 'application/pdf', description: 'The transcript, as an attachment.' },
   },
 
   // ---- Email ----
@@ -613,6 +630,11 @@ export const ROUTE_DOCS: Record<string, RouteDoc> = {
   'GET /api/v1/reviews/{attemptId}': {
     summary: 'One flagged attempt with its evidence',
     description: 'Events, a summary per rule, the hash chain check, the answers and every decision.',
+  },
+  'GET /api/v1/reviews/{attemptId}/pdf': {
+    summary: 'Download a review as PDF',
+    description: 'For anyone who may open the review: result, final points, integrity details and decisions. Never holds questions or answers. Recorded in the audit log.',
+    response: { contentType: 'application/pdf', description: 'The summary, as an attachment.' },
   },
   'POST /api/v1/reviews/{attemptId}/decision': {
     summary: 'Decide on a flagged attempt, or add a note',

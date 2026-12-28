@@ -13,6 +13,8 @@ import {
   SUBMISSION_TYPES_TEXT,
   type SubmissionFileView,
   type SubmissionKind,
+  type FrozenGuidedStep,
+  stepStatuses,
 } from '@skillforge/shared';
 import { readFile } from 'node:fs/promises';
 import type { Readable } from 'node:stream';
@@ -401,7 +403,8 @@ export class AssetService {
 
   /**
    * File access (spec 4.3): content authors see any file of the company; employees only files in a
-   * course version they are enrolled in, while their account is active. Everyone else gets 404.
+   * course version they are enrolled in, while their account is active. Everyone else gets 404. The file
+   * of a Guided Learning step opens with its step: 409 STEP_LOCKED while the step's turn has not come (TD-10).
    */
   async fileFor(actor: Actor, id: string): Promise<AssetFile> {
     const asset = await this.db
@@ -433,14 +436,20 @@ export class AssetService {
         .selectFrom('course_version_assets as cva')
         .innerJoin('enrollments as e', 'e.course_version_id', 'cva.course_version_id')
         .innerJoin('assignments as asg', 'asg.id', 'e.assignment_id')
-        .select('e.id')
+        .innerJoin('course_versions as v', 'v.id', 'e.course_version_id')
+        .select(['e.id', 'v.module_type'])
         .where('cva.asset_id', '=', id)
         .where('asg.assignee_id', '=', actor.userId)
         .where('asg.tenant_id', '=', actor.tenantId)
         .where('asg.deleted_at', 'is', null)
         .where('asg.status', 'in', ['ACTIVE', 'COMPLETED'])
-        .executeTakeFirst();
-      allowed = !!enrolled;
+        .execute();
+      allowed = enrolled.some((e) => e.module_type !== 'GUIDED_LEARNING');
+      // The same file may be in several courses: one place where it is open is enough.
+      for (const e of enrolled) allowed ||= await this.stepFileOpen(e.id, id);
+      if (!allowed && enrolled.length > 0) {
+        throw AppError.conflict('STEP_LOCKED', 'This file belongs to a step that is still locked. Finish the steps before it first.');
+      }
     }
     if (!allowed) throw AppError.notFound('File');
     return {
@@ -451,6 +460,25 @@ export class AssetService {
       storageKey: asset.storage_key,
       sizeBytes: Number(asset.size_bytes),
     };
+  }
+
+  /** Whether a Guided Learning enrollment has reached a step that uses this file (as `LearningService.assertOpen`). */
+  private async stepFileOpen(enrollmentId: string, assetId: string): Promise<boolean> {
+    const [version, done] = await Promise.all([
+      this.db
+        .selectFrom('enrollments as e')
+        .innerJoin('course_versions as v', 'v.id', 'e.course_version_id')
+        .select('v.config')
+        .where('e.id', '=', enrollmentId)
+        .executeTakeFirstOrThrow(),
+      this.db.selectFrom('guided_step_progress').select('step_key').where('enrollment_id', '=', enrollmentId).where('status', '=', 'DONE').execute(),
+    ]);
+    const steps = (version.config as { guided?: { steps?: FrozenGuidedStep[] } | null } | null)?.guided?.steps ?? [];
+    const statuses = stepStatuses(
+      steps.map((s) => s.key),
+      new Set(done.map((d) => d.step_key)),
+    );
+    return steps.some((s, i) => s.type === 'READING' && s.assetId === assetId && statuses[i] !== 'LOCKED');
   }
 
   private baseQuery(tenantId: string) {

@@ -159,7 +159,8 @@ After changing the settings file, restart: `systemctl restart skillforge-api ski
   [runbook section 30](operations-runbook.md#30-resource-tracker-sync-and-sign-in-optional).
 
 ## Email over SMTP
-- **What it does**: emails about new training, due dates, overdue training (copy to the manager) and certificates.
+- **What it does**: emails about new, changed or cancelled training, due dates, overdue training (copy to the manager),
+  results after a review, certificates and finished data purges.
   People can turn their own emails off.
 - **Default**: off while `SMTP_HOST` is empty. Nothing else depends on it.
 - **Who provides what**: the company sends through **Brevo** (decided 2026-12-21): the product owner provides the

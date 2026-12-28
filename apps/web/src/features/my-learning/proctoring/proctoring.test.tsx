@@ -231,6 +231,7 @@ describe('proctored exam screens', () => {
     await user.click(screen.getByRole('button', { name: 'Submit answers' }));
     expect(await screen.findByRole('heading', { name: 'Under review' })).toBeInTheDocument();
     expect(screen.getByText('Your manager will review this attempt. You will see your result once they have decided.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Download summary' })).toBeInTheDocument();
 
     const events = bodies(fetchMock, 'POST', '/events').flatMap((b) => b.events);
     expect(events.map((e: { type: string }) => e.type)).toEqual(['COPY_DETECTED', 'PASTE_DETECTED', 'BLOCKED_ACTION', 'BLOCKED_ACTION', 'ANSWER_CHANGED']);

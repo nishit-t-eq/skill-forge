@@ -145,7 +145,7 @@ jobs:
           cat err.txt
           grep -q CERT_SIGNING_SECRET err.txt
       - name: Shell scripts parse
-        run: for f in deploy/backup.sh deploy/docker/*.sh deploy/without-docker/*.sh; do bash -n "$f"; done
+        run: for f in deploy/backup.sh deploy/offsite-copy.sh deploy/offsite/*.sh deploy/docker/*.sh deploy/without-docker/*.sh; do bash -n "$f"; done
       - name: nginx template is valid
         run: |
           mkdir -p /tmp/ng/certs

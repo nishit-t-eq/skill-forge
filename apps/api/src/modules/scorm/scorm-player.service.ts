@@ -219,6 +219,8 @@ export class ScormPlayerService {
       let completed = false;
       let attemptClosed = false;
       let held = false;
+      const submitted = (result: 'PASSED' | 'FAILED' | 'NEEDS_REVIEW') =>
+        ctx.emit({ aggregateType: 'attempt', aggregateId: attemptId, eventType: 'attempt.submitted', payload: { attemptId, enrollmentId: e.id, status: result } });
       if (attempt.status === 'IN_PROGRESS' && e.status !== 'PASSED' && e.status !== 'FAILED') {
         const minPassMinutes = outcome.passed ? await this.minPassMinutes(ctx.tx, e.tenantId) : 0;
         const tooFast = outcome.passed && minPassMinutes > 0 && serverSeconds < minPassMinutes * 60;
@@ -240,6 +242,7 @@ export class ScormPlayerService {
             heldForReview: true,
             reason,
           });
+          await submitted('NEEDS_REVIEW');
           // The review queue item; the email worker tells the person's manager (as for flagged exams).
           await ctx.emit({ aggregateType: 'attempt', aggregateId: attemptId, eventType: 'attempt.flagged', payload: { attemptId, enrollmentId: e.id, status: 'NEEDS_REVIEW' } });
           attemptClosed = true;
@@ -257,6 +260,7 @@ export class ScormPlayerService {
             minPassMinutes,
             heldForReview: false,
           });
+          await submitted('PASSED');
           await this.learning.completed(ctx, e, attemptId);
           completed = true;
           attemptClosed = true;
@@ -273,6 +277,7 @@ export class ScormPlayerService {
           progressPct = Math.max(e.progressPct, 99);
           await ctx.tx.updateTable('enrollments').set({ status, progress_pct: progressPct }).where('id', '=', e.id).execute();
           await this.finishedAudit(ctx, e, attempt.attempt_number, attemptId, false, scorePct, outcome, serverSeconds, (state?.commit_count ?? 0) + 1);
+          await submitted('FAILED');
         } else {
           const reported = outcome.progress != null ? Math.floor(outcome.progress * 100) : outcome.completion === 'completed' ? 99 : 1;
           progressPct = Math.max(e.progressPct, Math.min(99, reported));

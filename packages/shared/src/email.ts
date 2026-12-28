@@ -1,8 +1,10 @@
 import { z } from 'zod';
 
-/** Emails the worker can send (ADR-021; review emails ADR-024). Export ready and purge emails come later. */
+/** Emails the worker can send (ADR-021; review emails ADR-024). */
 export const EMAIL_TEMPLATES = [
   'ASSIGNMENT_CREATED',
+  'ASSIGNMENT_CHANGED',
+  'ASSIGNMENT_CANCELLED',
   'DUE_SOON',
   'OVERDUE',
   'OVERDUE_MANAGER',
@@ -10,6 +12,8 @@ export const EMAIL_TEMPLATES = [
   'REVIEW_NEEDED',
   'REVIEW_OVERRIDDEN',
   'GRADING_NEEDED',
+  'REVIEW_DECIDED',
+  'PURGE_FINISHED',
   'TEST',
 ] as const;
 export type EmailTemplate = (typeof EMAIL_TEMPLATES)[number];
@@ -18,12 +22,14 @@ export const EMAIL_STATUSES = ['PENDING', 'SENT', 'FAILED', 'SKIPPED'] as const;
 export type EmailStatus = (typeof EMAIL_STATUSES)[number];
 
 /** Why an email was not sent. Recorded on SKIPPED rows. */
-export const EMAIL_SKIP_REASONS = ['EMAIL_OFF', 'OPTED_OUT', 'INACTIVE', 'NO_EMAIL'] as const;
+export const EMAIL_SKIP_REASONS = ['EMAIL_OFF', 'OPTED_OUT', 'INACTIVE', 'NO_EMAIL', 'NO_LONGER_NEEDED'] as const;
 export type EmailSkipReason = (typeof EMAIL_SKIP_REASONS)[number];
 
 /** Plain-English names for the admin screen. */
 export const EMAIL_TEMPLATE_LABELS: Record<EmailTemplate, string> = {
   ASSIGNMENT_CREATED: 'New training assigned',
+  ASSIGNMENT_CHANGED: 'Training dates or hours changed',
+  ASSIGNMENT_CANCELLED: 'Training cancelled',
   DUE_SOON: 'Training due soon',
   OVERDUE: 'Training overdue',
   OVERDUE_MANAGER: 'Team member overdue (manager copy)',
@@ -31,6 +37,8 @@ export const EMAIL_TEMPLATE_LABELS: Record<EmailTemplate, string> = {
   REVIEW_NEEDED: 'Attempt needs your review (manager)',
   REVIEW_OVERRIDDEN: 'Review decision changed by L&D (manager)',
   GRADING_NEEDED: 'Work ready to grade (manager)',
+  REVIEW_DECIDED: 'Result after a review or grading',
+  PURGE_FINISHED: 'Data purge finished or failed',
   TEST: 'Test email',
 };
 
@@ -39,6 +47,7 @@ export const EMAIL_SKIP_REASON_LABELS: Record<EmailSkipReason, string> = {
   OPTED_OUT: 'Person turned emails off',
   INACTIVE: 'Person is not active',
   NO_EMAIL: 'No email address',
+  NO_LONGER_NEEDED: 'No longer needed: changed back or cancelled before it was sent',
 };
 
 /** Tries per email before it is marked FAILED, and the wait in minutes after each failed try (about an hour in all). */

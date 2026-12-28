@@ -1,8 +1,18 @@
 import type { EmailTemplate } from '@skillforge/shared';
 
+/** The dates and hours of an assignment an email can say have changed. */
+export interface AssignmentPlan {
+  startDate: string | null;
+  dueDate: string | null;
+  hoursPerDay: number | null;
+}
+
 /** What each email shows. Stored in email_notifications.data when the email is queued. */
 export interface TemplateData {
   ASSIGNMENT_CREATED: { learnerName: string; bundleTitle: string; courses: string[]; startDate: string | null; dueDate: string | null; assignedByName: string | null };
+  /** Several changes in a short time become one email: `before` is from the first, `after` from the last (`lastEventId`). */
+  ASSIGNMENT_CHANGED: { learnerName: string; bundleTitle: string; before: AssignmentPlan; after: AssignmentPlan; lastEventId: number };
+  ASSIGNMENT_CANCELLED: { learnerName: string; bundleTitle: string; reassigned: boolean };
   DUE_SOON: { learnerName: string; bundleTitle: string; dueDate: string; coursesLeft: string[] };
   OVERDUE: { learnerName: string; bundleTitle: string; dueDate: string; coursesLeft: string[] };
   OVERDUE_MANAGER: { managerName: string; learnerName: string; bundleTitle: string; dueDate: string; coursesLeft: string[] };
@@ -33,6 +43,10 @@ export interface TemplateData {
   };
   /** To the person's manager when written work is handed in (ADR-025). */
   GRADING_NEEDED: { managerName: string; learnerName: string; courseTitle: string; attemptNumber: number; attemptId: string };
+  /** To the learner when a review or a grading is decided. Never says why an attempt was reviewed, or that it was voided. */
+  REVIEW_DECIDED: { learnerName: string; courseTitle: string; attemptNumber: number; outcome: 'PASSED' | 'NOT_PASSED' | 'TRY_AGAIN' | 'RETURNED'; canTryAgain: boolean; changed: boolean };
+  /** To the person who started the purge (ADR-022). */
+  PURGE_FINISHED: { name: string; dataClass: string; cutoffDate: string; completed: boolean; deletedRows: number; archiveFileName: string | null };
   TEST: { name: string };
 }
 
@@ -106,6 +120,21 @@ function build(subject: string, blocks: Block[], footer: string): RenderedEmail 
 const REVIEW_FOOTER =
   'You get this email because you review exam attempts for this person in SkillForge. To stop these emails, open SkillForge, choose Notifications at the top of the page and turn off "Email me about my training".';
 
+const PURGE_FOOTER =
+  'You get this email because you started this data purge in SkillForge. To stop these emails, open SkillForge, choose Notifications at the top of the page and turn off "Email me about my training".';
+
+const dateOrNone = (d: string | null) => (d ? formatEmailDate(d) : 'none');
+const hoursOrNone = (h: number | null) => (h === null ? 'none' : String(h));
+
+/** What differs between two plans, one line each. Empty when nothing does. */
+export function planChanges(before: AssignmentPlan, after: AssignmentPlan): string[] {
+  const lines: string[] = [];
+  if (before.dueDate !== after.dueDate) lines.push(`Due date: ${dateOrNone(after.dueDate)} (was ${dateOrNone(before.dueDate)})`);
+  if (before.startDate !== after.startDate) lines.push(`Start: ${dateOrNone(after.startDate)} (was ${dateOrNone(before.startDate)})`);
+  if (before.hoursPerDay !== after.hoursPerDay) lines.push(`Hours per day: ${hoursOrNone(after.hoursPerDay)} (was ${hoursOrNone(before.hoursPerDay)})`);
+  return lines;
+}
+
 const many = (n: number, one: string, other: string) => (n === 1 ? one : other);
 
 /**
@@ -130,6 +159,37 @@ export function renderEmail<T extends EmailTemplate>(template: T, data: Template
       blocks.push({ kind: 'p', text: d.dueDate ? `Please finish by ${formatEmailDate(d.dueDate)}.` : 'There is no due date.' });
       blocks.push(myLearning);
       return build(`New training for you: ${d.bundleTitle}`, blocks, LEARNER_FOOTER);
+    }
+    case 'ASSIGNMENT_CHANGED': {
+      const d = data as TemplateData['ASSIGNMENT_CHANGED'];
+      return build(
+        `Your training has changed: ${d.bundleTitle}`,
+        [
+          { kind: 'p', text: `Hello ${d.learnerName},` },
+          { kind: 'p', text: `The plan for your training ${d.bundleTitle} has changed:` },
+          { kind: 'list', items: planChanges(d.before, d.after) },
+          myLearning,
+        ],
+        LEARNER_FOOTER,
+      );
+    }
+    case 'ASSIGNMENT_CANCELLED': {
+      const d = data as TemplateData['ASSIGNMENT_CANCELLED'];
+      return build(
+        `Training cancelled: ${d.bundleTitle}`,
+        [
+          { kind: 'p', text: `Hello ${d.learnerName},` },
+          {
+            kind: 'p',
+            text: d.reassigned
+              ? `Your training ${d.bundleTitle} was given to someone else. You do not need to finish it.`
+              : `Your training ${d.bundleTitle} was cancelled. You do not need to finish it.`,
+          },
+          { kind: 'p', text: 'Courses you already passed and your certificates stay. If you have questions, please ask your manager.' },
+          myLearning,
+        ],
+        LEARNER_FOOTER,
+      );
     }
     case 'DUE_SOON': {
       const d = data as TemplateData['DUE_SOON'];
@@ -234,6 +294,40 @@ export function renderEmail<T extends EmailTemplate>(template: T, data: Template
         ],
         REVIEW_FOOTER,
       );
+    }
+    case 'REVIEW_DECIDED': {
+      const d = data as TemplateData['REVIEW_DECIDED'];
+      const attempt = `attempt ${d.attemptNumber} at ${d.courseTitle}`;
+      const blocks: Block[] = [{ kind: 'p', text: `Hello ${d.learnerName},` }];
+      if (d.changed) blocks.push({ kind: 'p', text: `The result of your ${attempt} was changed. This is the new result.` });
+      if (d.outcome === 'PASSED') blocks.push({ kind: 'p', text: `Well done! You passed ${d.courseTitle} with attempt ${d.attemptNumber}.` });
+      else if (d.outcome === 'RETURNED') blocks.push({ kind: 'p', text: `Your ${attempt} was returned to you for changes.` });
+      else blocks.push({ kind: 'p', text: `Your ${attempt} was not accepted as a pass.` });
+      if (d.outcome !== 'PASSED') {
+        blocks.push({
+          kind: 'p',
+          text: d.canTryAgain ? 'You can try again: open the course in My Learning, where you also find any feedback.' : 'You cannot start another attempt now. Please talk to your manager about what to do next. Any feedback is in My Learning.',
+        });
+      }
+      blocks.push(myLearning);
+      const subject = { PASSED: 'You passed', NOT_PASSED: 'Not passed', TRY_AGAIN: 'Please try again', RETURNED: 'Returned for changes' }[d.outcome];
+      return build(`${subject}: ${d.courseTitle}`, blocks, LEARNER_FOOTER);
+    }
+    case 'PURGE_FINISHED': {
+      const d = data as TemplateData['PURGE_FINISHED'];
+      const rows = `${d.deletedRows.toLocaleString('en-US')} ${many(d.deletedRows, 'row was', 'rows were')} deleted`;
+      const blocks: Block[] = [
+        { kind: 'p', text: `Hello ${d.name},` },
+        {
+          kind: 'p',
+          text: d.completed
+            ? `The data purge you started has finished. ${rows}.`
+            : `The data purge you started did not finish. ${rows} before it stopped. The reason is on the Integrations & Retention page.`,
+        },
+        { kind: 'list', items: [`Data: ${d.dataClass}`, `Older than: ${formatEmailDate(d.cutoffDate)}`, `Archive: ${d.archiveFileName ?? 'none'}`] },
+        { kind: 'link', label: 'Open Integrations & Retention', url: `${base}/integrations` },
+      ];
+      return build(`Data purge ${d.completed ? 'finished' : 'failed'}: ${d.dataClass}`, blocks, PURGE_FOOTER);
     }
     case 'TEST': {
       const d = data as TemplateData['TEST'];

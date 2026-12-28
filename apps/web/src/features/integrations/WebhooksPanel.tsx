@@ -27,12 +27,6 @@ const fieldClass = 'h-9 w-full rounded-md border border-border-strong bg-surface
 const alertClass = 'rounded-md bg-pill-review-bg px-3 py-2 text-sm text-pill-review-fg';
 
 const DELIVERY_TONE: Record<WebhookDeliveryStatus, PillTone> = { PENDING: 'neutral', RETRYING: 'floating', DELIVERED: 'dedicated', FAILED: 'review' };
-const LATER_LABELS: Record<string, string> = {
-  'attempt.submitted': 'exam submitted',
-  'attempt.flagged': 'exam flagged',
-  'user.offboarded': 'person left the company',
-};
-
 const message = (err: unknown, fallback: string) => (err instanceof ApiError ? err.message : fallback);
 const eventLabel = (e: string) => WEBHOOK_EVENT_LABELS[e as WebhookEvent] ?? (e === 'webhook.test' ? 'Test event' : e);
 
@@ -260,12 +254,10 @@ export function WebhooksPanel() {
               </h2>
             </div>
             <p className="mt-1 max-w-2xl text-sm text-fg-secondary">
-              SkillForge tells other company systems when training is assigned or completed and when a certificate is issued. Each message
-              is signed, so the receiver can check it came from SkillForge. A failed message is tried again for about 9 hours.
+              SkillForge tells other company systems when training is assigned or completed, when a test is handed in or held for review,
+              when a certificate is issued and when a person leaves. Each message is signed, so the receiver can check it came from
+              SkillForge. A failed message is tried again for about 9 hours.
             </p>
-            {list.data && list.data.laterEvents.length > 0 && (
-              <p className="mt-1 text-sm text-fg-secondary">Coming later: {list.data.laterEvents.map((e) => LATER_LABELS[e] ?? e).join(', ')}.</p>
-            )}
           </div>
           <Button variant="primary" size="sm" disabled={!list.data} onClick={() => setAdding(true)}>
             <Plus size={14} aria-hidden="true" />

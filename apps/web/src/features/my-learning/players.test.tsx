@@ -196,6 +196,7 @@ describe('test player', () => {
     expect(screen.getByText('100%')).toBeInTheDocument();
     expect(screen.getByText(/1 of 1 points · 1 of 3 attempts used/)).toBeInTheDocument();
     expect(screen.getByText('Passwords are personal.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Download summary' })).toBeInTheDocument();
     const nobody = screen.getByText('Nobody').closest('li')!;
     expect(within(nobody).getByLabelText('Correct answer')).toBeInTheDocument();
     expect(within(nobody).getByText('Your answer')).toBeInTheDocument();

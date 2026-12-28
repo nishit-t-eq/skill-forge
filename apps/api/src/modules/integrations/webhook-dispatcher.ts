@@ -109,7 +109,7 @@ export class WebhookDispatcher {
       .where(sql<boolean>`JSON_CONTAINS(event_types, ${JSON.stringify(type)})`)
       .execute();
     if (subs.length === 0) return;
-    const data = await this.eventData(type, event.tenant_id, event.aggregate_id);
+    const data = await this.eventData(type, event);
     if (!data) return;
     const body = JSON.stringify({ id: `evt_${event.id}`, type, createdAt: iso(event.occurred_at), data });
     await this.db
@@ -120,7 +120,37 @@ export class WebhookDispatcher {
   };
 
   /** What the receiver gets in `data`. Null when the record is gone (nothing is sent). */
-  private async eventData(type: WebhookEvent, tenantId: string, aggregateId: string): Promise<Record<string, unknown> | null> {
+  private async eventData(type: WebhookEvent, { tenant_id: tenantId, aggregate_id: aggregateId, payload }: DomainEvent): Promise<Record<string, unknown> | null> {
+    if (type === 'user.offboarded') {
+      const u = await this.db.selectFrom('users').select(['id', 'email', 'full_name']).where('id', '=', aggregateId).where('tenant_id', '=', tenantId).executeTakeFirst();
+      return u ? { employee: { id: u.id, email: u.email, fullName: u.full_name } } : null;
+    }
+    if (type === 'attempt.submitted' || type === 'attempt.flagged') {
+      const t = await this.db
+        .selectFrom('attempts as t')
+        .innerJoin('enrollments as e', 'e.id', 't.enrollment_id')
+        .innerJoin('assignments as a', 'a.id', 'e.assignment_id')
+        .innerJoin('users as u', 'u.id', 'a.assignee_id')
+        .innerJoin('courses as c', 'c.id', 'e.course_id')
+        .select(['t.id', 't.attempt_number', 't.submitted_at', 'c.id as course_id', 'c.title', 'u.id as user_id', 'u.email', 'u.full_name'])
+        .where('t.id', '=', aggregateId)
+        .where('a.tenant_id', '=', tenantId)
+        .executeTakeFirst();
+      if (!t) return null;
+      // The status is the one at that moment (from the event), not one decided since. Scores, answers and the
+      // integrity score or reasons are never sent; a held attempt is only PENDING in attempt.submitted.
+      const { status } = payload as { status?: string };
+      return {
+        attempt: {
+          id: t.id,
+          number: t.attempt_number,
+          ...(type === 'attempt.submitted' ? { result: status === 'PASSED' || status === 'FAILED' ? status : 'PENDING' } : { status }),
+          submittedAt: iso(t.submitted_at),
+          course: { id: t.course_id, title: t.title },
+          employee: { id: t.user_id, email: t.email, fullName: t.full_name },
+        },
+      };
+    }
     if (type === 'certificate.issued') {
       const c = await this.db
         .selectFrom('certificates as c')

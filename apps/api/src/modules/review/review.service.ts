@@ -435,6 +435,7 @@ export class ReviewService {
         certificateRevoked,
       },
     });
+    await ctx.emit({ aggregateType: 'attempt', aggregateId: r.attempt_id, eventType: 'review.decided', payload: { attemptId: r.attempt_id, decisionId } });
     if (override) {
       await ctx.emit({ aggregateType: 'attempt', aggregateId: r.attempt_id, eventType: 'review.overridden', payload: { attemptId: r.attempt_id, decisionId } });
     }
@@ -615,6 +616,7 @@ export class ReviewService {
           certificateRevoked: settled.certificateRevoked,
         },
       });
+      await ctx.emit({ aggregateType: 'attempt', aggregateId: r.attempt_id, eventType: 'review.decided', payload: { attemptId: r.attempt_id, decisionId } });
       if (override) {
         await ctx.emit({ aggregateType: 'attempt', aggregateId: r.attempt_id, eventType: 'review.overridden', payload: { attemptId: r.attempt_id, decisionId } });
       }
@@ -684,6 +686,7 @@ export class ReviewService {
           enrollmentStatusAfter: settled.enrollmentAfter,
         },
       });
+      await ctx.emit({ aggregateType: 'attempt', aggregateId: r.attempt_id, eventType: 'review.decided', payload: { attemptId: r.attempt_id, decisionId } });
     }, { readCommitted: true });
     return this.detail(actor, attemptId);
   }

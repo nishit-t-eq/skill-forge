@@ -2,7 +2,6 @@ import { Inject, Injectable } from '@nestjs/common';
 import {
   WEBHOOK_EVENT_LABELS,
   WEBHOOK_EVENTS,
-  WEBHOOK_LATER_EVENTS,
   WEBHOOK_RECENT_DELIVERIES,
   webhookUrlProblem,
   type CreateWebhookInput,
@@ -83,7 +82,6 @@ export class WebhookService {
         };
       }),
       events: WEBHOOK_EVENTS.map((type) => ({ type, label: WEBHOOK_EVENT_LABELS[type] })),
-      laterEvents: [...WEBHOOK_LATER_EVENTS],
     };
   }
 

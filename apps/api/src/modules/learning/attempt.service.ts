@@ -420,6 +420,7 @@ export class AttemptService {
         enrollmentStatus: next,
       },
     });
+    await ctx.emit({ aggregateType: 'attempt', aggregateId: attempt.id, eventType: 'attempt.submitted', payload: { attemptId: attempt.id, enrollmentId: e.id, status } });
     if (status === 'NEEDS_REVIEW' || status === 'VOIDED') {
       // The review queue item; the email worker tells the person's manager (ADR-024, Q7.7).
       await ctx.emit({ aggregateType: 'attempt', aggregateId: attempt.id, eventType: 'attempt.flagged', payload: { attemptId: attempt.id, enrollmentId: e.id, status } });
@@ -500,6 +501,7 @@ export class AttemptService {
         enrollmentStatus: next,
       },
     });
+    await ctx.emit({ aggregateType: 'attempt', aggregateId: attempt.id, eventType: 'attempt.submitted', payload: { attemptId: attempt.id, enrollmentId: e.id, status } });
     // The queue item; the email worker tells the person's manager (ADR-024 for voided, ADR-025 for grading).
     await ctx.emit({
       aggregateType: 'attempt',

@@ -92,8 +92,8 @@ still works with the newer schema. Never edit an applied migration (the runner r
   the SkillForge database user is not enough ("needs RELOAD or FLUSH_TABLES"). The dump is written as `.partial` and renamed only when it
   finished: a failed run keeps no dump, prints `BACKUP FAILED: <reason>` and exits non-zero, so cron mails the error. It writes a compressed dump with a SHA-256 file (check a copy with `sha256sum -c <file>.sha256` in the folder holding both) and keeps 30 days, then copies the uploaded files to `/var/backups/skillforge/files/`
   (files deleted in the app stay in that copy, so an older dump never points at a missing file). The copy includes the
-  purge archives in `retention-archives/` (section 18). **Copy backups off the server**, files folder included (rsync
-  line at the end of the script).
+  purge archives in `retention-archives/` (section 18). **Copy backups off the server**, files folder included
+  ("Off-server copies" below).
 - **Permissions** (security review 2026-12-23, M3): the dumps hold the whole database (password hashes, personal
   data, results, audit log). The script runs with `umask 077`, keeps `/var/backups/skillforge` (and `files/`) at mode
   700 and writes every dump, `.partial` and `.sha256` file at mode 600, in Docker and host mode alike. **Upgrading an
@@ -107,9 +107,92 @@ still works with the newer schema. Never edit an applied migration (the runner r
   `/etc/skillforge/mysql-backup.cnf`), `FILES_DIR` (uploaded files; default `FILE_STORAGE_HOST_DIR` from `.env.prod`
   with Docker, otherwise `/var/lib/skillforge/files`). For example a test run into a scratch folder:
   `sudo BACKUP_MODE=host BACKUP_DIR=/tmp/sf-backup-test /opt/skillforge/current/deploy/backup.sh`.
-- Every 5 minutes: copy new MySQL binary logs off the server (for point-in-time recovery).
-- Restore drill (quarterly): start a scratch MySQL, load the latest dump, replay binary logs up to a chosen time with `mysqlbinlog --stop-datetime`, run `migrate`, copy `files/` from the backup into the files folder (owned by the service user), start the API against it,
+- Every 5 minutes: copy the MySQL binary logs off the server (for point-in-time recovery, "Off-server copies" below).
+- Restore drill (quarterly): start a scratch MySQL, restore into it as in "Restore from the off-server copies" below, run `migrate`, copy `files/` from the backup into the files folder (owned by the service user), start the API against it,
   sign in, open the matrix and one course file. Record time taken.
+
+### Off-server copies
+`deploy/offsite-copy.sh` copies the backups to a mounted folder, to another server over SSH (rsync), or both. **It is
+off until you set it up**: without `/etc/skillforge/offsite.conf` it does nothing and says so.
+
+| Command | How often | What it does |
+|---|---|---|
+| `offsite-copy.sh backups` | nightly, after `backup.sh` | Copies finished dumps (those with a `.sha256`) and new uploaded files, then removes old copies |
+| `offsite-copy.sh binlogs` | every 5 minutes | Copies the MySQL binary logs, the one being written included. At most about 5 minutes of work can be lost |
+
+Set it up on the server that runs MySQL, as root:
+1. `apt install rsync age` (`age` only for encryption, `openssh-client` for SSH).
+2. The destination: make a folder only its owner can open (`chmod 700`) and an empty file `.skillforge-offsite` in it.
+   Nothing is written to a place without that file, so an unmounted disk is noticed. On another server, use an account
+   that only serves this purpose; rsync must be installed there.
+3. For SSH: `ssh-keygen -t ed25519 -N '' -f /etc/skillforge/offsite-ssh-key`, add the `.pub` line to that account's
+   `authorized_keys`, and save the server's key with `ssh-keyscan <server> > /etc/skillforge/offsite-known-hosts`
+   (compare it with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` run on the backup server). An unknown or
+   changed server key is refused.
+4. Encryption (recommended): on **another** computer run `age-keygen -o skillforge-backup-key.txt`. Keep that file in
+   the company password manager; without it the copies cannot be opened. Put only its `age1...` public key in
+   `/etc/skillforge/offsite-age-public-key.txt` on this server. This server cannot open its own copies, and the script
+   refuses a file that holds a private key. File names and sizes stay visible.
+5. Copy `offsite/offsite.conf.example` (in the `deploy/` folder) to `/etc/skillforge/offsite.conf` (mode 600) and edit
+   it. Use `BACKUP_MODE=docker` with Docker. The file is read as text, never run.
+6. Run `offsite-copy.sh backups` and `offsite-copy.sh binlogs` once by hand. The first run copies everything there is.
+7. Turn on the timers: copy the four `offsite/skillforge-offsite-*` files to `/etc/systemd/system/`, then
+   `systemctl daemon-reload && systemctl enable --now skillforge-offsite-backups.timer skillforge-offsite-binlogs.timer`.
+   With Docker, first change the path in both `.service` files to `/opt/skillforge/deploy/offsite-copy.sh`. Or use
+   root's crontab, with the same path change for Docker:
+   ```
+   30 2 * * *   /opt/skillforge/current/deploy/offsite-copy.sh backups > /dev/null
+   */5 * * * *  /opt/skillforge/current/deploy/offsite-copy.sh binlogs > /dev/null
+   ```
+
+**Checks and clean-up**: a dump is checked against its own checksum before it is sent, and every copy is compared with
+the original by checksum on both sides. Dumps older than `OFFSITE_KEEP_DAYS` (90) are removed only after a run without
+problems, and the newest `OFFSITE_KEEP_LAST` (7) good ones always stay, however old. In a folder those are read again
+and checked every night; over SSH only that both files are there. Binary logs are kept `OFFSITE_BINLOG_KEEP_DAYS` (35)
+and never less than the oldest of those dumps needs. Uploaded files are never removed at the destination.
+
+**When it fails** it prints `OFFSITE COPY FAILED: <reason>` and exits with an error: cron mails it; with the timers see
+`systemctl --failed` and `journalctl -u skillforge-offsite-backups` (or `-binlogs`), and **have your monitoring watch
+those two services**, because systemd sends no mail. One destination failing does not stop the other.
+
+| Message | Do this |
+|---|---|
+| `has no .skillforge-offsite marker file` | The disk is not mounted, the path is wrong or the server cannot be reached; the end of the message says which |
+| `the newest nightly backup is ... more than 24 hours old` | `backup.sh` did not run; see its cron mail |
+| `does not match its checksum file` | The dump on this server is damaged. Run `backup.sh` again, and check the disk |
+| `the copy dumps/... is damaged` | Delete that copy and its `.sha256` at the destination and run again |
+| `gap in the binary logs` | Shown once: a log was removed before it was copied, or numbering started again. Run `backup.sh`, then `offsite-copy.sh backups` |
+| `the previous ... run is still going` | Normal once after a large first copy; otherwise the destination is slow |
+
+A person with root on this server can also delete the copies it can reach. If that matters, let the backup server or
+storage keep its own snapshots.
+
+### Restore from the off-server copies
+To the state just before a mistake, on a **new or scratch** MySQL 8 server that holds no `skillforge` database.
+Stop the SkillForge API and worker first when it is the live server. Times are UTC.
+1. Copy `dumps/`, `binlogs/` and `files/` to a private folder and check them, in `dumps/` and in `binlogs/`:
+   `sha256sum -c -- *.sha256`. The newest binary log has no checksum file yet; that is normal.
+2. When encrypted: `for f in *.age; do age -d -i skillforge-backup-key.txt -o "${f%.age}" "$f"; done` in both folders
+   (and for the files in `files/`, `find files -name '*.age'`).
+3. Choose the newest dump from **before** the mistake, and load it:
+   ```bash
+   mysql -e 'CREATE DATABASE skillforge CHARACTER SET utf8mb4'
+   gunzip -c dumps/skillforge-<time>.sql.gz | mysql skillforge
+   ```
+4. Find where the binary logs continue: `gunzip -c dumps/skillforge-<time>.sql.gz | head -n 60 | grep LOG_POS` shows a
+   log name and a position, for example `mysql-bin.000042` and `157`.
+5. Copies are named `<time started>-<log name>`. Give `mysqlbinlog` the newest copy of that log started at or before the
+   dump, and every later one, in order, **in one command**. It stops before the first change at or after the time given:
+   ```bash
+   cd binlogs && TZ=UTC mysqlbinlog --start-position=157 --stop-datetime='2026-12-28 09:14:00' \
+     20261228T011501Z-mysql-bin.000042 20261228T060000Z-mysql-bin.000043 | mysql
+   ```
+   `--start-position` applies to the first log only. The logs hold every database of the server; to restore into a
+   server that has others, add `--database=skillforge`.
+6. Copy `files/` into the files folder (`chown -R skillforge:skillforge`, or `SKILLFORGE_UID:SKILLFORGE_GID`), check the
+   database user exists and has its rights, run the migrations, start the API, and sign in. Then run `backup.sh`.
+
+`deploy/offsite/test-offsite.sh` runs all of this with made-up data on MySQL servers of its own in a temporary folder.
 
 ## 7. Incident playbooks
 | Symptom | Check | Action |
@@ -257,8 +340,8 @@ course result (`enrollment.completed`) is, as for every course.
 | "Flashcards say: finish the main content first" | The course's files in the course view | The learner views the course files first; then sessions start |
 | "The course shows 99%" | Drawer | Progress stops at 99% until the course passes (mastery share reached, or every step done) |
 
-**Known limit**: the file of a step that is still locked can be downloaded if the learner knows its link. Only the
-step's progress is guarded; the file is part of a course the learner is assigned anyway.
+**Step files are locked with their step**: the file link of a step whose turn has not come answers 409 `STEP_LOCKED`
+to the learner, unless the same file is open to them in another course. L&D (content authors) can always open it.
 
 ## 13. File storage limits and purge
 Added by migration `0010_asset_purge.sql` (ADR-011 addendum, 2026-12-19). Settings, all optional, in the settings
@@ -340,7 +423,9 @@ number shows "We could not find this certificate".
 **PDF**: `GET /api/v1/certificates/<id>/pdf` (A4 landscape, QR code to the verification page). The owner, L&D
 Admins, Super Admins, Auditors and the person's managers can download it. The QR code uses the server name in
 effect when the PDF is made. After a [server name change](#10-change-the-server-name), the signed content still
-holds the old address; the verification page works on the new name by certificate number.
+holds the old address; the verification page works on the new name by certificate number. The PDF is drawn again at
+each download and never stored; the signature covers the certificate's data, not the file, so a change to the
+PDF's look or fonts does not affect any certificate already issued.
 
 **Revoke**: L&D Admin or Super Admin, on the **Certificates** page: **Revoke**, give a reason (5 to 255
 characters) and type `REVOKE`. A revoke cannot be undone in the app; if it was a mistake, the person passes the
@@ -361,6 +446,10 @@ The **Reports & Exports** page and the Weekly Matrix **Export** button (ADR-019,
 **Routes**
 - `GET /api/v1/reports/<report>`: the first 50 rows, the total and the filter choices. Needs `report:read`. Not audited.
 - `GET /api/v1/reports/<report>/export?format=csv|xlsx|pdf&<filters>`: the whole report as a file. Needs `report:export`.
+- `GET /api/v1/my/transcript/pdf` (own) and `GET /api/v1/people/<id>/transcript/pdf` (needs `report:export` and the person in
+  scope, else 404): one person's training transcript. Drawn at each download, not stored.
+- `GET /api/v1/my/attempts/<id>/pdf` (own) and `GET /api/v1/reviews/<attemptId>/pdf` (whoever may open that review): one
+  attempt's summary, without questions and answers. Drawn at each download, not stored.
 - `<report>` is `employee-progress`, `bench-utilization`, `course-effectiveness`, `certificate-register`,
   `audit-log`, `integrity-review`, `activity`, or `weekly-matrix` (export only). The audit log also needs `audit:read` with company-wide access,
   and the certificate register `certificate:register`; without them the report answers 404.
@@ -371,6 +460,8 @@ The **Reports & Exports** page and the Weekly Matrix **Export** button (ADR-019,
 | What | Audit action | Details |
 |---|---|---|
 | A report or the Weekly Matrix downloaded | `report.export` (record type `report`, record ID = report name) | report, title, format, filters, row count. Never row data. |
+| A training transcript downloaded | `report.export` (record ID `transcript`) | the same; the filters hold the person's ID and name, the row count is the number of courses |
+| An attempt summary downloaded | `report.export` (record ID `attempt-summary`) | the same; the filters hold the attempt ID and the person's ID and name. Never the result |
 
 The entry is written when the download starts, after the row limit check. A download that is refused (too many rows,
 bad filters, no access) writes no `report.export` entry. To see who downloaded what:
@@ -383,7 +474,7 @@ the dates or filters and try again."), and the page shows the same message. The 
 **PDF limit**: a PDF holds at most **5,000 rows** (`PDF_ROW_LIMIT`). Above it the API answers 422 `EXPORT_TOO_LARGE`
 with `details.format = "pdf"` ("This report has N rows. A PDF can hold at most 5,000. Download CSV or Excel instead,
 or narrow the dates or filters."); the page turns the **Download PDF** button off and says why. A 5,000-row PDF is
-about 190 pages (portrait) to 300 pages (landscape), under 1 MB, and takes 1 to 2 seconds to draw; the 50,000-row
+about 190 pages (portrait) to 300 pages (landscape), about 1 MB, and takes 2 to 4 seconds to draw (other requests are served in between pages); the 50,000-row
 CSV and Excel limit is unchanged.
 
 **How files are made**
@@ -395,8 +486,13 @@ CSV and Excel limit is unchanged.
 - PDF (`apps/api/src/modules/reports/pdf-writer.ts`, pdfkit, the certificate fonts): A4, landscape above six columns,
   only the columns marked for PDF on wide reports (the header says the full set is in CSV and Excel). Rows are a
   fixed two lines high; longer text ends with "…". Each finished page is sent straight away and the writer waits
-  while the connection is full. Letters outside Western European (Windows-1252) show as `?`: the standard PDF fonts
-  have no others, and no font file is embedded. PDFs have no formulas, so no `'` is added.
+  while the connection is full. PDFs have no formulas, so no `'` is added.
+- **PDF fonts** (`apps/api/src/common/pdf`, every PDF including certificates): Noto Sans, Noto Sans Devanagari and
+  Noto Sans Gujarati from `apps/api/assets/fonts` (SIL Open Font License, licence files beside them). They ship with
+  the API, nothing is installed on the server. Each file embeds only the letters it uses (about 10 to 20 KB). Letters
+  of other scripts (Tamil, Bengali, Arabic, Chinese, emoji) show as `?`. To add a script: add its Noto font files and
+  licence, and a family in `pdf-fonts.ts`. If a PDF fails with `ENOENT … assets/fonts`, the release was copied
+  without its `assets` folder: install the release again.
 - Text cells starting with `=`, `+`, `-`, `@`, a tab or a carriage return get a leading `'` (formula injection guard).
 - If a download (any format, PDF included) fails after it started (for example the database connection drops), the API logs
   `Export <report> (<format>) failed after it started` and cuts the connection, so the browser reports a failed
@@ -527,10 +623,16 @@ API and the rest of the worker work the same either way.
 At start the worker logs `email notifications on` with host, port and limit, or `email notifications off`.
 
 **How it works**
-- Events from the outbox (`assignment.created`, `certificate.issued`) and an hourly due-date check become rows in
+- Events from the outbox (`assignment.created`, `assignment.updated`, `assignment.cancelled`, `certificate.issued`,
+  `attempt.flagged`, `attempt.grading`, `review.decided`, `review.overridden`, `retention.purge_finished`) and an hourly due-date check become rows in
   `email_notifications`, one per dedupe key (`assignment.created:<assignment>`, `certificate.issued:<certificate>`,
   `due-soon:<assignment>`, `overdue:<assignment>`, `overdue-manager:<assignment>`). A restart or a replayed event
   never queues a second email.
+- Assignment changes wait 10 minutes (`assignment.changed:<assignment>:<event>`). Later changes in that time are merged
+  into the waiting email. Changed back, or cancelled meanwhile: **SKIPPED**, "No longer needed".
+- Results (`review-decided:<attempt>:<decision>`): when L&D changes a decision the learner gets a new email only if the
+  result changes for them. They are never told about integrity checks, voiding or the reviewer's note.
+- "Due soon" and "overdue" go once per assignment, so they are not repeated after the due date moves.
 - Due soon: the due date is 1 to 3 days away (UTC dates), the assignment is active, at least one course is not
   passed, and it was not assigned today. Overdue: the due date was 1 to 7 days ago with courses still unfinished;
   the learner and the manager each get one.
@@ -546,7 +648,7 @@ At start the worker logs `email notifications on` with host, port and limit, or 
 | `PENDING` (Waiting) | Queued, or waiting for the next try after a failure |
 | `SENT` | The mail server accepted it. It does not prove the email reached the inbox |
 | `FAILED` | Five tries failed. `last_error` has the server's reply. It is not tried again |
-| `SKIPPED` | Not sent on purpose. `skip_reason`: `EMAIL_OFF` (no `SMTP_HOST`, also for emails waiting when email was turned off), `OPTED_OUT` (the person turned off "Email me about my training"), `INACTIVE` (offboarded, suspended or deleted), `NO_EMAIL` |
+| `SKIPPED` | Not sent on purpose. `skip_reason`: `EMAIL_OFF` (no `SMTP_HOST`, also for emails waiting when email was turned off), `OPTED_OUT` (the person turned off "Email me about my training"), `INACTIVE` (offboarded, suspended or deleted), `NO_EMAIL`, `NO_LONGER_NEEDED` (a change to an assignment that was undone, or the assignment was cancelled, before the email went) |
 
 Skipped emails are never sent later, so turning email on does not send a pile of old emails.
 
@@ -759,8 +861,8 @@ To see what a system sent for a person:
 `SELECT allocation_date, project_name, hours, updated_at FROM resource_allocations WHERE user_id = '<id>' AND source = 'RESOURCE_SYNC' ORDER BY allocation_date DESC LIMIT 20;`
 
 **How webhooks are sent**
-- The worker turns `assignment.created`, `assignment.completed` and `certificate.issued` events from the outbox into
-  rows in `webhook_deliveries`, one per event per endpoint that is on and wants that event (a replayed event never
+- The worker turns the six events (`assignment.created`, `assignment.completed`, `attempt.submitted`,
+  `attempt.flagged`, `certificate.issued`, `user.offboarded`) from the outbox into rows in `webhook_deliveries`, one per event per endpoint that is on and wants that event (a replayed event never
   makes a second row). The exact body is stored, so every retry sends the same bytes.
 - Every 5 seconds the worker sends due deliveries, 5 at a time, 10 seconds each at most, signed with the endpoint's
   secret (`X-SkillForge-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, t.body)>`), with `X-SkillForge-Event` and
@@ -1311,7 +1413,7 @@ setting; migration `0024_assignment_actions.sql` adds the columns below.
 On a reassigned assignment the list says "Reassigned to / from <name>" only when that person is in the viewer's scope;
 otherwise "another person" (a manager does not learn who in another team received the work).
 
-Outbox events: `assignment.cancelled`, `assignment.updated` (not sent to webhooks or as email), and the existing
+Outbox events: `assignment.cancelled`, `assignment.updated` (emails to the learner, section 17; not sent to webhooks), and the existing
 `assignment.created` (email to the new person on reassign) and `assignment.completed` (webhooks). Errors: 404 for an
 assignment outside the person's scope or company, 403 on one's own, 409 `ASSIGNMENT_CLOSED` when it is not active,
 422 `NOT_ENOUGH_BENCH_TIME` (nothing changed), `ALREADY_STARTED`, `DUE_DATE_IN_PAST`, `DUE_BEFORE_START`,

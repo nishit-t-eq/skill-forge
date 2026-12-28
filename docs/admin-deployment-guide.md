@@ -160,6 +160,9 @@ temporary password from a Super Admin. When Google sign-in is wanted, follow the
   prints `BACKUP FAILED` and keeps no dump. The backup folder is mode 700 and the dumps mode 600 (only root can read
   them); a server set up before this was in place needs one command, see
   [runbook section 6](operations-runbook.md#6-backups-and-restore) ("Permissions").
+- Off-server copies (recommended, off by default): `offsite-copy.sh` copies the nightly backups, and every 5 minutes the
+  MySQL binary logs, to a mounted folder or another server, encrypted if you wish. Set it up as in
+  [runbook section 6](operations-runbook.md#off-server-copies); no app setting is involved.
 - Clock: keep the server clock synchronised (`timedatectl` shows "System clock synchronized: yes"; install `chrony`
   if not). Ending someone's access at once relies on it, more so when the API and worker run on separate servers.
   Archives of data purges are written to the same files folder (`retention-archives/`) and are copied by the same
