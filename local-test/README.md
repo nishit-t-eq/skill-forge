@@ -1,6 +1,7 @@
 # Test the resource tracker and SkillForge together on your computer
 
 Starts both apps, connected, with made-up people. Works the same on Windows, Mac and Linux.
+No Docker? Use [the same test without Docker](WITHOUT-DOCKER.md).
 
 **Why it is safe**
 - Your three code folders are only read, never changed. Settings files (`.env`) in them are not used.
