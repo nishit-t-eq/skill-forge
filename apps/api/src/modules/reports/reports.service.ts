@@ -64,6 +64,7 @@ import { WorkPatternService } from '../calendar/work-pattern.service';
 import { CertificateService } from '../certificates/certificate.service';
 import { ScopeService } from '../iam/scope.service';
 import { LEARNER_ATTEMPT_STATUSES } from '../learning/attempt-count';
+import { MatrixPeopleFilter } from '../matrix/matrix-people-filter';
 import { MatrixService } from '../matrix/matrix.service';
 import { companyDateOf, companyDayStart, companyTimeZone, companyToday } from '../../common/company-time';
 
@@ -113,6 +114,7 @@ export class ReportsService {
     private readonly uow: UnitOfWork,
     private readonly scope: ScopeService,
     private readonly matrix: MatrixService,
+    private readonly matrixPeople: MatrixPeopleFilter,
     private readonly patterns: WorkPatternService,
     private readonly certificates: CertificateService,
   ) {}
@@ -1032,7 +1034,12 @@ export class ReportsService {
     const labels: { label: string; value: string }[] = [{ label: 'Week', value: `${view.days[0]} to ${view.days[view.days.length - 1]}` }];
     if (q.stack) labels.push({ label: 'Tech stack', value: q.stack });
     if (q.managerId) labels.push({ label: 'Manager', value: view.filters.managers.find((m) => m.id === q.managerId)?.fullName ?? q.managerId });
-    if (q.status && q.status !== 'ALL') labels.push({ label: 'Status', value: { BENCH_ONLY: 'Bench only', IN_PROGRESS: 'In progress', OVERDUE: 'Overdue' }[q.status] });
+    if (q.status && q.status !== 'ALL') labels.push({ label: 'Status', value: { BENCH_ONLY: 'Bench only', IN_PROGRESS: 'In progress', OVERDUE: 'Overdue', FLAGGED: 'Flagged' }[q.status] });
+    if (q.courseId || q.bundleId) {
+      const options = await this.matrixPeople.options(actor);
+      if (q.bundleId) labels.push({ label: 'Bundle', value: options.bundles.find((b) => b.id === q.bundleId)?.title ?? q.bundleId });
+      if (q.courseId) labels.push({ label: 'Course', value: options.courses.find((c) => c.id === q.courseId)?.title ?? q.courseId });
+    }
     if (q.q) labels.push({ label: 'Search', value: q.q });
     return {
       key: 'weekly-matrix',

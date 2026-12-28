@@ -1631,6 +1631,16 @@ presses **Apply next Sync now anyway** (audited `tracker_sync.brake_override`, u
 | Sign-in: "Too many sign-in attempts. Try again in N minutes." | the tracker's own limit for that email | wait |
 | Sign-in: "Choose a new password in the resource tracker first" | the tracker requires a password change | the person changes it in the tracker |
 
+**Weeks without tracker data on the Weekly Matrix** (ADR-035)
+| What people see | Meaning | What to do |
+|---|---|---|
+| "Work not loaded for this week" | no finished full, manual or backfill run covers that week | normal before the backfill start and beyond `TRACKER_WEEKS_AHEAD`; run **Backfill** or **Sync now**, or raise the setting |
+| "Not in the resource tracker" | the week is loaded, but the person was never matched by email | fix the email in the tracker or in SkillForge, then **Sync now** |
+| Banner "the resource tracker is not connected" | `TRACKER_SYNC` is off | only hours already saved (pushed or typed in) are shown |
+
+A person-week that failed inside a run that otherwise finished counts as loaded; it is listed as a problem on the panel.
+The Month view and the overview use a fixed number of queries (11 for a month, for 1 or 508 people; about 0.1 s for 508).
+
 **Checks**
 ```sql
 SELECT kind, status, started_at, finished_at, error_message, JSON_EXTRACT(counts, '$.matched') AS matched

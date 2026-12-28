@@ -179,7 +179,8 @@ export class ReviewService {
     const v = await this.scope.visibility(actor);
     if (!v.all && v.userIds.length === 0) return empty;
     const c = await this.conditions(actor, v);
-    const match = this.isReadOnly(actor) ? c.decided : this.matchSql(c, q.filter);
+    const shown = this.isReadOnly(actor) ? c.decided : this.matchSql(c, q.filter);
+    const match = q.enrollmentId ? sql<boolean>`(${shown} AND e.id = ${q.enrollmentId})` : shown;
     const counted = await this.base(this.db, actor, v).select(sql<number>`COUNT(*)`.as('n')).where(match).executeTakeFirst();
     const total = Number(counted?.n ?? 0);
     const pageCount = Math.max(1, Math.ceil(total / q.pageSize));
@@ -189,6 +190,21 @@ export class ReviewService {
     const rows = await this.rows(this.db, actor, v, match, { oldestFirst, limit: q.pageSize, offset: (q.page - 1) * q.pageSize });
     const items = await this.assess(actor, this.db, rows, v);
     return { filter: q.filter, items: items.map((a) => this.toItem(a)), total, page: q.page, pageSize: q.pageSize, pageCount };
+  }
+
+  /**
+   * People with an item still open in the queue (flagged, held or waiting to be graded, no decision yet) that this
+   * viewer can open there: the Weekly Matrix "Flagged" filter (ADR-035). Read-only viewers never see open items in
+   * the queue, so they are refused here instead of getting a misleading empty list.
+   */
+  async peopleWithOpenItems(actor: Actor): Promise<string[]> {
+    this.assertCanRead(actor);
+    if (this.isReadOnly(actor)) throw AppError.forbidden('Only people who decide in the review queue can filter by flagged.');
+    const v = await this.scope.visibility(actor);
+    if (!v.all && v.userIds.length === 0) return [];
+    const c = await this.conditions(actor, v);
+    const rows = await this.base(this.db, actor, v).select('u.id').distinct().where(sql<boolean>`NOT ${c.decided}`).execute();
+    return rows.map((r) => r.id);
   }
 
   /** The menu badge: items waiting for this person's decision, counted in the database. */

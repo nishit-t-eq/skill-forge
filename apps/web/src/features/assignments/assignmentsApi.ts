@@ -29,6 +29,7 @@ export const assignmentKeys = {
   all: ['assignments'] as const,
   list: (filters: AssignmentFilters, page: number) => ['assignments', 'list', filters, page] as const,
   options: ['assignments', 'filter-options'] as const,
+  forEnrollment: (enrollmentId: string) => ['assignments', 'enrollment', enrollmentId] as const,
 };
 
 function query(filters: AssignmentFilters, page: number): Record<string, string> {
@@ -39,6 +40,8 @@ function query(filters: AssignmentFilters, page: number): Record<string, string>
 
 export const assignmentsApi = {
   list: (filters: AssignmentFilters, page: number, signal?: AbortSignal) => api.get<AssignmentListResponse>('/assignments', query(filters, page), signal),
+  /** The assignment an enrollment belongs to (0 or 1 item), with what the viewer may do. */
+  forEnrollment: (enrollmentId: string, signal?: AbortSignal) => api.get<AssignmentListResponse>('/assignments', { enrollmentId, pageSize: '1' }, signal),
   options: (signal?: AbortSignal) => api.get<AssignmentFilterOptions>('/assignments/filter-options', undefined, signal),
   cancel: (id: string, input: CancelAssignmentInput) => api.post<AssignmentActionResult>(`/assignments/${id}/cancel`, input),
   change: (id: string, input: ChangeAssignmentInput) => api.post<AssignmentActionResult>(`/assignments/${id}/change`, input),

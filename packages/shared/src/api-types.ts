@@ -1,4 +1,5 @@
 import type { BlockKind, MatrixSummary } from './matrix';
+import type { WorkMissing } from './matrix-views';
 import type { PasswordStatus } from './passwords';
 import type { RoleCode } from './permissions';
 
@@ -22,6 +23,8 @@ export interface MatrixBlock {
   progressPct?: number;
   /** Learning blocks: the enrollment, to open its course details and attempt history. */
   enrollmentId?: string;
+  /** Learning blocks: set when the block is marked done or its course has been passed. */
+  completed?: boolean;
 }
 
 export interface MatrixDay {
@@ -60,6 +63,8 @@ export interface MatrixRow {
   days: MatrixDay[];
   summary: MatrixSummary;
   hasOverdue: boolean;
+  /** The tracker sync is on but this week's work is not known for this person (ADR-035). */
+  workMissing?: WorkMissing;
 }
 
 /** One row of `GET /users`. */
@@ -139,6 +144,8 @@ export interface WeeklyMatrixResponse {
   holidays: PublicHoliday[];
   rows: MatrixRow[];
   filters: { stacks: string[]; managers: { id: string; fullName: string }[] };
+  /** Off: project bookings and leave are not read from the tracker, so free hours are an upper limit (ADR-035). */
+  trackerSyncOn: boolean;
   /** Present only while the resource tracker sync is on (ADR-033): how old the tracker data is. */
   trackerData?: { asOf: string | null; stale: boolean };
 }

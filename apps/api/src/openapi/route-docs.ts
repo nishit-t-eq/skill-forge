@@ -292,8 +292,22 @@ export const ROUTE_DOCS: Record<string, RouteDoc> = {
   // ---- Weekly Matrix ----
   'GET /api/v1/matrix/weekly': {
     summary: 'The Weekly Matrix for one week',
-    description: 'Managers see their own team only.',
+    description:
+      'Managers see their own team only. `status=FLAGGED` (people with an open item in the review queue) needs `review:decide`, else 403. `workMissing` on a row means the resource tracker sync has not loaded that person’s week.',
     response: 'WeeklyMatrixResponse',
+  },
+  'GET /api/v1/matrix/monthly': {
+    summary: 'The matrix for one month, by week',
+    description:
+      'The same people, filters and hours as the week view, per working week. A week across two months is whole in both. `month` is `YYYY-MM`, default the current month.',
+  },
+  'GET /api/v1/matrix/filter-options': {
+    summary: 'Courses and bundles for the matrix filter',
+    description: 'Only those assigned to people the viewer sees on the matrix.',
+  },
+  'GET /api/v1/matrix/people/{userId}/overview': {
+    summary: 'One person’s work and learning together',
+    description: 'From this week on, 9 weeks by default (`weeks`, at most 13). Anyone the viewer does not see on the matrix is 404.',
   },
 
   // ---- Assignments ----

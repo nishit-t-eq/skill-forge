@@ -301,6 +301,9 @@ Every route of the API, grouped by what it needs. Paths start with `/api/v1` exc
 
 **`matrix:read`**
 
+- `GET /api/v1/matrix/filter-options`
+- `GET /api/v1/matrix/monthly`
+- `GET /api/v1/matrix/people/{userId}/overview`
 - `GET /api/v1/matrix/weekly`
 
 **`report:export`**

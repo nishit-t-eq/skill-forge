@@ -35,6 +35,8 @@ export const listAssignmentsQuerySchema = z
     bundleId: optionalUuid,
     /** Assignments that include this course. */
     courseId: optionalUuid,
+    /** The assignment this enrollment belongs to (from a Weekly Matrix training block). */
+    enrollmentId: optionalUuid,
     status: z.preprocess((v) => (v === '' ? undefined : v), z.enum(ASSIGNMENT_STATUS_FILTERS).optional()),
     dueFrom: optionalDate,
     dueTo: optionalDate,

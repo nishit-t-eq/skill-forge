@@ -444,6 +444,25 @@ people come from the CSV import.
   `user.offboard` entry per person and one `user.directory_sync` summary, all with the same `syncRunId`. Details:
   [runbook section 24](docs/operations-runbook.md#24-google-directory-sync-optional).
 
+## Features: Weekly Matrix, month view and work with learning
+The Weekly Matrix shows project work and training together (ADR-035).
+
+- **Week / Month**: Month shows the same people by week: work by project, training by course (the largest two of each,
+  "and N more" opens the rest), bench, overbooking, leave, holidays, and training overdue or completed. Select a week to
+  open it in the Week view. The figures come from the same calculation as the Week view.
+- **Filters**: tech stack, manager, status, name, and **Course / Bundle** (type to search; anyone with an assignment
+  that is not cancelled). Status **Flagged** lists people with an open item in the review queue, only for people who can
+  decide there, and only the items they see there.
+- **Show**: Work and learning (default), Work only or Learning only. It hides blocks; hours, bench and overbooking
+  always count both. View, period, filters and Show are in the page address, so a view can be shared.
+- **A person's name** opens their overview: this week and the eight after it, with projects, training with progress and
+  due dates, leave, tentative holds, bench left and totals.
+- **A training block** opens Course details with the actions the viewer may use: Open training (their own), Open
+  review, **Schedule hours**, **Reassign** and **Mark complete**. They are the Assignments page's own dialogs.
+- **Project work is read only** here; it is changed in the resource tracker. With the tracker sync on, a week that was not
+  loaded, or a person who is not in the tracker, is marked as such and not shown as bench time. With the sync off, a banner
+  says project work may be incomplete.
+
 ## Features: Resource tracker sync (optional, off by default)
 SkillForge can read project bookings, leave and holidays from the company resource tracker, and let people sign in
 with their tracker password (ADR-033, ADR-034). Both are **off** unless a server admin turns them on
@@ -590,7 +609,7 @@ another moment calls `clock.pin(...)` and pins `TEST_NOW` again afterwards.
 pnpm e2e
 ```
 Playwright tests in `e2e/` click through the app in Chromium: the Weekly Matrix demo week and the theme switch,
-assigning a bundle, passing the Security Awareness quiz (certificate and verification page), flashcards to mastery,
+its Month view, a person's overview and the actions on a training block, assigning a bundle, passing the Security Awareness quiz (certificate and verification page), flashcards to mastery,
 the Guided Learning step lock, a report preview and CSV download, the retention dry run and wrong phrase, a wrong
 password, a proctored exam (times away from the window put it under review, the manager approves it with a note
 and the certificate appears; a second tab is blocked and the attempt voided), and an accessibility check (axe, WCAG

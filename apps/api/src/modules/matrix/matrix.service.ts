@@ -20,6 +20,8 @@ import { companyToday } from '../../common/company-time';
 import { clock } from '../../common/clock';
 import { CONFIG, type AppConfig } from '../../config/config';
 import { trackerSettings } from '../integrations/tracker/tracker-settings';
+import { MatrixPeopleFilter } from './matrix-people-filter';
+import { MatrixWorkData } from './matrix-work-data';
 
 /** A matrix block plus whether its training is done (for reports). */
 export type DayBlock = MatrixBlock & { completed: boolean };
@@ -37,13 +39,29 @@ export class MatrixService {
     private readonly holidays: HolidayService,
     private readonly patterns: WorkPatternService,
     @Inject(CONFIG) private readonly config: AppConfig,
+    private readonly people: MatrixPeopleFilter,
+    private readonly work: MatrixWorkData,
   ) {}
 
   /** `today` defaults to today's date in the company time zone (ADR-030). */
   async weekly(actor: Actor, query: MatrixQuery, today?: string): Promise<WeeklyMatrixResponse> {
     today ??= await companyToday(this.db, actor.tenantId);
     const weekStart = mondayOf(query.weekStart ?? today);
-    const days = weekDays(weekStart);
+    const view = await this.range(actor, query, weekDays(weekStart), today);
+    const missing = await this.work.missing(actor.tenantId, view.rows.map((r) => r.user.id), [weekStart]);
+    const rows = view.rows.map((r) => ({ ...r, ...missing(r.user.id, weekStart) }));
+    return { weekStart, ...view, rows, trackerSyncOn: this.work.syncOn };
+  }
+
+  /** The people and days behind every matrix view (Week, Month and the person overview, ADR-035). */
+  async range(
+    actor: Actor,
+    query: Omit<MatrixQuery, 'weekStart'>,
+    days: string[],
+    today: string,
+    userId?: string,
+  ): Promise<Omit<WeeklyMatrixResponse, 'weekStart' | 'trackerSyncOn'>> {
+    const only = await this.people.matching(actor, query);
     const firstDay = days[0]!;
     const lastDay = days[days.length - 1]!;
     const [visibility, holidays] = await Promise.all([
@@ -61,7 +79,7 @@ export class MatrixService {
       .where('u.resource_model', '<>', 'UNASSIGNED')
       .where('u.id', '<>', actor.userId);
     if (!visibility.all) {
-      if (visibility.userIds.length === 0) return { weekStart, days, holidays, rows: [], filters: { stacks: [], managers: [] } };
+      if (visibility.userIds.length === 0) return { days, holidays, rows: [], filters: { stacks: [], managers: [] } };
       base = base.where('u.id', 'in', visibility.userIds);
     }
 
@@ -89,9 +107,11 @@ export class MatrixService {
       const q = `%${query.q}%`;
       usersQ = usersQ.where((eb) => eb.or([eb('u.full_name', 'like', q), eb('u.email', 'like', q)]));
     }
+    if (userId) usersQ = usersQ.where('u.id', '=', userId);
+    if (only) usersQ = usersQ.where('u.id', 'in', only.length ? only : ['']);
     const users = await usersQ.orderBy('u.full_name').execute();
     const userIds = users.map((u) => u.id);
-    if (userIds.length === 0) return { weekStart, days, holidays, rows: [], filters: { stacks, managers } };
+    if (userIds.length === 0) return { days, holidays, rows: [], filters: { stacks, managers } };
 
     const [capacity, byUserDay, extras, trackerData, overdue] = await Promise.all([
       this.patterns.capacityMap(actor.tenantId, userIds, days),
@@ -115,7 +135,7 @@ export class MatrixService {
 
     let rows: MatrixRow[] = users.map((u) => {
       const rowDays = days.map((date) => {
-        const dayBlocks = (byUserDay.get(`${u.id}|${date}`) ?? []).map(({ completed: _completed, ...b }) => b);
+        const dayBlocks = (byUserDay.get(`${u.id}|${date}`) ?? []).map(({ completed, ...b }) => (completed ? { ...b, completed } : b));
         const holiday = holidayName.get(date) ?? null;
         const capacityHours = capacity.get(u.id)?.get(date) ?? 0;
         const extra = extras.get(`${u.id}|${date}`);
@@ -146,7 +166,7 @@ export class MatrixService {
     }
     if (query.status === 'OVERDUE') rows = rows.filter((r) => r.hasOverdue);
 
-    return { weekStart, days, holidays, rows, filters: { stacks, managers }, ...(trackerData ? { trackerData } : {}) };
+    return { days, holidays, rows, filters: { stacks, managers }, ...(trackerData ? { trackerData } : {}) };
   }
 
   /**

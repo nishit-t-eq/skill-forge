@@ -260,6 +260,14 @@ components:
       type: object
       description: TypeScript type `LearningRecord` in `packages/shared/src/guided.ts`. Its fields are listed there.
       x-typescript-type: LearningRecord
+    MatrixFilterOptions:
+      type: object
+      description: TypeScript type `MatrixFilterOptions` in `packages/shared/src/matrix-views.ts`. Its fields are listed there.
+      x-typescript-type: MatrixFilterOptions
+    MonthlyMatrixResponse:
+      type: object
+      description: TypeScript type `MonthlyMatrixResponse` in `packages/shared/src/matrix-views.ts`. Its fields are listed there.
+      x-typescript-type: MonthlyMatrixResponse
     MyAssignment:
       type: object
       description: TypeScript type `MyAssignment` in `packages/shared/src/api-types.ts`. Its fields are listed there.
@@ -292,6 +300,10 @@ components:
       type: object
       description: TypeScript type `PersonDetail` in `packages/shared/src/people.ts`. Its fields are listed there.
       x-typescript-type: PersonDetail
+    PersonOverview:
+      type: object
+      description: TypeScript type `PersonOverview` in `packages/shared/src/matrix-views.ts`. Its fields are listed there.
+      x-typescript-type: PersonOverview
     PersonWithPassword:
       type: object
       description: TypeScript type `PersonWithPassword` in `packages/shared/src/people.ts`. Its fields are listed there.
@@ -742,7 +754,14 @@ components:
             - BENCH_ONLY
             - IN_PROGRESS
             - OVERDUE
+            - FLAGGED
           default: ALL
+        courseId:
+          type: string
+          format: uuid
+        bundleId:
+          type: string
+          format: uuid
         q:
           type: string
           maxLength: 100
@@ -3229,6 +3248,12 @@ paths:
           in: query
         - schema:
             type: string
+            format: uuid
+          required: false
+          name: enrollmentId
+          in: query
+        - schema:
+            type: string
             enum:
               - ACTIVE
               - COMPLETED
@@ -5096,12 +5121,160 @@ paths:
           $ref: "#/components/responses/Forbidden"
         default:
           $ref: "#/components/responses/Error"
+  /api/v1/matrix/filter-options:
+    get:
+      operationId: Matrix_filterOptions
+      summary: Courses and bundles for the matrix filter
+      description: |-
+        Only those assigned to people the viewer sees on the matrix.
+
+        **Access:** permission `matrix:read` (by default: Super Admin, L&D Admin, Manager, Auditor).
+      tags:
+        - Weekly Matrix
+      security:
+        - accessToken:
+            - matrix:read
+      x-access: permission
+      x-permission: matrix:read
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MatrixFilterOptions"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/matrix/monthly:
+    get:
+      operationId: Matrix_monthly
+      summary: The matrix for one month, by week
+      description: |-
+        The same people, filters and hours as the week view, per working week. A week across two months is whole in both. `month` is `YYYY-MM`, default the current month.
+
+        **Access:** permission `matrix:read` (by default: Super Admin, L&D Admin, Manager, Auditor).
+      tags:
+        - Weekly Matrix
+      security:
+        - accessToken:
+            - matrix:read
+      x-access: permission
+      x-permission: matrix:read
+      parameters:
+        - schema:
+            type: string
+            maxLength: 120
+          required: false
+          name: stack
+          in: query
+        - schema:
+            type: string
+            format: uuid
+          required: false
+          name: managerId
+          in: query
+        - schema:
+            type: string
+            enum:
+              - ALL
+              - BENCH_ONLY
+              - IN_PROGRESS
+              - OVERDUE
+              - FLAGGED
+            default: ALL
+          required: false
+          name: status
+          in: query
+        - schema:
+            type: string
+            format: uuid
+          required: false
+          name: courseId
+          in: query
+        - schema:
+            type: string
+            format: uuid
+          required: false
+          name: bundleId
+          in: query
+        - schema:
+            type: string
+            maxLength: 100
+          required: false
+          name: q
+          in: query
+        - schema:
+            type: string
+            pattern: ^\d{4}-(0[1-9]|1[0-2])$
+          required: false
+          name: month
+          in: query
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MonthlyMatrixResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/v1/matrix/people/{userId}/overview:
+    get:
+      operationId: Matrix_overview
+      summary: One person’s work and learning together
+      description: |-
+        From this week on, 9 weeks by default (`weeks`, at most 13). Anyone the viewer does not see on the matrix is 404.
+
+        **Access:** permission `matrix:read` (by default: Super Admin, L&D Admin, Manager, Auditor).
+      tags:
+        - Weekly Matrix
+      security:
+        - accessToken:
+            - matrix:read
+      x-access: permission
+      x-permission: matrix:read
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: userId
+          in: path
+        - schema:
+            type: integer
+            minimum: 1
+            maximum: 13
+            default: 9
+          required: false
+          name: weeks
+          in: query
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonOverview"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
   /api/v1/matrix/weekly:
     get:
       operationId: Matrix_weekly
       summary: The Weekly Matrix for one week
       description: |-
-        Managers see their own team only.
+        Managers see their own team only. `status=FLAGGED` (people with an open item in the review queue) needs `review:decide`, else 403. `workMissing` on a row means the resource tracker sync has not loaded that person’s week.
 
         **Access:** permission `matrix:read` (by default: Super Admin, L&D Admin, Manager, Auditor).
       tags:
@@ -5137,9 +5310,22 @@ paths:
               - BENCH_ONLY
               - IN_PROGRESS
               - OVERDUE
+              - FLAGGED
             default: ALL
           required: false
           name: status
+          in: query
+        - schema:
+            type: string
+            format: uuid
+          required: false
+          name: courseId
+          in: query
+        - schema:
+            type: string
+            format: uuid
+          required: false
+          name: bundleId
           in: query
         - schema:
             type: string
@@ -6963,6 +7149,12 @@ paths:
             default: waiting
           required: false
           name: filter
+          in: query
+        - schema:
+            type: string
+            format: uuid
+          required: false
+          name: enrollmentId
           in: query
         - schema:
             type: integer

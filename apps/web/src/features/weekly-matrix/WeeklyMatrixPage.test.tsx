@@ -12,6 +12,7 @@ const matrix: WeeklyMatrixResponse = {
   weekStart: '2026-12-14',
   days,
   holidays: [],
+  trackerSyncOn: true,
   filters: { stacks: ['Engineering'], managers: [{ id: 'm1', fullName: 'Maya Manager' }] },
   rows: [
     {

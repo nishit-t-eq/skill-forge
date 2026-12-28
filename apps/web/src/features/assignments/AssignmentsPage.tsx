@@ -10,20 +10,16 @@ import { Card } from '@/components/ui/Card';
 import { Pill } from '@/components/ui/Pill';
 import { StateMessage } from '@/components/ui/StateMessage';
 import { toast } from '@/components/ui/Toast';
-import { ApiError } from '@/lib/apiClient';
 import { formatLongDate, humanize } from '@/lib/formatters';
 import { useCan } from '@/lib/permissions';
 import { ChangeAssignmentDrawer, ReassignDrawer } from './AssignmentDrawers';
+import { CompleteAssignmentDialog, errorText, Impact } from './CompleteAssignmentDialog';
 import { assignmentKeys, assignmentsApi, EMPTY_FILTERS, type AssignmentFilters } from './assignmentsApi';
 
 const headCell = 'px-3 py-3 text-left text-xs font-semibold uppercase tracking-wide text-fg-secondary';
 const fieldClass = 'h-9 w-full rounded-md border border-border-strong bg-surface px-3 text-sm text-fg';
 
 type Action = { kind: 'cancel' | 'change' | 'reassign' | 'complete'; item: AssignmentListItem };
-
-export function errorText(err: unknown): string {
-  return err instanceof ApiError ? err.message : 'Something went wrong. Please try again.';
-}
 
 export function AssignmentStatus({ item }: { item: AssignmentListItem }) {
   const tone = item.status === 'COMPLETED' ? 'dedicated' : item.status === 'ACTIVE' ? 'brand' : 'neutral';
@@ -81,18 +77,6 @@ export function AssignmentsPage() {
     onSuccess: async (res) => {
       await refresh();
       toast.success(`Cancelled: ${res.assignment.bundle.title} for ${res.assignment.person.fullName}.`);
-      close();
-    },
-    onError: (err) => setActionError(errorText(err)),
-  });
-  const complete = useMutation({
-    mutationFn: ({ id, note }: { id: string; note: string }) => assignmentsApi.complete(id, { note }),
-    onSuccess: async (res) => {
-      await refresh();
-      const certs = res.certificatesIssued ?? 0;
-      toast.success(
-        `Marked complete: ${res.assignment.person.fullName}, ${res.completedCourses ?? 0} course${res.completedCourses === 1 ? '' : 's'} passed by hand${certs ? `, ${certs} certificate${certs === 1 ? '' : 's'} issued` : ''}.`,
-      );
       close();
     },
     onError: (err) => setActionError(errorText(err)),
@@ -275,18 +259,7 @@ export function AssignmentsPage() {
         onConfirm={({ reason }) => action && cancel.mutate({ id: action.item.id, reason })}
         onCancel={close}
       />
-      <DangerConfirmModal
-        open={action?.kind === 'complete'}
-        title="Mark this assignment complete?"
-        impact={action && <Impact item={action.item} />}
-        warning="Every course not yet passed is marked passed by hand. A certificate is issued only for courses that issue one on completion. This is recorded in the audit log and cannot be undone here."
-        confirmLabel="Mark complete"
-        reason={{ label: 'Note', minLength: 3, maxLength: 1000, hint: 'Why it is complete, for example training done elsewhere.' }}
-        pending={complete.isPending}
-        error={action?.kind === 'complete' ? actionError : null}
-        onConfirm={({ reason }) => action && complete.mutate({ id: action.item.id, note: reason })}
-        onCancel={close}
-      />
+      {action?.kind === 'complete' && <CompleteAssignmentDialog item={action.item} onClose={close} onDone={refresh} />}
       {action?.kind === 'change' && <ChangeAssignmentDrawer item={action.item} onClose={close} onDone={refresh} />}
       {action?.kind === 'reassign' && <ReassignDrawer item={action.item} people={options.data?.people ?? []} onClose={close} onDone={refresh} />}
     </div>
@@ -304,23 +277,6 @@ function Select({ id, label, value, onChange, empty, children }: { id: string; l
         {children}
       </select>
     </div>
-  );
-}
-
-function Impact({ item }: { item: AssignmentListItem }) {
-  return (
-    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
-      <dt className="text-fg-secondary">Person</dt>
-      <dd>{item.person.fullName}</dd>
-      <dt className="text-fg-secondary">Bundle</dt>
-      <dd>{item.bundle.title}</dd>
-      <dt className="text-fg-secondary">Progress</dt>
-      <dd>
-        {item.progress.passed} of {item.progress.courses} courses passed ({item.progress.pct}%)
-      </dd>
-      <dt className="text-fg-secondary">Due</dt>
-      <dd>{item.dueDate ? formatLongDate(item.dueDate) : 'No due date'}</dd>
-    </dl>
   );
 }
 

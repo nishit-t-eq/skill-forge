@@ -7,5 +7,5 @@ import { ReviewPdfService } from './review-pdf.service';
 import { ReviewService } from './review.service';
 
 /** The review queue for flagged proctored attempts (ADR-024) and written work to grade (ADR-025). */
-@Module({ imports: [LearningModule, CertificatesModule, ContentModule], controllers: [ReviewController], providers: [ReviewService, ReviewPdfService] })
+@Module({ imports: [LearningModule, CertificatesModule, ContentModule], controllers: [ReviewController], providers: [ReviewService, ReviewPdfService], exports: [ReviewService] })
 export class ReviewModule {}

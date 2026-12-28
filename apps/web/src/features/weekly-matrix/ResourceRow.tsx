@@ -5,6 +5,8 @@ import { Pill } from '@/components/ui/Pill';
 import { CapacitySummary } from './CapacitySummary';
 import { DayCellBlock } from './DayCellBlock';
 import { ModelPill } from './ModelPill';
+import { PersonName } from './PersonName';
+import { WorkMissingNote } from './WorkData';
 
 export interface ResourceRowProps {
   row: MatrixRow;
@@ -39,7 +41,7 @@ export function ResourceRow({ row, today, canAssign, onAssign }: ResourceRowProp
         scope="row"
         className="sticky left-0 z-10 bg-surface px-4 py-3 text-left font-normal group-hover:bg-surface-hover"
       >
-        <span className="block text-sm font-bold uppercase tracking-wide text-fg">{row.user.fullName}</span>
+        <span className="block text-sm font-bold uppercase tracking-wide text-fg"><PersonName id={row.user.id} name={row.user.fullName} /></span>
         <span className="mt-1 flex flex-wrap gap-1">
           {row.user.techStack && <Pill tone="dept">{row.user.techStack}</Pill>}
           {row.hasOverdue && (
@@ -70,12 +72,15 @@ export function ResourceRow({ row, today, canAssign, onAssign }: ResourceRowProp
             holiday={day.holiday}
             freeHours={day.freeHours}
             overbookedHours={day.overbookedHours}
-            capacityHours={day.capacityHours} />
+            capacityHours={day.capacityHours}
+            workMissing={!!row.workMissing}
+          />
           <DayExtras day={day} />
         </td>
       ))}
       <td className="px-3 py-3">
         <CapacitySummary summary={row.summary} />
+        <WorkMissingNote reason={row.workMissing} />
         {showAssign && (
           <div>
             <AssignInlineButton row={row} onAssign={onAssign} />
