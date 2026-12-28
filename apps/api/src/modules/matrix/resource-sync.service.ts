@@ -75,11 +75,16 @@ export async function replaceSyncedWeek(
   // unique key, so rows are merged the same way (the first spelling is kept).
   const norm = (date: string, project: string) =>
     `${date}|${project.normalize('NFD').replace(/\p{M}/gu, '').trim().toLowerCase()}`;
+  // A row that counts as work wins over a marker (a hold) on the same day and project; rows of the same kind add
+  // up (security review L11: a hold must never swallow counted hours).
   const merged = new Map<string, SyncedDayRow>();
+  const counts = (r: SyncedDayRow) => r.countsAsWork !== false;
   for (const d of rows) {
     const key = norm(d.date, d.project);
     const prev = merged.get(key);
-    merged.set(key, { ...(prev ?? d), hours: Math.round(((prev?.hours ?? 0) + d.hours) * 100) / 100 });
+    if (!prev) merged.set(key, d);
+    else if (counts(d) && !counts(prev)) merged.set(key, { ...d, project: prev.project });
+    else if (counts(d) === counts(prev)) merged.set(key, { ...prev, hours: Math.round((prev.hours + d.hours) * 100) / 100 });
   }
   if (merged.size === 0) return { written: 0, replaced: [] };
   const manual = await tx
@@ -201,6 +206,8 @@ export class ResourceSyncService {
             await ctx.tx.updateTable('users').set({ resource_model: rec.model }).where('id', '=', user.id).execute();
           }
           const written = await replaceSyncedWeek(ctx.tx, tenantId, user.id, weekStart, rec.daily_allocations);
+          // The tracker pull's fingerprint no longer describes this week: its next run rewrites it (review L11).
+          await ctx.tx.deleteFrom('tracker_sync_fingerprints').where('tenant_id', '=', tenantId).where('user_id', '=', user.id).where('week_start', '=', weekStart).execute();
           await ctx.emit({
             aggregateType: 'user',
             aggregateId: user.id,

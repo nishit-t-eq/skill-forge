@@ -20,6 +20,7 @@ import { ScopeService } from '../iam/scope.service';
 import { companyToday } from '../../common/company-time';
 import { clock } from '../../common/clock';
 import { CONFIG, type AppConfig } from '../../config/config';
+import { isTrackerCompany } from '../integrations/tracker/tracker-company';
 import { trackerSettings } from '../integrations/tracker/tracker-settings';
 import { listedOnMatrix } from './matrix-listing';
 import { MatrixPeopleFilter } from './matrix-people-filter';
@@ -226,7 +227,8 @@ export class MatrixService {
   /** How old the tracker data is, while the sync is on; null otherwise. */
   private async trackerDataAge(tenantId: string): Promise<{ asOf: string | null; stale: boolean } | null> {
     const settings = trackerSettings(this.config);
-    if (settings.sync !== 'on') return null;
+    // Only the tracker's company sees the "old data" banner (security review H3).
+    if (settings.sync !== 'on' || !(await isTrackerCompany(this.db, settings.emailDomain, tenantId))) return null;
     const state = await this.db.selectFrom('tracker_sync_state').select('last_success_at').where('tenant_id', '=', tenantId).executeTakeFirst();
     const asOf = state?.last_success_at ? new Date(state.last_success_at) : null;
     const staleAfterMs = 3 * settings.nearMinutes * 60_000;

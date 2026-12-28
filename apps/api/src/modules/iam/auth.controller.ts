@@ -177,6 +177,11 @@ export class AuthController {
     } catch (err) {
       return ended(err);
     }
+    // Deactivated in the tracker, or a different tracker person now has this email: the session ends here
+    // even if ending it at the time failed or tracker sign-in was turned on later (security review H2, M2).
+    if (await this.auth.trackerAccessEnded(user)) {
+      return ended(AppError.unauthorized('Your session has ended. Please sign in again.', 'SESSION_ENDED'));
+    }
     const actor = await this.auth.buildActor(user);
     const accessToken = await this.tokens.sign(actor);
     // Signing may have waited out the revocation clock margin: if the person was signed out everywhere

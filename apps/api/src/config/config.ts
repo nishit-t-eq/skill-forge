@@ -132,8 +132,10 @@ const schema = z.object({
   // TRACKER_SYNC: pull bookings, leave and holidays. TRACKER_SIGN_IN: check passwords with the tracker.
   TRACKER_SYNC: z.enum(['on', 'off']).default('off'),
   TRACKER_SIGN_IN: z.enum(['on', 'off']).default('off'),
-  // The tracker backend's API address. Plain http only to 127.0.0.1, ::1 or localhost (same server).
+  // The tracker backend's API address. Plain http only to 127.0.0.1, ::1 or localhost, and only outside production.
   TRACKER_BASE_URL: z.string().url('TRACKER_BASE_URL must be an address such as http://127.0.0.1:5000/api').max(500).optional(),
+  // Production on one server: the tracker's integration socket (security review M8), used instead of TRACKER_BASE_URL.
+  TRACKER_SOCKET_PATH: z.string().regex(/^\/[^\0]{1,200}$/, 'TRACKER_SOCKET_PATH must be an absolute path such as /run/resource-tracker/integration.sock').optional(),
   // The tracker's read-only integration key (from its scripts/new-integration-key.js). Never logged.
   TRACKER_API_KEY: z
     .string()

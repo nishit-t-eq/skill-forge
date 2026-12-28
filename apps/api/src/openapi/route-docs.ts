@@ -146,7 +146,7 @@ export const ROUTE_DOCS: Record<string, RouteDoc> = {
   'POST /api/v1/auth/password-login': {
     summary: 'Sign in with email and password',
     description:
-      'With a temporary password the answer is `{ passwordChangeRequired: true, changeToken, email }` instead of a session.',
+      'With a temporary password the answer is `{ passwordChangeRequired: true, changeToken, email }` instead of a session. While tracker sign-in is on (ADR-034) the password is checked by the resource tracker, except for local accounts: 503 `TRACKER_UNAVAILABLE` when the tracker cannot be reached (or its settings are incomplete), 429 `TOO_MANY_ATTEMPTS` when the tracker limits this address, 401 `TRACKER_PERSON_CHANGED` when the email now belongs to another tracker person (a Super Admin confirms on the Integrations page).',
     response: SESSION,
   },
   'POST /api/v1/auth/password/first': {
@@ -175,6 +175,8 @@ export const ROUTE_DOCS: Record<string, RouteDoc> = {
   'GET /api/v1/auth/me': { summary: 'Who I am: roles, permissions and team' },
   'POST /api/v1/users/{id}/temporary-password': {
     summary: 'Set a temporary password for a person',
+    description:
+      'While tracker sign-in is on, only for Super Admins and local accounts: 422 `TRACKER_PASSWORD` for anyone else (make them local on the Integrations page, with a temporary password in the same step).',
   },
   'POST /api/v1/users/{id}/unlock': { summary: 'Unlock a person locked out after wrong passwords' },
 
@@ -192,7 +194,7 @@ export const ROUTE_DOCS: Record<string, RouteDoc> = {
   'POST /api/v1/people': {
     summary: 'Add a person with a temporary password',
     description:
-      'Employee is always granted. Super Admins may add any role; L&D Admins only Manager. The temporary password is in the answer only once. Answers 409 `EMAIL_TAKEN` when the email is in use.',
+      'Employee is always granted. Super Admins may add any role; L&D Admins only Manager. The temporary password is in the answer only once; it is null when the person will sign in with the resource tracker password (ADR-034). Answers 409 `EMAIL_TAKEN` when the email is in use.',
   },
   'PATCH /api/v1/people/{id}': {
     summary: 'Change a person’s name, email, job title, department or manager',
@@ -260,11 +262,20 @@ export const ROUTE_DOCS: Record<string, RouteDoc> = {
     summary: 'Start the one-off backfill from TRACKER_BACKFILL_FROM to the start of the regular window',
     description: 'Four weeks a minute in the worker. Weeks synced before are left alone unless `overwrite` is true.',
   },
-  'POST /api/v1/tracker-sync/apply-braked': { summary: 'Let the next Sync now apply even if the safety brake would stop it (used once)' },
+  'POST /api/v1/tracker-sync/apply-braked': {
+    summary: 'Reviewed: let the next Sync now apply the held-back change once',
+    description: 'Only for the run held back last and the same kind of brake, and only for 30 minutes. 409 `NOTHING_HELD_BACK` when the last run was not held back.',
+  },
   'PUT /api/v1/tracker-sync/local-accounts': {
     summary: 'Mark or unmark a person as a local account (signs in with the SkillForge password)',
     description:
-      'Super Admin only; ends the person\'s sessions. 422 `NO_LOCAL_PASSWORD` (give a temporary password first), `NOT_IN_TRACKER` (no active tracker account seen by the last sync) or `LAST_LOCAL_SUPER_ADMIN`.',
+      'Super Admin only; ends the person\'s sessions. With `issueTemporaryPassword` a temporary password is given in the same step and returned once. 422 `NO_LOCAL_PASSWORD` (no SkillForge password and none asked for), `NOT_IN_TRACKER` (no active tracker account with this email seen by the last sync) or `LAST_LOCAL_SUPER_ADMIN`.',
+    response: 'TrackerLocalAccountResult',
+  },
+  'POST /api/v1/tracker-sync/confirm-link': {
+    summary: 'Confirm that an account now belongs to a different tracker person',
+    description: 'After checking the tracker (for example, an email given to someone new). 409 `LINK_CHANGED` when the pending tracker person is no longer the one sent.',
+    response: { status: 204, description: 'Confirmed; they can sign in with the tracker password again.' },
   },
 
   // ---- Calendar ----

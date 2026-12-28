@@ -149,11 +149,14 @@ export interface PersonDetail extends PersonListItem {
   rolesNote: string | null;
 }
 
-/** Answer to creating or reactivating a person: the temporary password is shown once. */
+/**
+ * Answer to creating or reactivating a person: the temporary password is shown once. Null while tracker sign-in
+ * governs the company and the person signs in with their resource tracker password (ADR-034).
+ */
 export interface PersonWithPassword {
   person: PersonDetail;
-  temporaryPassword: string;
-  expiresAt: string;
+  temporaryPassword: string | null;
+  expiresAt: string | null;
 }
 
 export interface OffboardResult {

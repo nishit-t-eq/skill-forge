@@ -223,15 +223,15 @@ async function main() {
     const trackerUow = new UnitOfWork(db);
     const patterns = new WorkPatternService(db, trackerUow, new ScopeService(db), new HolidayService(db, trackerUow, config));
     const trackerSessions = new RefreshStore(trackerRedis, config);
-    const trackerSync = new TrackerSync(db, trackerUow, tracker, TrackerClient.fromSettings(tracker), patterns, async (userId) => {
-      try {
-        await trackerSessions.revokeAllForUser(userId);
-      } catch (err) {
-        log.warn({ userId, error: err instanceof Error ? err.message : String(err) }, 'tracker sync: could not end the sessions of a tracker leaver (Redis unavailable)');
-      }
-    });
+    // Errors ending sessions go back to the run, which keeps the person unmarked and tries again next time
+    // (security review H2); it lists them as SESSIONS_NOT_ENDED.
+    const trackerSync = new TrackerSync(db, trackerUow, tracker, TrackerClient.fromSettings(tracker), patterns, (userId) => trackerSessions.revokeAllForUser(userId));
     trackerSync.onUnexpected = (err) => log.error({ error: err instanceof Error ? err.message : String(err) }, 'tracker sync: unexpected error');
-    const scheduler = new TrackerScheduler(db, trackerSync, new RedisRunLock(trackerRedis));
+    const scheduler = new TrackerScheduler(
+      db,
+      trackerSync,
+      new RedisRunLock(trackerRedis, (err) => log.error({ error: err instanceof Error ? err.message : String(err) }, 'tracker sync: run crashed')),
+    );
     const tickTracker = async () => {
       if (trackerBusy) return;
       trackerBusy = true;
@@ -240,6 +240,7 @@ async function main() {
           if (!r.outcome) continue;
           const o = r.outcome;
           const line = { tenantId: r.tenantId, kind: r.ran, runId: o.runId, status: o.status, counts: o.counts };
+          if (o.counts.sessionsNotEnded) log.warn(line, 'tracker sync: some leavers\' sessions could not be ended (Redis); tried again next run');
           if (o.status === 'SUCCEEDED') log.info(line, 'tracker sync run done');
           else log.warn({ ...line, error: o.error }, 'tracker sync run did not apply');
         }

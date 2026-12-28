@@ -3,8 +3,11 @@ import type { AddressInfo, Socket } from 'node:net';
 
 /**
  * A stand-in for the resource tracker's integration endpoints, built from docs/resource-tracker-contract.md
- * (contract version 1). Tests change `state` to make it slow, down, malformed, too large, rate limiting or
- * redirecting, and read `requests` to see what SkillForge sent.
+ * (contract version 1) and kept in step with it: `OK` names the person (section 4), the two 429 codes
+ * (section 5), and the plan lists deleted people as inactive (section 3; tests put them in `data.people` with
+ * `is_active: false`). Tests change `state` to make it slow, down, malformed, too large, rate limiting or
+ * redirecting, and read `requests` to see what SkillForge sent. With `socketPath` it listens on a Unix socket,
+ * as the real tracker does in production (section 1).
  */
 
 export const FAKE_TRACKER_KEY = `rtk_0a1b2c3d_${'k'.repeat(43)}`;
@@ -13,6 +16,8 @@ export interface FakeTrackerAccount {
   password: string;
   active?: boolean;
   mustChange?: boolean;
+  /** The tracker person id an `OK` answer names; default: the id of the person with this email in `data.people`, else 9000. */
+  personId?: number;
 }
 
 export interface FakePlanData {
@@ -32,8 +37,10 @@ export type FakeMode =
   | 'wrong-shape' // JSON that breaks the contract
   | 'huge' // larger than SkillForge's cap
   | 'redirect' // 302 to another host
-  | 'rate-limited' // 429 with Retry-After
+  | 'rate-limited' // 429 RATE_LIMITED with Retry-After (the per-key or general limit)
+  | 'email-limited' // 429 TOO_MANY_ATTEMPTS with Retry-After (the per-email sign-in limit)
   | 'key-refused' // 401
+  | 'bad-request' // 400 (the contract says: a malformed request)
   | 'hang-up'; // closes the connection without an answer
 
 export interface FakeRequest {
@@ -44,7 +51,7 @@ export interface FakeRequest {
   body: string;
 }
 
-export async function startFakeTracker(initial: Partial<FakePlanData> = {}) {
+export async function startFakeTracker(initial: Partial<FakePlanData> = {}, options: { socketPath?: string } = {}) {
   const state = {
     mode: 'ok' as FakeMode,
     /** Mode for the password check only; falls back to `mode`. */
@@ -79,9 +86,13 @@ export async function startFakeTracker(initial: Partial<FakePlanData> = {}) {
       case 'redirect':
         return send(res, 302, '', { Location: 'https://elsewhere.example/steal' });
       case 'rate-limited':
-        return send(res, 429, { success: false, code: 'RATE_LIMITED' }, { 'Retry-After': '120' });
+        return send(res, 429, { success: false, code: 'RATE_LIMITED', message: 'Too many requests.' }, { 'Retry-After': '120' });
+      case 'email-limited':
+        return send(res, 429, { success: false, code: 'TOO_MANY_ATTEMPTS', message: 'Too many failed sign-ins.' }, { 'Retry-After': '600' });
       case 'key-refused':
         return send(res, 401, { success: false, code: 'INTEGRATION_KEY' });
+      case 'bad-request':
+        return send(res, 400, { success: false, code: 'BAD_REQUEST' });
       case 'hang-up':
         return req.socket.destroy();
       default:
@@ -114,7 +125,8 @@ export async function startFakeTracker(initial: Partial<FakePlanData> = {}) {
             if (!account || account.password !== password) return { result: 'WRONG' };
             if (account.active === false) return { result: 'INACTIVE' };
             if (account.mustChange) return { result: 'MUST_CHANGE' };
-            return { result: 'OK' };
+            const listed = state.data.people.find((p) => String(p.email).toLowerCase() === String(email).toLowerCase());
+            return { result: 'OK', person_id: account.personId ?? (listed ? Number(listed.id) : 9000) };
           });
         }
         return send(res, 404, { success: false, code: 'NOT_FOUND' });
@@ -128,12 +140,14 @@ export async function startFakeTracker(initial: Partial<FakePlanData> = {}) {
     sockets.add(s);
     s.on('close', () => sockets.delete(s));
   });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const port = (server.address() as AddressInfo).port;
+  if (options.socketPath) await new Promise<void>((resolve) => server.listen(options.socketPath, resolve));
+  else await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = options.socketPath ? 0 : (server.address() as AddressInfo).port;
   return {
     state,
     port,
     baseUrl: `http://127.0.0.1:${port}/api`,
+    socketPath: options.socketPath ?? null,
     planCalls: () => state.requests.filter((r) => r.path.endsWith('/plan')),
     passwordCalls: () => state.requests.filter((r) => r.path.endsWith('/password-check')),
     close: () =>

@@ -3,7 +3,19 @@ import { Button } from '@/components/ui/Button';
 import { toast } from '@/components/ui/Toast';
 
 /** A temporary password shown once, with a copy button (ADR-015). It is never stored in the browser. */
-export function TemporaryPasswordNotice({ password, expiresAt, fullName }: { password: string; expiresAt: string; fullName: string }) {
+export function TemporaryPasswordNotice({ password, expiresAt, fullName }: { password: string | null; expiresAt: string | null; fullName: string }) {
+  if (!password || !expiresAt) {
+    // Tracker sign-in governs this company: no SkillForge password is made (ADR-034).
+    return (
+      <section aria-label="How they sign in" className="space-y-2 rounded-md border border-border-strong p-4">
+        <p className="text-sm font-medium text-fg">{fullName} signs in with their resource tracker password.</p>
+        <p className="text-sm text-fg-secondary">
+          No SkillForge password was made. If they have no tracker account, a Super Admin can make the account local on the Integrations page and give a
+          temporary password there.
+        </p>
+      </section>
+    );
+  }
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(password);

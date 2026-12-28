@@ -405,6 +405,10 @@ components:
       type: object
       description: TypeScript type `TemporaryPasswordResult` in `packages/shared/src/passwords.ts`. Its fields are listed there.
       x-typescript-type: TemporaryPasswordResult
+    TrackerLocalAccountResult:
+      type: object
+      description: TypeScript type `TrackerLocalAccountResult` in `packages/shared/src/tracker.ts`. Its fields are listed there.
+      x-typescript-type: TrackerLocalAccountResult
     TrackerSyncOverview:
       type: object
       description: TypeScript type `TrackerSyncOverview` in `packages/shared/src/tracker.ts`. Its fields are listed there.
@@ -2572,6 +2576,19 @@ components:
           type: boolean
           default: false
       additionalProperties: false
+    TrackerConfirmLink:
+      type: object
+      properties:
+        userId:
+          type: string
+          format: uuid
+        trackerPersonId:
+          type: integer
+          exclusiveMinimum: 0
+      required:
+        - userId
+        - trackerPersonId
+      additionalProperties: false
     TrackerLocalAccount:
       type: object
       properties:
@@ -2581,6 +2598,9 @@ components:
           format: email
         local:
           type: boolean
+        issueTemporaryPassword:
+          type: boolean
+          default: false
       required:
         - email
         - local
@@ -3805,7 +3825,7 @@ paths:
       operationId: Auth_passwordLogin
       summary: Sign in with email and password
       description: |-
-        With a temporary password the answer is `{ passwordChangeRequired: true, changeToken, email }` instead of a session.
+        With a temporary password the answer is `{ passwordChangeRequired: true, changeToken, email }` instead of a session. While tracker sign-in is on (ADR-034) the password is checked by the resource tracker, except for local accounts: 503 `TRACKER_UNAVAILABLE` when the tracker cannot be reached (or its settings are incomplete), 429 `TOO_MANY_ATTEMPTS` when the tracker limits this address, 401 `TRACKER_PERSON_CHANGED` when the email now belongs to another tracker person (a Super Admin confirms on the Integrations page).
 
         **Access:** public, no sign-in. Limited per network address and minute (`auth`).
       tags:
@@ -6440,7 +6460,7 @@ paths:
       operationId: People_create
       summary: Add a person with a temporary password
       description: |-
-        Employee is always granted. Super Admins may add any role; L&D Admins only Manager. The temporary password is in the answer only once. Answers 409 `EMAIL_TAKEN` when the email is in use.
+        Employee is always granted. Super Admins may add any role; L&D Admins only Manager. The temporary password is in the answer only once; it is null when the person will sign in with the resource tracker password (ADR-034). Answers 409 `EMAIL_TAKEN` when the email is in use.
 
         **Access:** permission `user:manage` (by default: Super Admin, L&D Admin). Limited per network address and minute (`auth`).
       tags:
@@ -7739,8 +7759,11 @@ paths:
   /api/v1/tracker-sync/apply-braked:
     post:
       operationId: TrackerSync_applyBraked
-      summary: Let the next Sync now apply even if the safety brake would stop it (used once)
-      description: "**Access:** permission `integration:manage` (by default: Super Admin)."
+      summary: "Reviewed: let the next Sync now apply the held-back change once"
+      description: |-
+        Only for the run held back last and the same kind of brake, and only for 30 minutes. 409 `NOTHING_HELD_BACK` when the last run was not held back.
+
+        **Access:** permission `integration:manage` (by default: Super Admin).
       tags:
         - Integrations
       security:
@@ -7792,12 +7815,42 @@ paths:
           $ref: "#/components/responses/Forbidden"
         default:
           $ref: "#/components/responses/Error"
+  /api/v1/tracker-sync/confirm-link:
+    post:
+      operationId: TrackerSync_confirmLink
+      summary: Confirm that an account now belongs to a different tracker person
+      description: |-
+        After checking the tracker (for example, an email given to someone new). 409 `LINK_CHANGED` when the pending tracker person is no longer the one sent.
+
+        **Access:** permission `integration:manage` (by default: Super Admin).
+      tags:
+        - Integrations
+      security:
+        - accessToken:
+            - integration:manage
+      x-access: permission
+      x-permission: integration:manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TrackerConfirmLink"
+      responses:
+        "204":
+          description: Confirmed; they can sign in with the tracker password again.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        default:
+          $ref: "#/components/responses/Error"
   /api/v1/tracker-sync/local-accounts:
     put:
       operationId: TrackerSync_localAccount
       summary: Mark or unmark a person as a local account (signs in with the SkillForge password)
       description: |-
-        Super Admin only; ends the person's sessions. 422 `NO_LOCAL_PASSWORD` (give a temporary password first), `NOT_IN_TRACKER` (no active tracker account seen by the last sync) or `LAST_LOCAL_SUPER_ADMIN`.
+        Super Admin only; ends the person's sessions. With `issueTemporaryPassword` a temporary password is given in the same step and returned once. 422 `NO_LOCAL_PASSWORD` (no SkillForge password and none asked for), `NOT_IN_TRACKER` (no active tracker account with this email seen by the last sync) or `LAST_LOCAL_SUPER_ADMIN`.
 
         **Access:** permission `integration:manage` (by default: Super Admin).
       tags:
@@ -7819,8 +7872,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                x-typescript-type: TrackerSyncOverview['localAccounts']
+                $ref: "#/components/schemas/TrackerLocalAccountResult"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -8030,7 +8082,10 @@ paths:
     post:
       operationId: UserPassword_setTemporary
       summary: Set a temporary password for a person
-      description: "**Access:** permission `user:manage` (by default: Super Admin, L&D Admin). Limited per network address and minute (`auth`)."
+      description: |-
+        While tracker sign-in is on, only for Super Admins and local accounts: 422 `TRACKER_PASSWORD` for anyone else (make them local on the Integrations page, with a temporary password in the same step).
+
+        **Access:** permission `user:manage` (by default: Super Admin, L&D Admin). Limited per network address and minute (`auth`).
       tags:
         - Sign-in and passwords
       security:

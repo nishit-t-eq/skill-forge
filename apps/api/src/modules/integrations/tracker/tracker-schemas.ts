@@ -9,7 +9,12 @@ import { z } from 'zod';
 export const TRACKER_CONTRACT_VERSION = 1;
 const MAX_ROWS = 20_000;
 
-const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'must be a date YYYY-MM-DD').refine((v) => !Number.isNaN(Date.parse(`${v}T00:00:00Z`)), 'must be a real date');
+/** A real calendar date: 2026-02-30 is refused, not read as 2 March (security review I3). */
+export function isRealDate(v: string): boolean {
+  const d = new Date(`${v}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
+}
+const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'must be a date YYYY-MM-DD').refine(isRealDate, 'must be a real date');
 const id = z.number().int().positive();
 const email = z.string().trim().toLowerCase().email().max(190);
 
@@ -87,5 +92,10 @@ export type TrackerPerson = z.infer<typeof trackerPersonSchema>;
 export type TrackerAllocation = z.infer<typeof trackerAllocationSchema>;
 export type TrackerLeave = z.infer<typeof trackerLeaveSchema>;
 
-export const trackerPasswordCheckSchema = z.object({ result: z.enum(['OK', 'WRONG', 'INACTIVE', 'MUST_CHANGE']) });
-export type TrackerPasswordResult = z.infer<typeof trackerPasswordCheckSchema>['result'];
+/** `OK` names the tracker person whose password matched (security review M2); the other answers name nobody. */
+export const trackerPasswordCheckSchema = z.discriminatedUnion('result', [
+  z.object({ result: z.literal('OK'), person_id: id }),
+  z.object({ result: z.enum(['WRONG', 'INACTIVE', 'MUST_CHANGE']) }),
+]);
+export type TrackerPasswordAnswer = { result: 'OK'; personId: number } | { result: 'WRONG' | 'INACTIVE' | 'MUST_CHANGE' };
+export type TrackerPasswordResult = TrackerPasswordAnswer['result'];

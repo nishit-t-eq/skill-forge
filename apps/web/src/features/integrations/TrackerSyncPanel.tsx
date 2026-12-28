@@ -1,5 +1,7 @@
 import {
   TRACKER_PROBLEM_TITLES,
+  type TrackerBrakeKind,
+  type TrackerLocalAccountResult,
   type TrackerProblem,
   type TrackerProblemKind,
   type TrackerRunKind,
@@ -15,6 +17,7 @@ import { Pill, type PillTone } from '@/components/ui/Pill';
 import { StateMessage } from '@/components/ui/StateMessage';
 import { toast } from '@/components/ui/Toast';
 import { api, ApiError } from '@/lib/apiClient';
+import { TemporaryPasswordNotice } from '@/features/users/TemporaryPasswordNotice';
 
 /** The resource tracker sync (ADR-033) and tracker sign-in (ADR-034): status and controls for Super Admins. */
 export const trackerApi = {
@@ -31,8 +34,14 @@ export const trackerApi = {
   backfill: (overwrite: boolean) =>
     api.post<{ from: string; until: string }>('/tracker-sync/backfill', { overwrite }),
   applyBraked: () => api.post<void>('/tracker-sync/apply-braked'),
-  setLocal: (email: string, local: boolean) =>
-    api.put<TrackerSyncOverview['localAccounts']>('/tracker-sync/local-accounts', { email, local }),
+  setLocal: (email: string, local: boolean, issueTemporaryPassword = false) =>
+    api.put<TrackerLocalAccountResult>('/tracker-sync/local-accounts', {
+      email,
+      local,
+      issueTemporaryPassword,
+    }),
+  confirmLink: (userId: string, trackerPersonId: number) =>
+    api.post<void>('/tracker-sync/confirm-link', { userId, trackerPersonId }),
 };
 export const trackerKey = ['admin', 'tracker-sync'] as const;
 
@@ -65,12 +74,19 @@ const STATUS_TONE: Record<TrackerRunStatus, PillTone> = {
   BRAKED: 'review',
 };
 const MAX_PROBLEM_ROWS = 100;
+const BRAKE_LABEL: Record<TrackerBrakeKind, string> = {
+  PEOPLE: 'far fewer people',
+  MATCHING: 'far fewer people matched',
+  BOOKINGS: 'far fewer counted booking days',
+  HOLIDAYS: 'holidays removed',
+};
 
 function stateOf(o: TrackerSyncOverview): { label: string; tone: PillTone } {
   if (o.settings.sync === 'off') return { label: 'Off', tone: 'neutral' };
   if (o.settings.sync === 'incomplete') return { label: 'Not set up', tone: 'review' };
   if (o.state.paused) return { label: 'Paused', tone: 'neutral' };
   if (o.state.failing) return { label: 'Failing', tone: 'review' };
+  if (o.state.heldBack) return { label: 'Held back', tone: 'review' };
   return { label: 'On', tone: 'dedicated' };
 }
 
@@ -85,9 +101,15 @@ function countsLine(counts: Record<string, number>): string {
   return parts.join(' · ');
 }
 
-function ProblemList({ problems }: { problems: TrackerProblem[] }) {
+function ProblemList({ problems, failed }: { problems: TrackerProblem[]; failed: boolean }) {
   if (problems.length === 0)
-    return <p className="text-sm text-fg-secondary">No problems in the last run.</p>;
+    return (
+      <p className="text-sm text-fg-secondary">
+        {failed
+          ? 'The last run failed before it could compare anything; see its result above.'
+          : 'No problems in the last run.'}
+      </p>
+    );
   const byKind = new Map<TrackerProblemKind, number>();
   for (const p of problems) byKind.set(p.kind, (byKind.get(p.kind) ?? 0) + 1);
   return (
@@ -137,16 +159,21 @@ function LocalAccounts({ overview }: { overview: TrackerSyncOverview }) {
   const id = useId();
   const queryClient = useQueryClient();
   const [email, setEmail] = useState('');
+  const [issue, setIssue] = useState(true);
+  const [issued, setIssued] = useState<{ address: string; result: TrackerLocalAccountResult } | null>(
+    null,
+  );
   const [error, setError] = useState<string | null>(null);
   const change = useMutation({
-    mutationFn: ({ address, local }: { address: string; local: boolean }) =>
-      trackerApi.setLocal(address, local),
-    onSuccess: (_r, v) => {
+    mutationFn: ({ address, local, temp }: { address: string; local: boolean; temp: boolean }) =>
+      trackerApi.setLocal(address, local, temp),
+    onSuccess: (result, v) => {
       toast.success(
         v.local
           ? `${v.address} now signs in with a SkillForge password.`
           : `${v.address} now signs in with the tracker password.`,
       );
+      setIssued(result.temporaryPassword ? { address: v.address, result } : null);
       setEmail('');
       setError(null);
       void queryClient.invalidateQueries({ queryKey: trackerKey });
@@ -161,7 +188,8 @@ function LocalAccounts({ overview }: { overview: TrackerSyncOverview }) {
       <p className="max-w-2xl text-sm text-fg-secondary">
         While tracker sign-in is on, everyone signs in with their resource tracker password, except
         people marked here: they use their SkillForge password and the tracker is never asked. For
-        SkillForge admins with no tracker account. Changing this ends the person’s sessions.
+        SkillForge admins and others with no tracker account. Changing this ends the person’s
+        sessions. Keep at least one Super Admin local: they are the way in if the tracker is down.
       </p>
       {overview.localAccounts.length === 0 ? (
         <p className="text-sm text-fg-secondary">No local accounts.</p>
@@ -176,7 +204,7 @@ function LocalAccounts({ overview }: { overview: TrackerSyncOverview }) {
               <Button
                 size="sm"
                 variant="ghost"
-                onClick={() => change.mutate({ address: a.email, local: false })}
+                onClick={() => change.mutate({ address: a.email, local: false, temp: false })}
                 aria-label={`Use the tracker password for ${a.fullName}`}
               >
                 Use tracker password
@@ -189,7 +217,8 @@ function LocalAccounts({ overview }: { overview: TrackerSyncOverview }) {
         className="flex flex-wrap items-end gap-2"
         onSubmit={(e) => {
           e.preventDefault();
-          if (email.trim()) change.mutate({ address: email.trim().toLowerCase(), local: true });
+          if (email.trim())
+            change.mutate({ address: email.trim().toLowerCase(), local: true, temp: issue });
         }}
       >
         <label className="block min-w-64 flex-1 text-sm text-fg" htmlFor={`${id}-email`}>
@@ -202,10 +231,73 @@ function LocalAccounts({ overview }: { overview: TrackerSyncOverview }) {
             onChange={(e) => setEmail(e.target.value)}
           />
         </label>
+        <label className="flex h-9 items-center gap-2 text-sm text-fg">
+          <input type="checkbox" checked={issue} onChange={(e) => setIssue(e.target.checked)} />
+          Give a temporary password
+        </label>
         <Button type="submit" size="sm" disabled={!email.trim() || change.isPending}>
           Mark as local
         </Button>
       </form>
+      {issued && (
+        <TemporaryPasswordNotice
+          password={issued.result.temporaryPassword}
+          expiresAt={issued.result.expiresAt}
+          fullName={issued.address}
+        />
+      )}
+      {error && (
+        <p role="alert" className="text-sm text-pill-review-fg">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function LinkChanges({ overview }: { overview: TrackerSyncOverview }) {
+  const queryClient = useQueryClient();
+  const [error, setError] = useState<string | null>(null);
+  const confirm = useMutation({
+    mutationFn: ({ userId, personId }: { userId: string; personId: number }) =>
+      trackerApi.confirmLink(userId, personId),
+    onSuccess: () => {
+      toast.success('Link confirmed. They can sign in with the tracker password again.');
+      setError(null);
+      void queryClient.invalidateQueries({ queryKey: trackerKey });
+    },
+    onError: (err) => setError(message(err, 'Could not confirm the link. Please try again.')),
+  });
+  if (overview.linkChanges.length === 0) return null;
+  return (
+    <section aria-labelledby="tracker-links-title" className="space-y-2">
+      <h3 id="tracker-links-title" className="text-base font-semibold text-fg">
+        Tracker links to confirm
+      </h3>
+      <p className="max-w-2xl text-sm text-fg-secondary">
+        These SkillForge accounts now match a different person in the tracker (for example, an
+        email given to someone new). They cannot sign in until you check the tracker and confirm.
+      </p>
+      <ul className="divide-y divide-border-subtle rounded-md border border-border-subtle">
+        {overview.linkChanges.map((l) => (
+          <li key={l.userId} className="flex flex-wrap items-center justify-between gap-3 px-3 py-2 text-sm">
+            <span>
+              {l.fullName} <span className="text-fg-secondary">{l.email}</span>
+              <span className="block text-xs text-fg-secondary">
+                Tracker person {l.trackerPersonId ?? 'none'} → {l.pendingTrackerPersonId}
+              </span>
+            </span>
+            <Button
+              size="sm"
+              disabled={confirm.isPending}
+              onClick={() => confirm.mutate({ userId: l.userId, personId: l.pendingTrackerPersonId })}
+              aria-label={`Confirm the new tracker person for ${l.fullName}`}
+            >
+              Confirm
+            </Button>
+          </li>
+        ))}
+      </ul>
       {error && (
         <p role="alert" className="text-sm text-pill-review-fg">
           {error}
@@ -234,6 +326,8 @@ export function TrackerSyncPanel() {
   });
   const run = (fn: () => Promise<unknown>, done: string) =>
     act.mutate(fn, { onSuccess: () => toast.success(done) });
+  // The tracker belongs to one company on this installation; for any other it does not exist (review H3).
+  if (overview.error instanceof ApiError && overview.error.status === 404) return null;
 
   return (
     <Card>
@@ -302,7 +396,9 @@ function Body({
         <p>
           {o.settings.sync === 'off'
             ? 'The sync is off. A server admin turns it on in the settings file (TRACKER_SYNC=on); see the operations runbook.'
-            : 'The sync is turned on but not set up completely:'}
+            : o.settings.problems.length > 0
+              ? 'The sync or tracker sign-in is not set up completely:'
+              : 'The sync is turned on but not set up completely.'}
         </p>
         {o.settings.problems.length > 0 && (
           <ul className="list-disc pl-5">
@@ -315,7 +411,8 @@ function Body({
           Tracker sign-in:{' '}
           {o.settings.signIn === 'on' ? 'on' : o.settings.signIn === 'off' ? 'off' : 'not set up'}.
         </p>
-        {o.settings.signIn === 'on' && <LocalAccounts overview={o} />}
+        {o.settings.signIn !== 'off' && <LinkChanges overview={o} />}
+        {o.settings.signIn !== 'off' && <LocalAccounts overview={o} />}
       </div>
     );
   }
@@ -339,6 +436,12 @@ function Body({
         <dd className="text-fg">
           {o.settings.signIn === 'on' ? 'On' : o.settings.signIn === 'off' ? 'Off' : 'Not set up'}
         </dd>
+        {o.state.backfillStopped && (
+          <>
+            <dt className="text-fg-secondary">Backfill</dt>
+            <dd className="text-fg">Stopped after three failed pieces in a row. Start it again to retry.</dd>
+          </>
+        )}
         {o.state.backfill && (
           <>
             <dt className="text-fg-secondary">Backfill</dt>
@@ -348,6 +451,20 @@ function Body({
           </>
         )}
       </dl>
+      {o.settings.problems.length > 0 && (
+        <ul role="alert" className="list-disc pl-5 text-sm text-pill-review-fg">
+          {o.settings.problems.map((p) => (
+            <li key={p}>{p}</li>
+          ))}
+        </ul>
+      )}
+      {o.state.heldBack && lastFinished?.brakeKind && (
+        <p role="alert" className="text-sm text-pill-review-fg">
+          The last run was held back by the safety brake ({BRAKE_LABEL[lastFinished.brakeKind]}).
+          Leavers were still handled. Check the tracker; if the change is real, review it below and
+          apply it once with Sync now.
+        </p>
+      )}
       {o.state.keyRefusedAt && (
         <p role="alert" className="text-sm text-pill-review-fg">
           The tracker refused the integration key on {when(o.state.keyRefusedAt)}. Runs are stopped.
@@ -407,19 +524,24 @@ function Body({
             Backfill from {o.settings.backfillFrom}
           </Button>
         )}
-        {lastFinished?.status === 'BRAKED' && !o.state.brakeOverride && (
+        {o.state.heldBack && !o.state.brakeOverride && (
           <Button
             size="sm"
             disabled={busy}
             onClick={() =>
               run(
                 trackerApi.applyBraked,
-                'The next Sync now will apply even if the safety brake would stop it.',
+                'Reviewed. Press Sync now within 30 minutes to apply this change once.',
               )
             }
           >
-            Apply next Sync now anyway
+            I checked the tracker: apply once
           </Button>
+        )}
+        {o.state.brakeOverride && (
+          <span className="self-center text-sm text-fg-secondary">
+            Reviewed: the next Sync now before {when(o.state.brakeOverride.until)} applies it.
+          </span>
         )}
       </div>
 
@@ -474,7 +596,7 @@ function Body({
         <h3 id="tracker-problems-title" className="text-base font-semibold text-fg">
           Differences and problems
         </h3>
-        <ProblemList problems={o.problems} />
+        <ProblemList problems={o.problems} failed={lastFinished?.status === 'FAILED'} />
       </section>
 
       {o.holidayComparison && (
@@ -509,7 +631,8 @@ function Body({
         </section>
       )}
 
-      {o.settings.signIn === 'on' && <LocalAccounts overview={o} />}
+      {o.settings.signIn !== 'off' && <LinkChanges overview={o} />}
+      {o.settings.signIn !== 'off' && <LocalAccounts overview={o} />}
     </div>
   );
 }

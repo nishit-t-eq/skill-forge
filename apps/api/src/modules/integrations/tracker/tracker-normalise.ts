@@ -21,6 +21,8 @@ export interface SfPerson {
   resourceModel: ResourceModel;
   /** ACTIVE in SkillForge and on the Weekly Matrix (resource model not UNASSIGNED). */
   isActiveResource: boolean;
+  /** ACTIVE in SkillForge (not offboarded or suspended). */
+  isActive: boolean;
 }
 
 /** One stored day row for one project. */
@@ -69,6 +71,12 @@ export interface NormaliseInput {
   patternHours: (userId: string, date: string) => number;
   /** Clear future synced weeks of SkillForge people missing from the tracker (from this Monday on). */
   clearMissingFrom?: string;
+  /**
+   * The holiday dates SkillForge uses after this run: the tracker's list once a Super Admin adopted it, else
+   * SkillForge's own list. Bookings and leave are skipped only on these dates (security review L6). Defaults to
+   * the tracker's list.
+   */
+  holidayDates?: ReadonlySet<string>;
 }
 
 export interface NormaliseResult {
@@ -88,6 +96,8 @@ export interface NormaliseResult {
     notInTracker: number;
     leavers: number;
     bookings: number;
+    /** Day rows that count as work after mapping (the unit the safety brake compares with stored rows). */
+    countedRows: number;
     /** Every problem found, also those beyond MAX_PROBLEMS. */
     problems: number;
   };
@@ -141,33 +151,55 @@ export function normalisePlan(input: NormaliseInput): NormaliseResult {
     if (names.length > 1) report('DUPLICATE_HOLIDAY', { date, detail: `${names.length} holidays on ${date} in the tracker (${names.join(', ')}); SkillForge keeps one` });
     holidays.push({ date, name: clip(unique.join(' / '), 120) });
   }
-  const isHoliday = (date: string) => holidayByDate.has(date);
+  const dayOff = input.holidayDates ?? new Set(holidayByDate.keys());
+  const isHoliday = (date: string) => dayOff.has(date);
 
-  // ---- People: match by email at the company domain, then by employee ID ----
+  // ---- People (security review M3): every email first, then employee IDs ----
+  // Pass 1: the exact email at the company domain. When the tracker has two records with one email, the active
+  // one wins. Pass 2: only for people still unmatched on both sides, only active tracker records, and only when
+  // the employee ID appears once among active tracker records and once in SkillForge. So an old record can never
+  // take over a current employee, and an employee-ID match is never a leaver.
   const sfByEmail = new Map(input.people.map((p) => [p.email.toLowerCase(), p]));
-  const sfByCode = new Map(input.people.filter((p) => p.employeeCode).map((p) => [p.employeeCode!.trim().toLowerCase(), p]));
-  const matches: PersonMatch[] = [];
   const matchedTracker = new Map<number, SfPerson>();
-  const matchedSf = new Set<string>();
+  const matchedSf = new Map<string, { tp: TrackerPlan['people'][number]; by: PersonMatch['by'] }>();
+  for (const tp of plan.people) {
+    const sf = tp.email.endsWith(domain) ? sfByEmail.get(tp.email) : undefined;
+    if (!sf) continue;
+    const prev = matchedSf.get(sf.id);
+    if (prev && (prev.tp.is_active || !tp.is_active)) continue;
+    if (prev) matchedTracker.delete(prev.tp.id);
+    matchedSf.set(sf.id, { tp, by: 'email' });
+    matchedTracker.set(tp.id, sf);
+  }
+  const codeOf = (c: string | null | undefined) => (c ?? '').trim().toLowerCase();
+  const trackerCodeCount = new Map<string, number>();
+  for (const tp of plan.people) if (tp.is_active && codeOf(tp.employee_id)) trackerCodeCount.set(codeOf(tp.employee_id), (trackerCodeCount.get(codeOf(tp.employee_id)) ?? 0) + 1);
+  const sfCodeCount = new Map<string, number>();
+  for (const p of input.people) if (codeOf(p.employeeCode)) sfCodeCount.set(codeOf(p.employeeCode), (sfCodeCount.get(codeOf(p.employeeCode)) ?? 0) + 1);
+  const sfByCode = new Map(input.people.filter((p) => codeOf(p.employeeCode)).map((p) => [codeOf(p.employeeCode), p]));
+  for (const tp of plan.people) {
+    const code = codeOf(tp.employee_id);
+    if (matchedTracker.has(tp.id) || !tp.is_active || !code) continue;
+    if (trackerCodeCount.get(code) !== 1 || sfCodeCount.get(code) !== 1) continue;
+    const sf = sfByCode.get(code);
+    if (!sf || matchedSf.has(sf.id)) continue;
+    matchedSf.set(sf.id, { tp, by: 'employee_id' });
+    matchedTracker.set(tp.id, sf);
+  }
+  const matches: PersonMatch[] = [];
   let leavers = 0;
   for (const tp of plan.people) {
-    let sf = tp.email.endsWith(domain) ? sfByEmail.get(tp.email) : undefined;
-    let by: PersonMatch['by'] = 'email';
-    if (!sf && tp.employee_id) {
-      sf = sfByCode.get(tp.employee_id.trim().toLowerCase());
-      by = 'employee_id';
-    }
-    if (!sf || matchedSf.has(sf.id)) {
-      if (tp.is_active) report('UNMATCHED_TRACKER_PERSON', { email: tp.email, name: tp.full_name, detail: tp.email.endsWith(domain) ? 'No SkillForge account with this email or employee ID' : `Email is not at ${input.emailDomain} and no employee ID matched` });
+    const sf = matchedTracker.get(tp.id);
+    if (!sf) {
+      if (tp.is_active) report('UNMATCHED_TRACKER_PERSON', { email: tp.email, name: tp.full_name, detail: tp.email.endsWith(domain) ? 'No SkillForge account with this email, and no unique employee ID matched' : `Email is not at ${input.emailDomain} and no unique employee ID matched` });
       continue;
     }
-    matchedSf.add(sf.id);
-    matchedTracker.set(tp.id, sf);
+    const by = matchedSf.get(sf.id)!.by;
     matches.push({ userId: sf.id, trackerId: tp.id, by, trackerActive: tp.is_active });
-    if (by === 'employee_id') report('MATCHED_BY_EMPLOYEE_ID', { email: sf.email, name: sf.fullName, detail: `Tracker email ${tp.email} differs; matched on employee ID ${tp.employee_id}` });
-    if (!tp.is_active) {
+    if (by === 'employee_id') report('MATCHED_BY_EMPLOYEE_ID', { email: sf.email, name: sf.fullName, detail: `Tracker email ${tp.email} differs; matched on employee ID ${tp.employee_id}. They cannot sign in with the tracker password until the emails agree` });
+    if (!tp.is_active && sf.isActive) {
       leavers += 1;
-      report('TRACKER_LEAVER', { email: sf.email, name: sf.fullName, detail: 'Inactive in the tracker; still active in SkillForge (offboard on the People screen if they left)' });
+      report('TRACKER_LEAVER', { email: sf.email, name: sf.fullName, detail: 'Inactive or deleted in the tracker; still active in SkillForge (offboard on the People screen if they left)' });
     }
     if (tp.reporting_manager_email && tp.reporting_manager_email !== (sf.managerEmail ?? '').toLowerCase()) {
       report('MANAGER_DIFFERENCE', { email: sf.email, name: sf.fullName, detail: `Tracker manager ${tp.reporting_manager_email}; SkillForge manager ${sf.managerEmail ?? 'none'} (SkillForge is kept)` });
@@ -250,10 +282,20 @@ export function normalisePlan(input: NormaliseInput): NormaliseResult {
   const weeks: PersonWeek[] = [];
   const nameOf = new Map(input.people.map((p) => [p.id, p]));
   const countedThisWeek = new Set<string>();
+  const workingThisWeek = new Set<string>();
   const thisWeek = mondayOf(today);
   const weekHasToday = weekStarts.includes(thisWeek);
   for (const m of matches) {
     const sf = nameOf.get(m.userId)!;
+    if (weekHasToday) {
+      for (let i = 0; i < 7; i++) {
+        const date = addDays(thisWeek, i);
+        const lv = leave.get(`${m.userId}|${date}`);
+        if (isWeekend(date) || isHoliday(date) || input.patternHours(m.userId, date) <= 0) continue;
+        if (lv?.status === 'APPROVED' && lv.portion === 'FULL') continue;
+        workingThisWeek.add(m.userId);
+      }
+    }
     for (const weekStart of weekStarts) {
       const rows: SyncRow[] = [];
       const absences: SyncAbsence[] = [];
@@ -315,7 +357,9 @@ export function normalisePlan(input: NormaliseInput): NormaliseResult {
     if (differing.length) {
       report('CAPACITY_DIFFERENCE', { email: sf.email, name: sf.fullName, detail: `Tracker ${tp.daily_capacity_hours} h a day; SkillForge work pattern ${differing.join(', ')} (SkillForge is kept)` });
     }
-    if (!weekHasToday || sf.resourceModel === 'UNASSIGNED') continue;
+    if (!weekHasToday || sf.resourceModel === 'UNASSIGNED' || !m.trackerActive) continue;
+    // BENCH only for someone with working time this week (not on leave or holidays all week; review L12).
+    if (!countedThisWeek.has(m.userId) && !workingThisWeek.has(m.userId)) continue;
     if (!countedThisWeek.has(m.userId)) {
       models.set(m.userId, 'BENCH');
       continue;
@@ -334,6 +378,7 @@ export function normalisePlan(input: NormaliseInput): NormaliseResult {
     notInTracker: notInTracker.length,
     leavers,
     bookings,
+    countedRows: weeks.reduce((n, w) => n + w.rows.filter((r) => r.countsAsWork).length, 0),
     problems: problemTotal,
   };
   return { matches, weeks, holidays, models, problems, counts };

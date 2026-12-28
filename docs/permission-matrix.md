@@ -258,6 +258,7 @@ Every route of the API, grouped by what it needs. Paths start with `/api/v1` exc
 - `POST /api/v1/tracker-sync/adopt-holidays`
 - `POST /api/v1/tracker-sync/apply-braked`
 - `POST /api/v1/tracker-sync/backfill`
+- `POST /api/v1/tracker-sync/confirm-link`
 - `PUT /api/v1/tracker-sync/local-accounts`
 - `POST /api/v1/tracker-sync/pause`
 - `POST /api/v1/tracker-sync/resume`
