@@ -527,11 +527,10 @@ signature check in Node.js: [Integration API guide](docs/integration-api-guide.m
   progress, training hours planned today and certificates with their verification links. Flagged exams come with the
   exam integrity engine later.
 - **Webhooks** (Super Admin, **Integrations & Retention → Webhooks**): SkillForge sends `assignment.created`,
-  `assignment.completed` and `certificate.issued` to `https://` addresses, signed with a secret per endpoint
-  (`X-SkillForge-Signature`). Failed messages are tried again after 1 minute, 5 minutes, 30 minutes, 2 hours and 6
+  `assignment.completed`, `attempt.submitted`, `attempt.flagged`, `certificate.issued` and `user.offboarded` to
+  `https://` addresses, signed with a secret per endpoint (`X-SkillForge-Signature`). Failed messages are tried again after 1 minute, 5 minutes, 30 minutes, 2 hours and 6
   hours. After 50 failed tries in a row the endpoint is turned off and the page says so. **Send test event**,
-  **Deliveries** (the last 50), **Turn off/on**, **New secret** and **Delete** are on each endpoint. Exam submitted,
-  exam flagged and person offboarded events come later.
+  **Deliveries** (the last 50), **Turn off/on**, **New secret** and **Delete** are on each endpoint.
 - Webhooks are never sent to private, loopback, link-local or cloud metadata addresses, unless the server
   administrator lists a company system in `WEBHOOK_ALLOW_PRIVATE_HOSTS`. Old delivery records can be removed with the
   retention console (**Webhook delivery history**).

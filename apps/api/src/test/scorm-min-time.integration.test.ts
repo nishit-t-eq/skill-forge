@@ -106,8 +106,8 @@ describe('SCORM minimum pass time', () => {
       expect(await enrollmentStatus(held.enrollmentId)).toBe('IN_PROGRESS');
       expect((await audits('enrollment.completed')).some((a) => a.resource_id === held.enrollmentId)).toBe(false);
       expect(await finishAudit(held.attemptId)).toMatchObject({ passed: false, success: 'passed', serverSeconds: 180, minPassMinutes: 10, heldForReview: true });
-      const events = await db.selectFrom('domain_events').select('event_type').where('aggregate_id', '=', held.attemptId).execute();
-      expect(events.map((e) => e.event_type)).toContain('attempt.flagged');
+      const events = await db.selectFrom('domain_events').select('event_type').where('aggregate_id', '=', held.attemptId).orderBy('id').execute();
+      expect(events.map((e) => e.event_type)).toEqual(['attempt.submitted', 'attempt.flagged']);
       // A closed attempt takes no more commits.
       await http().post(`/api/v1/my/scorm-attempts/${held.attemptId}/commit`).set(as('ravi')).send({ sessionId: randomUUID(), kind: 'commit', values: PASS }).expect(409);
     });

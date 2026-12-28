@@ -163,11 +163,11 @@ the old one stops working at once.
 |---|---|
 | `assignment.created` | Training (a bundle) was assigned to someone |
 | `assignment.completed` | Every course of an assignment was passed |
+| `attempt.submitted` | A learner handed in a test, exam, written work or SCORM attempt (also when time ran out) |
+| `attempt.flagged` | An attempt was held for review, or voided, by the automatic checks |
 | `certificate.issued` | A certificate was issued |
+| `user.offboarded` | A person was deactivated in SkillForge (by hand or by the directory sync) |
 | `webhook.test` | Only from the **Send test event** button |
-
-Later (not sent yet): `attempt.submitted`, `attempt.flagged` and `user.offboarded`, when the features that raise them
-are built.
 
 **Request.** `POST` to your address with `Content-Type: application/json` and these headers:
 
@@ -200,6 +200,29 @@ Body (the same bytes on every retry):
 ```
 `assignment.completed` has the same `data.assignment`. `certificate.issued` has `data.certificate` with `number`,
 `course`, `employee`, `issuedAt`, `expiresAt`, `status` and `verificationUrl`.
+
+`attempt.submitted` and `attempt.flagged` have `data.attempt`:
+```json
+{
+  "attempt": {
+    "id": "0193e1a2-7c4f-7d10-9a51-000000000051",
+    "number": 1,
+    "result": "PENDING",
+    "submittedAt": "2026-12-18T10:02:44.120Z",
+    "course": { "id": "0193e1a2-7c4f-7d10-9a51-000000000041", "title": "Responsible AI Tool Usage" },
+    "employee": { "id": "0193e1a2-7c4f-7d10-9a51-000000000031", "email": "kiran@skillforge.test", "fullName": "KIRAN JOSHI" }
+  }
+}
+```
+- `attempt.submitted` has `result`: `PASSED`, `FAILED`, or `PENDING` when a person still has to grade or review it.
+- `attempt.flagged` has `status` instead: `NEEDS_REVIEW` (on hold) or `VOIDED`. **It is not a verdict**: a reviewer
+  still decides, and often clears the attempt. No event is sent for that decision, so do not store the flag as a
+  fact about the person; `certificate.issued` and `assignment.completed` tell you about a pass.
+- Scores, answers and the reasons for a flag are never sent. Subscribe an endpoint to `attempt.flagged` only when the
+  receiving system needs it.
+
+`user.offboarded` has `data.employee` with `id`, `email` and `fullName`. Each training that was still open also ends,
+without its own event. A suspended person is not offboarded and sends nothing.
 
 **Verify the signature** (Node.js). Use the raw body exactly as received, before any JSON parsing:
 ```js

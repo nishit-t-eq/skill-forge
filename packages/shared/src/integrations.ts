@@ -64,18 +64,19 @@ export function apiKeyStatus(revokedAt: Date | string | null, expiresAt: Date | 
 
 // ---------- Webhooks (ADR-023) ----------
 
-/** Events an endpoint can subscribe to today. */
-export const WEBHOOK_EVENTS = ['assignment.created', 'assignment.completed', 'certificate.issued'] as const;
+/** Events an endpoint can subscribe to: the six of master spec 13.1. */
+export const WEBHOOK_EVENTS = ['assignment.created', 'assignment.completed', 'attempt.submitted', 'attempt.flagged', 'certificate.issued', 'user.offboarded'] as const;
 export type WebhookEvent = (typeof WEBHOOK_EVENTS)[number];
-/** In master spec 13.1 but not raised by SkillForge yet; they are added when the features that raise them are built. */
-export const WEBHOOK_LATER_EVENTS = ['attempt.submitted', 'attempt.flagged', 'user.offboarded'] as const;
 /** Event name of the "Send test event" button. */
 export const WEBHOOK_TEST_EVENT = 'webhook.test';
 
 export const WEBHOOK_EVENT_LABELS: Record<WebhookEvent, string> = {
   'assignment.created': 'Training assigned',
   'assignment.completed': 'Training completed (every course passed)',
+  'attempt.submitted': 'Test, exam or homework handed in',
+  'attempt.flagged': 'Attempt held for review or voided by the checks',
   'certificate.issued': 'Certificate issued',
+  'user.offboarded': 'Person left (deactivated)',
 };
 
 /** Minutes to wait after each failed try: 1 minute, 5 minutes, 30 minutes, 2 hours, 6 hours; then FAILED. */
@@ -158,7 +159,6 @@ export interface WebhookEndpointItem {
 export interface WebhookListResponse {
   endpoints: WebhookEndpointItem[];
   events: { type: WebhookEvent; label: string }[];
-  laterEvents: string[];
 }
 
 /** Returned once, when the endpoint is created or its secret is replaced. */

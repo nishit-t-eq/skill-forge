@@ -22,8 +22,9 @@ export interface OffboardOutcome {
 /**
  * Deactivates a leaver inside the caller's transaction (ADR-030): status OFFBOARDED, open assignments
  * cancelled with the reason "Person left" (through the Assignments page's cancel step), direct
- * reports moved to the leaver's own manager (or to no manager when that manager is not active), and one
- * `user.offboard` audit entry. Certificates, results, attempts and the audit history are kept.
+ * reports moved to the leaver's own manager (or to no manager when that manager is not active), one
+ * `user.offboard` audit entry and one `user.offboarded` event. Certificates, results, attempts and the
+ * audit history are kept.
  *
  * Sessions are not touched here: the caller signs the person out everywhere after the commit
  * (`RefreshStore.revokeAllForUser`). Session renewal also refuses anyone who is not active.
@@ -98,5 +99,6 @@ export async function offboardInTransaction(ctx: UowContext, opts: OffboardOptio
       reportsMovedTo: newManager?.id ?? null,
     },
   });
+  await ctx.emit({ aggregateType: 'user', aggregateId: person.id, eventType: 'user.offboarded', payload: { userId: person.id } });
   return { statusBefore: person.status, cancelledAssignmentIds, movedReportIds, newManager };
 }

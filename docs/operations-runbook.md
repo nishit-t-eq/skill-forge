@@ -756,8 +756,8 @@ To see what a system sent for a person:
 `SELECT allocation_date, project_name, hours, updated_at FROM resource_allocations WHERE user_id = '<id>' AND source = 'RESOURCE_SYNC' ORDER BY allocation_date DESC LIMIT 20;`
 
 **How webhooks are sent**
-- The worker turns `assignment.created`, `assignment.completed` and `certificate.issued` events from the outbox into
-  rows in `webhook_deliveries`, one per event per endpoint that is on and wants that event (a replayed event never
+- The worker turns the six events (`assignment.created`, `assignment.completed`, `attempt.submitted`,
+  `attempt.flagged`, `certificate.issued`, `user.offboarded`) from the outbox into rows in `webhook_deliveries`, one per event per endpoint that is on and wants that event (a replayed event never
   makes a second row). The exact body is stored, so every retry sends the same bytes.
 - Every 5 seconds the worker sends due deliveries, 5 at a time, 10 seconds each at most, signed with the endpoint's
   secret (`X-SkillForge-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, t.body)>`), with `X-SkillForge-Event` and

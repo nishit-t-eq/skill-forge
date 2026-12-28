@@ -65,7 +65,7 @@ function stubApi(overview: RetentionOverview, purge: (body: Record<string, unkno
       if (url.endsWith('/retention/purge')) return purge(body!);
       if (url.endsWith('/retention')) return json(overview);
       if (url.includes('/admin/api-keys')) return json({ keys: [] });
-      if (url.includes('/admin/webhooks')) return json({ endpoints: [], events: [], laterEvents: [] });
+      if (url.includes('/admin/webhooks')) return json({ endpoints: [], events: [] });
       return json({ enabled: false, settings: { host: null, port: 587, secure: false, from: null, signsIn: false, maxPerMinute: 20 }, last7Days: { PENDING: 0, SENT: 0, FAILED: 0, SKIPPED: 0 }, recent: [] });
     }),
   );

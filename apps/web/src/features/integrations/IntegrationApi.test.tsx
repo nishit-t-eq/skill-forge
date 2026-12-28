@@ -45,7 +45,6 @@ const webhooks: WebhookListResponse = {
     { type: 'assignment.completed', label: 'Training completed (every course passed)' },
     { type: 'certificate.issued', label: 'Certificate issued' },
   ],
-  laterEvents: ['attempt.submitted', 'attempt.flagged', 'user.offboarded'],
 };
 
 type Call = { method: string; url: string; body?: Record<string, unknown> };
@@ -132,7 +131,6 @@ describe('API keys and webhooks cards', () => {
     const item = await screen.findByRole('listitem', { name: 'HR system' });
     expect(within(item).getByRole('alert')).toHaveTextContent(/turned this endpoint off .* after 50 failed tries in a row/);
     expect(within(item).getByText('Training assigned, Certificate issued')).toBeInTheDocument();
-    expect(screen.getByText(/Coming later: exam submitted, exam flagged, person left the company/)).toBeInTheDocument();
 
     await user.click(within(item).getByRole('button', { name: 'Send test event to HR system' }));
     expect(await screen.findByText(/The test event to HR system failed: The receiver answered 502/)).toBeInTheDocument();

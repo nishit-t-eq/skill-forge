@@ -1157,11 +1157,14 @@
               "enum": [
                 "assignment.created",
                 "assignment.completed",
-                "certificate.issued"
+                "attempt.submitted",
+                "attempt.flagged",
+                "certificate.issued",
+                "user.offboarded"
               ]
             },
             "minItems": 1,
-            "maxItems": 3
+            "maxItems": 6
           }
         },
         "required": [
@@ -1191,11 +1194,14 @@
               "enum": [
                 "assignment.created",
                 "assignment.completed",
-                "certificate.issued"
+                "attempt.submitted",
+                "attempt.flagged",
+                "certificate.issued",
+                "user.offboarded"
               ]
             },
             "minItems": 1,
-            "maxItems": 3
+            "maxItems": 6
           },
           "active": {
             "type": "boolean"
