@@ -345,6 +345,14 @@ describe('normalisePlan: projects and holidays', () => {
   });
 });
 
+describe('contract dates (review I3)', () => {
+  it('refuses a date that does not exist, instead of reading 2027-02-30 as 2 March', () => {
+    expect(() => planOf({ holidays: [{ id: 1, date: '2027-02-30', name: 'Nope' }] })).toThrow();
+    expect(() => planOf({ leaves: [{ id: 1, resource_id: 1, date: '2027-01-32', leave_type: 'FULL_DAY', status: 'APPROVED' }], people: [trackerPerson(1, `asha${D}`)] })).toThrow();
+    expect(planOf({ holidays: [{ id: 1, date: '2027-01-26', name: 'Republic Day' }] }).holidays).toHaveLength(1);
+  });
+});
+
 describe('helpers', () => {
   it('maps employment models', () => {
     expect(mapEmploymentModel(' dedicated ')).toBe('DEDICATED');
