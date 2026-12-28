@@ -453,6 +453,8 @@ The Weekly Matrix shows project work and training together (ADR-035).
 - **Filters**: tech stack, manager, status, name, and **Course / Bundle** (type to search; anyone with an assignment
   that is not cancelled). Status **Flagged** lists people with an open item in the review queue, only for people who can
   decide there, and only the items they see there.
+- **Who is listed**: active people in the viewer's scope with a resource model, and people without one (**Unassigned**) when
+  they have a project booking or planned training in the period shown. The export and the bench report follow the same rule.
 - **Show**: Work and learning (default), Work only or Learning only. It hides blocks; hours, bench and overbooking
   always count both. View, period, filters and Show are in the page address, so a view can be shared.
 - **A person's name** opens their overview: this week and the eight after it, with projects, training with progress and

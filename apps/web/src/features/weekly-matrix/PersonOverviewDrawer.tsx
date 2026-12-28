@@ -1,11 +1,12 @@
 import { formatHours, type OverviewItem, type PersonOverview } from '@skillforge/shared';
 import { useQuery } from '@tanstack/react-query';
-import { TriangleAlert } from 'lucide-react';
+import { CalendarOff, TriangleAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Drawer } from '@/components/ui/Drawer';
 import { Pill } from '@/components/ui/Pill';
 import { StateMessage } from '@/components/ui/StateMessage';
+import { ApiError } from '@/lib/apiClient';
 import { formatLongDate, formatShortDate, formatWeekday, humanize } from '@/lib/formatters';
 import { fetchPersonOverview, matrixKeys } from './matrixApi';
 import { leaveText, weekLabel } from './MonthGrid';
@@ -88,6 +89,12 @@ export function PersonOverviewDrawer({ userId, onClose, onOpenCourse }: PersonOv
             <div key={i} className="skeleton h-10" />
           ))}
         </div>
+      ) : query.error instanceof ApiError && query.error.status === 404 ? (
+        <StateMessage
+          icon={CalendarOff}
+          title="Nothing to show from this week on"
+          body="This person has no resource model, and no project booking or training in this week and the next eight."
+        />
       ) : query.isError ? (
         <StateMessage
           role="alert"

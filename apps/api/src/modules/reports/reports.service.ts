@@ -65,6 +65,7 @@ import { CertificateService } from '../certificates/certificate.service';
 import { ScopeService } from '../iam/scope.service';
 import { LEARNER_ATTEMPT_STATUSES } from '../learning/attempt-count';
 import { MatrixPeopleFilter } from '../matrix/matrix-people-filter';
+import { listedOnMatrix } from '../matrix/matrix-listing';
 import { MatrixService } from '../matrix/matrix.service';
 import { companyDateOf, companyDayStart, companyTimeZone, companyToday } from '../../common/company-time';
 
@@ -194,9 +195,9 @@ export class ReportsService {
 
   /**
    * The people a report covers: everyone for tenant-wide roles; for anyone else the people in their scope
-   * except themselves, as on the Weekly Matrix. Filter options come from everyone in scope.
+   * except themselves, as on the Weekly Matrix. With `matrixDays`, only people on the matrix on those days. Filter options come from everyone in scope.
    */
-  private async people(actor: Actor, f: { stack?: string; departmentId?: string; managerId?: string }, resourcesOnly = false) {
+  private async people(actor: Actor, f: { stack?: string; departmentId?: string; managerId?: string }, matrixDays?: string[]) {
     const visibility = await this.scope.visibility(actor);
     let base = this.db
       .selectFrom('users as u')
@@ -204,7 +205,7 @@ export class ReportsService {
       .leftJoin('departments as d', 'd.id', 'u.department_id')
       .where('u.tenant_id', '=', actor.tenantId)
       .where('u.deleted_at', 'is', null);
-    if (resourcesOnly) base = base.where('u.status', '=', 'ACTIVE').where('u.resource_model', '<>', 'UNASSIGNED');
+    if (matrixDays) base = base.where('u.status', '=', 'ACTIVE').where(listedOnMatrix(actor.tenantId, matrixDays));
     if (!visibility.all) {
       const ids = visibility.userIds.filter((id) => id !== actor.userId);
       base = ids.length > 0 ? base.where('u.id', 'in', ids) : base.where(sql<boolean>`1 = 0`);
@@ -376,13 +377,13 @@ export class ReportsService {
   // ---------- Bench utilization ----------
 
   private async benchUtilization(actor: Actor, q: BenchUtilizationQuery): Promise<ReportRun> {
-    const people = await this.people(actor, q, true);
+    const days = workingDaysBetween(q.from, q.to);
+    const people = await this.people(actor, q, days);
     const users = await people.filtered
       .select(['u.id', 'u.full_name', 'u.tech_stack', 'u.resource_model', 'm.full_name as manager'])
       .orderBy('u.full_name')
       .execute();
     const ids = users.map((u) => u.id);
-    const days = workingDaysBetween(q.from, q.to);
     const [capacity, blocks] = await Promise.all([this.patterns.capacityMap(actor.tenantId, ids, days), this.matrix.dayBlocks(actor.tenantId, ids, q.from, q.to)]);
 
     const all = users.map((u) => {
@@ -438,7 +439,7 @@ export class ReportsService {
         'Training hours completed = scheduled hours for courses the employee has passed, or blocks marked done. Hours for courses still in progress are not counted yet.',
         'Utilization % = training hours scheduled ÷ bench hours available, at most 100%. Blank when there was no bench time.',
         'Nothing assigned = bench time available but no training booked in the range.',
-        `Covers people on the Weekly Matrix (active, with a resource model). ${days.length} working day${days.length === 1 ? '' : 's'} in the range.`,
+        `Covers people on the Weekly Matrix (active, with a resource model, or with a project booking or training in the range). ${days.length} working day${days.length === 1 ? '' : 's'} in the range.`,
       ],
       filterLabels: labels,
       filters: q,

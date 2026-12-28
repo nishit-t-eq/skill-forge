@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
   freeHoursForDay,
+  isBlockDone,
   overbookedHoursForDay,
   mondayOf,
   summarizeWeek,
@@ -20,6 +21,7 @@ import { companyToday } from '../../common/company-time';
 import { clock } from '../../common/clock';
 import { CONFIG, type AppConfig } from '../../config/config';
 import { trackerSettings } from '../integrations/tracker/tracker-settings';
+import { listedOnMatrix } from './matrix-listing';
 import { MatrixPeopleFilter } from './matrix-people-filter';
 import { MatrixWorkData } from './matrix-work-data';
 
@@ -28,8 +30,8 @@ export type DayBlock = MatrixBlock & { completed: boolean };
 
 
 /**
- * Weekly Matrix Grid (ADR-007, ADR-008, ADR-009). Rows are visible users who are resources
- * (`resource_model <> 'UNASSIGNED'`), excluding the viewer.
+ * Weekly Matrix Grid (ADR-007, ADR-008, ADR-009). Rows are visible users who are resources in the days shown
+ * (`listedOnMatrix`, ADR-035), excluding the viewer.
  */
 @Injectable()
 export class MatrixService {
@@ -76,7 +78,7 @@ export class MatrixService {
       .where('u.tenant_id', '=', actor.tenantId)
       .where('u.deleted_at', 'is', null)
       .where('u.status', '=', 'ACTIVE')
-      .where('u.resource_model', '<>', 'UNASSIGNED')
+      .where(listedOnMatrix(actor.tenantId, days))
       .where('u.id', '<>', actor.userId);
     if (!visibility.all) {
       if (visibility.userIds.length === 0) return { days, holidays, rows: [], filters: { stacks: [], managers: [] } };
@@ -162,7 +164,7 @@ export class MatrixService {
     const hasLearning = (r: MatrixRow) => r.days.some((d) => d.blocks.some((b) => b.kind === 'LEARNING'));
     if (query.status === 'BENCH_ONLY') rows = rows.filter((r) => r.summary.benchHours > 0 && !hasLearning(r));
     if (query.status === 'IN_PROGRESS') {
-      rows = rows.filter((r) => r.days.some((d) => d.blocks.some((b) => b.kind === 'LEARNING' && b.status !== 'COMPLETED')));
+      rows = rows.filter((r) => r.days.some((d) => d.blocks.some((b) => b.kind === 'LEARNING' && !isBlockDone(b))));
     }
     if (query.status === 'OVERDUE') rows = rows.filter((r) => r.hasOverdue);
 

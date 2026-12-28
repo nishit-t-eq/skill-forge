@@ -78,7 +78,7 @@ curl -s https://skillforge.example.test/api/v1/integrations/resource-sync \
 |---|---|
 | `employee_email` | The person's email in SkillForge (case does not matter). Matched within your company only |
 | `week_start` | The **Monday** of the week, `YYYY-MM-DD` |
-| `model` | `DEDICATED`, `FLOATING`, `BENCH` or `UNASSIGNED` (`UNASSIGNED` takes the person off the Weekly Matrix) |
+| `model` | `DEDICATED`, `FLOATING`, `BENCH` or `UNASSIGNED` (`UNASSIGNED` people are on the Weekly Matrix only in weeks with a project booking or planned training) |
 | `daily_allocations` | Up to 100 entries; each `date` inside that week, `project` 1 to 150 characters, `hours` above 0 and at most 24. The same project twice on a day is added up; a day may not add up to more than 24 hours |
 | `deployed_hours` | Optional. Checked against the allocations; a mismatch is reported as a note, the allocations are used |
 | `bench_hours` | Optional and not stored: SkillForge works out bench time from the person's working hours (work pattern, public holidays) minus allocations and training, exactly as the Weekly Matrix shows it |

@@ -17,6 +17,7 @@ import { MatrixToolbar } from './MatrixToolbar';
 import { MonthGrid } from './MonthGrid';
 import { OpenCourseContext, OpenPersonContext, ShowContext } from './openCourse';
 import { PersonOverviewDrawer } from './PersonOverviewDrawer';
+import { isAssignable } from './ResourceRow';
 import { useMatrixFilters } from './useMatrixFilters';
 import { useMatrixShortcuts } from './useMatrixShortcuts';
 import { WorkDataBanner } from './WorkData';
@@ -131,7 +132,7 @@ export function WeeklyMatrixPage() {
           key={drawer.key}
           open={drawer.open}
           onClose={closeDrawer}
-          rows={assignRows}
+          rows={assignRows.filter((r) => isAssignable(r.user))}
           days={days}
           holidays={data?.holidays ?? []}
           today={today}

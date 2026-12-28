@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/Button';
 import { ExportMenu } from '@/features/reports/ExportMenu';
 import { formatMonth, formatWeekRange } from '@/lib/formatters';
 import { CourseBundleFilter } from './CourseBundleFilter';
-import { MATRIX_SHOW, type MatrixFilters, type MatrixView } from './matrixApi';
+import { MATRIX_SHOW, periodOf, type MatrixFilters, type MatrixView } from './matrixApi';
 import { useMatrixStatuses } from './useMatrixFilters';
 
 export interface MatrixToolbarProps {
@@ -117,7 +117,7 @@ export const MatrixToolbar = forwardRef<HTMLInputElement, MatrixToolbarProps>(fu
           ))}
         </select>
 
-        <CourseBundleFilter courseId={filters.courseId} bundleId={filters.bundleId} onChange={onChange} />
+        <CourseBundleFilter period={periodOf(filters)} courseId={filters.courseId} bundleId={filters.bundleId} onChange={onChange} />
 
         <label htmlFor={ids.show} className="sr-only">
           Show

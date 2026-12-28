@@ -1,6 +1,7 @@
 import { Controller, Get, Param, ParseUUIDPipe, Query } from '@nestjs/common';
 import {
   matrixMonthQuerySchema,
+  matrixOptionsQuerySchema,
   matrixQuerySchema,
   personOverviewQuerySchema,
   type MatrixFilterOptions,
@@ -39,8 +40,8 @@ export class MatrixController {
   /** Courses and bundles for the Course / Bundle filter. */
   @RequirePermission('matrix:read')
   @Get('matrix/filter-options')
-  filterOptions(@CurrentActor() actor: Actor): Promise<MatrixFilterOptions> {
-    return this.people.options(actor);
+  filterOptions(@CurrentActor() actor: Actor, @Query() query: unknown): Promise<MatrixFilterOptions> {
+    return this.people.options(actor, parse(matrixOptionsQuerySchema, query));
   }
 
   /** One person's work and learning together, from this week on (ADR-035). */

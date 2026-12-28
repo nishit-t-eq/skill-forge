@@ -19,6 +19,9 @@ export function isDayOverdue(row: MatrixRow, date: string, today: string): boole
   return row.hasOverdue && date < today;
 }
 
+/** Assign Bundle is offered for people with a resource model; UNASSIGNED people are only listed (ADR-035). */
+export const isAssignable = (user: Pick<MatrixRow['user'], 'resourceModel'>) => user.resourceModel !== 'UNASSIGNED';
+
 export function AssignInlineButton({ row, onAssign }: { row: MatrixRow; onAssign: (id: string) => void }) {
   return (
     <button
@@ -34,7 +37,7 @@ export function AssignInlineButton({ row, onAssign }: { row: MatrixRow; onAssign
 
 /** One employee row of the matrix table. The resource column is sticky on horizontal scroll. */
 export function ResourceRow({ row, today, canAssign, onAssign }: ResourceRowProps) {
-  const showAssign = canAssign && row.summary.benchHours > 0;
+  const showAssign = canAssign && isAssignable(row.user) && row.summary.benchHours > 0;
   return (
     <tr className="group border-t border-border-subtle align-top hover:bg-surface-hover">
       <th

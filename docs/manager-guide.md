@@ -17,7 +17,7 @@ certificates and results stay in your reports. The Manager role itself is given 
 |---|---|
 | Resource & Stack | name and tech stack |
 | Reporting Manager | the person's manager |
-| Model | Dedicated, Floating or Bench, as the resource system sends it |
+| Model | Dedicated, Floating or Bench, as the resource system sends it. **Unassigned** people are listed only in a week or month where they have a project booking or planned training |
 | Monday to Friday | project hours, training blocks, public holidays, and the **Bench** hours left |
 | Capacity / Bench | training and bench hours for the week, or **Fully Scheduled** when no bench time is left |
 
@@ -31,6 +31,7 @@ certificates and results stay in your reports. The Manager role itself is given 
   `T` goes to the current one, `/` jumps to the search box.
 - **Filters**: tech stack or role, manager, course or bundle (type to search), a name search, and status: All, Bench
   only, In progress, Overdue, or **Flagged** (a test or hand-in of theirs is waiting in your review queue).
+- **In progress** means training planned in the period that is not passed yet.
 - **Show** hides work or learning blocks. The hours do not change: bench time always counts both.
 - **Select a person's name** for their work and learning together: this week and the next eight, with projects, training
   and due dates, leave, tentative holds and the bench hours left.

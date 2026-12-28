@@ -1,8 +1,8 @@
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { X } from 'lucide-react';
 import { useId, useState, type KeyboardEvent } from 'react';
 import { cx } from '@/components/ui/cx';
-import { fetchMatrixOptions, matrixKeys } from './matrixApi';
+import { fetchMatrixOptions, matrixKeys, type MatrixPeriod } from './matrixApi';
 
 interface Option {
   param: 'course' | 'bundle';
@@ -11,21 +11,23 @@ interface Option {
 }
 
 export interface CourseBundleFilterProps {
+  period: MatrixPeriod;
   courseId: string;
   bundleId: string;
   onChange: (patch: { course: string; bundle: string }) => void;
 }
 
 /** Searchable Course / Bundle filter: type to narrow, arrows and Enter to choose, Escape to close. */
-export function CourseBundleFilter({ courseId, bundleId, onChange }: CourseBundleFilterProps) {
+export function CourseBundleFilter({ period, courseId, bundleId, onChange }: CourseBundleFilterProps) {
   const base = useId();
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
   const [active, setActive] = useState(-1);
   const selected = !!(courseId || bundleId);
   const options = useQuery({
-    queryKey: matrixKeys.options,
-    queryFn: ({ signal }) => fetchMatrixOptions(signal),
+    queryKey: matrixKeys.options(period),
+    queryFn: ({ signal }) => fetchMatrixOptions(period, signal),
+    placeholderData: keepPreviousData,
     enabled: open || selected,
     staleTime: 60_000,
   });

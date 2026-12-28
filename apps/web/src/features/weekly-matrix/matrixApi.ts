@@ -47,17 +47,21 @@ const peopleQuery = (f: MatrixFilters) => ({ stack: f.stack, managerId: f.manage
 export const weekQuery = (f: MatrixFilters) => ({ weekStart: f.weekStart, ...peopleQuery(f) });
 export const monthQuery = (f: MatrixFilters) => ({ month: f.month, ...peopleQuery(f) });
 
+/** The week or month on screen. */
+export type MatrixPeriod = { weekStart: string } | { month: string };
+export const periodOf = (f: MatrixFilters): MatrixPeriod => (f.view === 'month' ? { month: f.month } : { weekStart: f.weekStart });
+
 export const matrixKeys = {
   all: ['matrix'] as const,
   week: (f: MatrixFilters) => ['matrix', 'week', weekQuery(f)] as const,
   month: (f: MatrixFilters) => ['matrix', 'month', monthQuery(f)] as const,
-  options: ['matrix', 'filter-options'] as const,
+  options: (period: MatrixPeriod) => ['matrix', 'filter-options', period] as const,
   person: (id: string) => ['matrix', 'person', id] as const,
 };
 
 export const fetchWeeklyMatrix = (f: MatrixFilters, signal?: AbortSignal) => api.get<WeeklyMatrixResponse>('/matrix/weekly', weekQuery(f), signal);
 export const fetchMonthlyMatrix = (f: MatrixFilters, signal?: AbortSignal) => api.get<MonthlyMatrixResponse>('/matrix/monthly', monthQuery(f), signal);
-export const fetchMatrixOptions = (signal?: AbortSignal) => api.get<MatrixFilterOptions>('/matrix/filter-options', undefined, signal);
+export const fetchMatrixOptions = (period: MatrixPeriod, signal?: AbortSignal) => api.get<MatrixFilterOptions>('/matrix/filter-options', { ...period }, signal);
 export const fetchPersonOverview = (id: string, signal?: AbortSignal) => api.get<PersonOverview>(`/matrix/people/${id}/overview`, undefined, signal);
 
 export const fetchBundles = (signal?: AbortSignal): Promise<BundleSummary[]> =>

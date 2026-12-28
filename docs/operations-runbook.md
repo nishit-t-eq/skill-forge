@@ -506,7 +506,8 @@ CSV and Excel limit is unchanged.
   the employee's work pattern (8 by default), 0 on public holidays. Bench available = working hours minus project
   hours per day, never below 0. Training scheduled = learning blocks in the range. Training completed = blocks of
   courses the employee has passed, or blocks marked done (the app does not mark single days done yet).
-  Utilization = scheduled ÷ available, at most 100%. People on the matrix only (active, with a resource model).
+  Utilization = scheduled ÷ available, at most 100%. People on the matrix only: active, with a resource
+  model, or `UNASSIGNED` with a project booking or planned training in the range (ADR-035).
 - *Course effectiveness*: enrollments of assignments starting in the range. Completed = passed. Average attempts
   counts enrollments with at least one attempt; first-attempt pass rate counts first attempts that are finished.
   Average time spent = average per person with measured time (test attempts from start to hand-in, SCORM reported
@@ -1639,7 +1640,7 @@ presses **Apply next Sync now anyway** (audited `tracker_sync.brake_override`, u
 | Banner "the resource tracker is not connected" | `TRACKER_SYNC` is off | only hours already saved (pushed or typed in) are shown |
 
 A person-week that failed inside a run that otherwise finished counts as loaded; it is listed as a problem on the panel.
-The Month view and the overview use a fixed number of queries (11 for a month, for 1 or 508 people; about 0.1 s for 508).
+The Month view and the overview use a fixed number of queries (11 for a month, for 1 or 508 people; 0.1 to 0.2 s for about 500).
 
 **Checks**
 ```sql

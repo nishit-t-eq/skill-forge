@@ -207,6 +207,7 @@ describe('filters', () => {
     const box = screen.getByRole('combobox', { name: 'Course or bundle' });
     await userEvent.click(box);
     expect(await screen.findByRole('option', { name: 'Onboarding' })).toBeInTheDocument();
+    expect(calls()).toContain('/api/v1/matrix/filter-options?weekStart=2026-12-14');
     await userEvent.type(box, 'secur');
     expect(screen.queryByRole('option', { name: 'Git Basics' })).not.toBeInTheDocument();
     await userEvent.keyboard('{ArrowDown}{Enter}');
@@ -260,6 +261,27 @@ describe('work data notes', () => {
     expect(within(table).getByText('Not in the resource tracker')).toBeInTheDocument();
     expect(within(table).queryByText('Bench', { selector: 'span.italic' })).not.toBeInTheDocument();
     expect(within(table).getAllByText('Not loaded')).toHaveLength(4);
+  });
+});
+
+describe('people without a resource model', () => {
+  it('are labelled, and are not offered for assigning', async () => {
+    answers.week = { ...week, rows: [{ ...week.rows[0]!, user: { ...user, resourceModel: 'UNASSIGNED' } }] };
+    open('/matrix');
+    const table = await weekTable();
+    expect(within(table).getByText('Unassigned')).toBeInTheDocument();
+    expect(within(table).queryByRole('button', { name: 'Assign a bundle to OMAR FARUK' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Assign Bundle' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Assign Bundle' });
+    expect(within(dialog).queryByRole('checkbox', { name: /OMAR FARUK/ })).not.toBeInTheDocument();
+  });
+
+  it('get a plain message when they have nothing from this week on', async () => {
+    open('/matrix');
+    const table = await weekTable();
+    vi.mocked(fetch).mockImplementationOnce(async () => new Response(JSON.stringify({ error: { code: 'NOT_FOUND', message: 'Person not found' } }), { status: 404, headers: { 'Content-Type': 'application/json' } }));
+    fireEvent.click(within(table).getByRole('button', { name: 'Overview of OMAR FARUK' }));
+    expect(await screen.findByText('Nothing to show from this week on')).toBeInTheDocument();
   });
 });
 

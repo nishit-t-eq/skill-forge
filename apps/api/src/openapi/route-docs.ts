@@ -303,7 +303,7 @@ export const ROUTE_DOCS: Record<string, RouteDoc> = {
   },
   'GET /api/v1/matrix/filter-options': {
     summary: 'Courses and bundles for the matrix filter',
-    description: 'Only those assigned to people the viewer sees on the matrix.',
+    description: 'Only those assigned to people the viewer sees on the matrix in the week (`weekStart`, default the current week) or `month` given.',
   },
   'GET /api/v1/matrix/people/{userId}/overview': {
     summary: 'One person’s work and learning together',

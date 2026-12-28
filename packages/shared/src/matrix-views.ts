@@ -41,6 +41,10 @@ export function monthWeeks(month: string): string[] {
 export const matrixMonthQuerySchema = matrixQuerySchema.omit({ weekStart: true }).extend({ month: z.string().regex(MONTH, 'Use YYYY-MM').optional() });
 export type MatrixMonthQuery = z.infer<typeof matrixMonthQuerySchema>;
 
+/** The period of the Course / Bundle filter's list: a month, else a week (default the current one). */
+export const matrixOptionsQuerySchema = z.object({ weekStart: matrixQuerySchema.shape.weekStart, month: matrixMonthQuerySchema.shape.month }).strict();
+export type MatrixOptionsQuery = z.infer<typeof matrixOptionsQuerySchema>;
+
 /** Weeks in the overview: this week and the coming ones (as far as the tracker sync loads by default). */
 export const OVERVIEW_WEEKS = 9;
 export const personOverviewQuerySchema = z.object({ weeks: z.coerce.number().int().min(1).max(13).default(OVERVIEW_WEEKS) }).strict();

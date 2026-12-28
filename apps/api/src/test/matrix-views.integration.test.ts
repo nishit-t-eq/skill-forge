@@ -1,8 +1,9 @@
 import type { NestExpressApplication } from '@nestjs/platform-express';
-import type { AssignmentListResponse, MatrixFilterOptions, MonthlyMatrixResponse, PersonOverview, ReviewQueueResponse, WeeklyMatrixResponse } from '@skillforge/shared';
+import type { AssignmentListResponse, MatrixFilterOptions, MonthlyMatrixResponse, PersonOverview, ReportPreview, ReviewQueueResponse, WeeklyMatrixResponse } from '@skillforge/shared';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DB } from '../db/database';
+import { newId } from '../db/ids';
 import { TrackerSyncService } from '../modules/integrations/tracker/tracker-sync.service';
 import { DEMO_DOMAIN } from '../seed/demo-seed';
 import { seedIntegrityDemo } from '../seed/demo-integrity';
@@ -146,6 +147,98 @@ describe('matrix month view, overview and filters', () => {
     expect(seen!.can).toMatchObject({ change: false, reassign: false, complete: false });
     expect((await assignments('manager.eng')).items[0]!.can.complete).toBe(false);
     expect((await assignments('lnd')).items[0]!.can.complete).toBe(true);
+  });
+
+  describe('people with resource model UNASSIGNED', () => {
+    const WEEK7 = '/api/v1/matrix/weekly?weekStart=2026-12-07';
+    const setModel = (model: 'UNASSIGNED' | 'BENCH') => db.updateTable('users').set({ resource_model: model }).where('id', '=', users.nina!).execute();
+    const book = async (who: string, date: string, counts = 1) => {
+      const { tenant_id } = await db.selectFrom('users').select('tenant_id').where('id', '=', users[who]!).executeTakeFirstOrThrow();
+      await db
+        .insertInto('resource_allocations')
+        .values({ id: newId(), tenant_id, user_id: users[who]!, allocation_date: date, project_name: 'Test Gap', hours: 6, counts_as_work: counts, source: 'MANUAL' })
+        .execute();
+    };
+    const unbook = () => db.deleteFrom('resource_allocations').where('project_name', '=', 'Test Gap').execute();
+    beforeAll(() => setModel('UNASSIGNED'));
+    afterAll(async () => {
+      await unbook();
+      await setModel('BENCH');
+    });
+
+    it('are listed only in periods with a booking or planned training', async () => {
+      // Nina has training in the week of December 7 and nothing in the demo week.
+      expect(ids((await get('manager.eng', WEEK).expect(200)).body)).not.toContain(users.nina);
+      const before = (await get('manager.eng', WEEK7).expect(200)).body as WeeklyMatrixResponse;
+      expect(before.rows.find((r) => r.user.id === users.nina)).toMatchObject({ user: { resourceModel: 'UNASSIGNED' }, hasOverdue: true });
+      const month = (await get('manager.eng', MONTH).expect(200)).body as MonthlyMatrixResponse;
+      expect(ids(month)).toContain(users.nina);
+      expect(ids((await get('manager.eng', '/api/v1/matrix/monthly?month=2027-02').expect(200)).body)).not.toContain(users.nina);
+      await overview('manager.eng', 'nina').expect(404);
+
+      // A booking brings her into the week and the overview; a tentative one too. A weekend booking does not.
+      await book('nina', '2026-12-19');
+      expect(ids((await get('manager.eng', WEEK).expect(200)).body)).not.toContain(users.nina);
+      await overview('manager.eng', 'nina').expect(404);
+      for (const counts of [1, 0]) {
+        await unbook();
+        await book('nina', '2026-12-15', counts);
+        expect(ids((await get('manager.eng', WEEK).expect(200)).body)).toContain(users.nina);
+        const body = (await overview('manager.eng', 'nina').expect(200)).body as PersonOverview;
+        expect(body.projects).toHaveLength(counts);
+        expect(body.markers).toHaveLength(1 - counts);
+      }
+      // Scope is unchanged.
+      expect(ids((await get('manager.sales', WEEK).expect(200)).body)).not.toContain(users.nina);
+      await overview('manager.sales', 'nina').expect(404);
+      await unbook();
+    });
+
+    it('bring their bundles into the filter list with them', async () => {
+      const bundle = await db.selectFrom('assignments').select('bundle_id').where('assignee_id', '=', users.nina!).executeTakeFirstOrThrow();
+      const others = await db.selectFrom('assignments').select('id').where('bundle_id', '=', bundle.bundle_id).where('assignee_id', '<>', users.nina!).execute();
+      await db.updateTable('assignments').set({ status: 'CANCELLED' }).where('id', 'in', others.length ? others.map((o) => o.id) : ['']).execute();
+      try {
+        const bundles = async (period: string) =>
+          ((await get('manager.eng', `/api/v1/matrix/filter-options${period}`).expect(200)).body as MatrixFilterOptions).bundles.map((b) => b.id);
+        expect(await bundles('?weekStart=2026-12-07')).toContain(bundle.bundle_id);
+        expect(await bundles('?month=2026-12')).toContain(bundle.bundle_id);
+        expect(await bundles('')).not.toContain(bundle.bundle_id);
+      } finally {
+        await db.updateTable('assignments').set({ status: 'ACTIVE' }).where('id', 'in', others.length ? others.map((o) => o.id) : ['']).execute();
+      }
+      await get('lnd', '/api/v1/matrix/filter-options?month=nope').expect(400);
+    });
+
+    it('are in the export and the bench report on the same terms, with the Unassigned label', async () => {
+      const csv = async () => (await get('lnd', `/api/v1/reports/weekly-matrix/export?weekStart=2026-12-14&format=csv`).expect(200)).text;
+      const marcus = (text: string) => text.split('\n').find((l) => l.replace(/"/g, '').startsWith('MARCUS REID'));
+      const bench = async () => (await get('lnd', '/api/v1/reports/bench-utilization?from=2026-12-14&to=2026-12-18').expect(200)).body as ReportPreview;
+      expect(marcus(await csv())).toBeUndefined();
+      expect((await bench()).rows.map((r) => r.employee)).not.toContain('MARCUS REID');
+      await book('mgrEng', '2026-12-16');
+      expect(marcus(await csv())).toContain('Unassigned');
+      expect((await bench()).rows.find((r) => r.employee === 'MARCUS REID')).toMatchObject({ resourceModel: 'Unassigned', projectHours: 6, benchAvailableHours: 34 });
+      // A range with no working day keeps the old rule.
+      await get('lnd', '/api/v1/reports/bench-utilization?from=2026-12-19&to=2026-12-20').expect(200);
+      await unbook();
+    });
+  });
+
+  it('In progress leaves out people whose planned training is all passed', async () => {
+    const list = async (url: string) => ids((await get('manager.eng', `${url}&status=IN_PROGRESS`).expect(200)).body);
+    expect(await list(WEEK)).toContain(users.omar);
+    const mine = await db.selectFrom('enrollments as e').innerJoin('assignments as a', 'a.id', 'e.assignment_id').select(['e.id', 'e.status']).where('a.assignee_id', '=', users.omar!).execute();
+    try {
+      await db.updateTable('enrollments').set({ status: 'PASSED' }).where('id', '=', mine[0]!.id).execute();
+      expect(await list(WEEK)).toContain(users.omar);
+      await db.updateTable('enrollments').set({ status: 'PASSED' }).where('id', 'in', mine.map((e) => e.id)).execute();
+      expect(await list(WEEK)).not.toContain(users.omar);
+      expect(await list(MONTH)).not.toContain(users.omar);
+      expect(ids((await get('manager.eng', WEEK).expect(200)).body)).toContain(users.omar);
+    } finally {
+      for (const e of mine) await db.updateTable('enrollments').set({ status: e.status }).where('id', '=', e.id).execute();
+    }
   });
 });
 

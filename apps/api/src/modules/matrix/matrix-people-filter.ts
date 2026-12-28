@@ -1,9 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { MatrixFilterOptions, MatrixQuery } from '@skillforge/shared';
+import { mondayOf, monthWeeks, weekDays, type MatrixFilterOptions, type MatrixOptionsQuery, type MatrixQuery } from '@skillforge/shared';
 import type { Actor } from '../../common/actor';
+import { companyToday } from '../../common/company-time';
 import { DB } from '../../db/database';
 import { ScopeService } from '../iam/scope.service';
 import { ReviewService } from '../review/review.service';
+import { listedOnMatrix } from './matrix-listing';
 
 /** The matrix filters that pick people by their training: Flagged, and Course / Bundle (ADR-035). */
 @Injectable()
@@ -30,8 +32,10 @@ export class MatrixPeopleFilter {
     return flagged ?? assigned;
   }
 
-  /** Courses and bundles assigned to people this viewer sees on the matrix; titles of other teams' training stay out. */
-  async options(actor: Actor): Promise<MatrixFilterOptions> {
+  /** Courses and bundles assigned to people this viewer sees on the matrix in the week or month shown; titles of other teams' training stay out. */
+  async options(actor: Actor, period: MatrixOptionsQuery = {}): Promise<MatrixFilterOptions> {
+    const weeks = period.month ? monthWeeks(period.month) : [mondayOf(period.weekStart ?? (await companyToday(this.db, actor.tenantId)))];
+    const days = weeks.flatMap(weekDays);
     const v = await this.scope.visibility(actor);
     if (!v.all && v.userIds.length === 0) return { bundles: [], courses: [] };
     let base = this.db
@@ -42,7 +46,7 @@ export class MatrixPeopleFilter {
       .where('a.status', '<>', 'CANCELLED')
       .where('u.deleted_at', 'is', null)
       .where('u.status', '=', 'ACTIVE')
-      .where('u.resource_model', '<>', 'UNASSIGNED')
+      .where(listedOnMatrix(actor.tenantId, days))
       .where('u.id', '<>', actor.userId);
     if (!v.all) base = base.where('u.id', 'in', v.userIds);
     const [bundles, courses] = await Promise.all([
